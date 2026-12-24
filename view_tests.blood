@@ -50,6 +50,35 @@ fn stage() -> ui.Id { ui.key("root").child("body").child("stage") }
 
 fn top_of(w: ui.Scene<systol.app.Msg>, id: ui.Id) -> f32 { (w.rect_of(id) ?? ui.Rect.zero()).y }
 
+/// How many frames a wall of `n` playlists takes to land, at 120 a second, and whether its last row starts in place.
+fn landing(n: u64) -> (u64, bool) {
+    let s = house()
+    let all = std.mem.take(mut s.lists.items)
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    s.lists.items = all.slice(0, n)
+    let last = stage().child("lists").index((n + 4) / 5 - 1)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, systol.view.draw)
+    let first = top_of(w, last)
+    let frames: u64 = 0
+    while w.wants_frame_now() && frames < 600 {
+        frames += 1
+        ns += 8_333_333
+        w.input_with(mut s, .Tick { now_ns: ns }, systol.view.draw, on)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, systol.view.draw)
+    }
+    (frames, first == top_of(w, last))
+}
+
+test "rows of the wall below the window take their place without a move, and cost no frame" {
+    let few = landing(15)
+    let many = landing(40)
+    assert !few.1 && many.1 && few.0 == many.0
+}
+
 test "the wall is where it was after a visit to one of its playlists" {
     let s = house()
     let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)

@@ -116,7 +116,9 @@ priv fn wall(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
         for r in 0..(w.items.len() + cols - 1) / cols {
             // Lower rows take longer to land, so the wall fills from the top.
             let spring = ui.motion.Spring { duration: 0.35 + std.num.min(r, 4).to_f32() * 0.12, bounce: 0.0 }
-            let hang = v.style(ui.Style { fade_enter: true, enter_dy: 18.0, transition: .Curve(spring) })
+            // A row below the window's edge is in place at once: nobody would see it move, and the window would draw all the while.
+            let seen = HEAD_H + r.to_f32() * (side + CARD_FOOT) < v.height()
+            let hang = v.style(ui.Style { fade_enter: seen, enter_dy: if seen { 18.0 } else { 0.0 }, transition: .Curve(spring) })
             v.row_ix(r, ui.Box { gap: CARD_GAP, align: .Start, style: hang }) { mut v =>
                 for i in r * cols..std.num.min((r + 1) * cols, w.items.len()) { card(s, w.items[i], i, side, mut v) }
             }
