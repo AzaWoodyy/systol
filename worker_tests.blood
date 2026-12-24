@@ -81,6 +81,28 @@ test "an answer that breaks off counts as no answer, not as a refusal" {
     assert systol.session.offline(cut) is .Offline { .. }
 }
 
+test "answers may come packed" {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
+        let headers = http.ClientHeaders.new()
+        headers.set("Content-Encoding", "gzip")?
+        let packed = std.compress.gzip.compress(std.bytes.of_str(r#"{"queue":[{"uri":"spotify:track:a","name":"A"}]}"#))
+        http.ClientStubCtrl.add_route(.ok(.Get, .Exact { path: "/v1/me/player/queue" }, 200, move headers, move packed))
+        let jobs = std.sync.Channel.new<Job>(0)
+        let replies = std.sync.Channel.new<Reply>(0)
+        let _ = jobs.send(.Queue)
+        std.sync.Channel.close(jobs)
+        let session = signed_in()
+        run(session, jobs, replies)
+        let _ = std.sync.Mutex.into_inner(move session)
+        assert saved(replies) == "second"
+        assert (if replies.try_recv() is .Ok(.Queue { tracks }) { tracks.len() } else { 0 }) == 1
+        assert http.ClientStubCtrl.requests()[1].headers.get("Accept-Encoding") == .Some("gzip")
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+    }
+}
+
 test "nothing leaves during the break Spotify asked for, not even for a token" {
     provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Clock.Test } {
         let replies = std.sync.Channel.new<Reply>(0)

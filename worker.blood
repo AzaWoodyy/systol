@@ -280,23 +280,26 @@ priv fn post(session: std.sync.Mutex<systol.session.Session>, ends: u64, lane: L
 pub fn run(session: std.sync.Mutex<systol.session.Session>, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
     needs { systol.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
 {
-    loop {
-        let job = jobs.recv() catch { _ => break }
-        let ends = session.with { mut s => s.ends }
-        let reply = answer(session, job, jobs, replies) catch {
-            fault => Reply.Failed {
-                fault
-                visit: if job is .Open { visit, .. } { .Some(visit) } else { .None }
-                unliked: if job is .Like { uri, on } { .Some((uri.clone(), !on)) } else { .None }
-                poll: job is .Player { .. }
+    // A page of fifty songs is mostly the same words again.
+    provide { http.Client.DecompressWith(http.DecompressConfig { encodings: .gzip_only() }) } {
+        loop {
+            let job = jobs.recv() catch { _ => break }
+            let ends = session.with { mut s => s.ends }
+            let reply = answer(session, job, jobs, replies) catch {
+                fault => Reply.Failed {
+                    fault
+                    visit: if job is .Open { visit, .. } { .Some(visit) } else { .None }
+                    unliked: if job is .Like { uri, on } { .Some((uri.clone(), !on)) } else { .None }
+                    poll: job is .Player { .. }
+                }
             }
+            let back = job is .Restore { .. } && reply is .SignedIn
+            post(session, ends, job.lane(), move reply, replies)
+            systol.mac.Bell.ring()
+            // The token comes while the window still opens, so that its first list need not wait for it. After
+            // a failure the list behind it says what is wrong.
+            if back { let _ = try token(session, replies) }
         }
-        let back = job is .Restore { .. } && reply is .SignedIn
-        post(session, ends, job.lane(), move reply, replies)
-        systol.mac.Bell.ring()
-        // The token comes while the window still opens, so that its first list need not wait for it. After
-        // a failure the list behind it says what is wrong.
-        if back { let _ = try token(session, replies) }
     }
 }
 
