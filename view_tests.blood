@@ -281,3 +281,26 @@ test "every control that Tab reaches shows it" {
     let devices = blind(mut w, mut s, 24)
     assert devices == ""
 }
+
+test "a press on the island opens it, also when the hand trembles" {
+    let s = house()
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    let isle = ui.key("root").child("over").child("isle")
+    let y = top_of(w, isle.child("grip")) + 8.0
+    w.input_with(mut s, .Down { x: 480.0, y }, systol.view.draw, on)
+    w.input_with(mut s, .Up { x: 480.0, y }, systol.view.draw, on)
+    settle(mut w, mut s, mut sh, mut ns)
+    assert s.open && s.hold.is_none() && (w.rect_of(isle) ?? ui.Rect.zero()).h == 560.0
+    press(mut w, mut s, stage().child("lists").index(1).index(5), 0.5)
+    settle(mut w, mut s, mut sh, mut ns)
+    assert !s.open && (w.rect_of(isle) ?? ui.Rect.zero()).h == 76.0
+    w.input_with(mut s, .Down { x: 480.0, y }, systol.view.draw, on)
+    s.now_ms += 40
+    w.input_with(mut s, .Move { x: 481.0, y: y + 2.0 }, systol.view.draw, on)
+    w.input_with(mut s, .Up { x: 481.0, y: y + 2.0 }, systol.view.draw, on)
+    settle(mut w, mut s, mut sh, mut ns)
+    assert s.open && (w.rect_of(isle) ?? ui.Rect.zero()).h == 560.0
+}

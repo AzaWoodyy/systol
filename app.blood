@@ -115,9 +115,10 @@ priv fn Wall.lost(mut w: Wall, visit: u64) { if visit == w.visit { w.loading = f
 /// The songs of a list that was open before, so that it shows at once the next time.
 pub struct Shelf { pub source: systol.worker.Source, pub tracks: Vec<systol.api.Track>, pub next: Option<u64> }
 
-/// The hand on the island: its height when taken, how far up it was pulled, and how fast it moves.
+/// The hand on the island: its height when taken, how far up it was pulled, how fast it moves, and the
+/// farthest it went either way.
 @derive(Copy)
-pub struct Hold { pub from: f32, pub up: f32 = 0.0, pub at_ms: u64, pub speed: f32 = 0.0 }
+pub struct Hold { pub from: f32, pub up: f32 = 0.0, pub at_ms: u64, pub speed: f32 = 0.0, pub far: f32 = 0.0 }
 
 /// The words of the song that plays.
 @derive(Eq, Show)
@@ -255,6 +256,8 @@ priv const TRACKS_AT_ONCE: u64 = 100
 priv const READING_MS: i64 = 2_500
 /// How far the island would still glide after the hand lets go, in seconds of its speed.
 priv const GLIDE_S: f32 = 0.12
+/// A hand that only presses still moves this much, in points.
+priv const TREMBLE: f32 = 4.0
 /// The island when closed, in points.
 pub const ISLE_H: f32 = 76.0
 /// A cover takes this long to get from the wall to its page.
@@ -848,10 +851,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // Moves inside one millisecond add up to the next one.
             if gone > 0 {
                 let speed = (up - h.up) * 1000.0 / gone.to_f32()
-                s.hold = .Some(Hold { from: h.from, up, at_ms: s.now_ms, speed: h.speed * 0.4 + speed * 0.6 })
+                s.hold = .Some(Hold { from: h.from, up, at_ms: s.now_ms, speed: h.speed * 0.4 + speed * 0.6, far: std.num.max(h.far, std.f32.abs(up)) })
             }
         }
         .Release { most } => if s.hold.take() is .Some(h) {
+            // A press that pulled nowhere is the press that opens the island, and the grab did that.
+            if h.far < TREMBLE { return }
             // A hand that rested before letting go gives no push.
             let speed = if s.now_ms > h.at_ms + 80 { 0.0 } else { h.speed }
             s.open = h.from + h.up + speed * GLIDE_S > (ISLE_H + most) / 2.0
