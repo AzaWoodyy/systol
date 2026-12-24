@@ -1,7 +1,8 @@
 /// Sillon, an unofficial desktop client for Spotify. This file wires the window to its workers.
 namespace sillon
 
-priv const KEEP_COVERS: u64 = 300
+/// The toolkit holds 256 images. Past that a cover stays blank, so some room is left for those on their way.
+priv const KEEP_COVERS: u64 = 200
 
 priv struct Options { demo: bool = false, shot: Option<str> = .None }
 
