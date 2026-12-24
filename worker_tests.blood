@@ -8,46 +8,67 @@ fn signed_in() -> std.sync.Mutex<systol.session.Session> {
     std.sync.Mutex.new(s)
 }
 
+/// The refresh token in the next reply, which has to be one to save.
+fn saved(replies: std.sync.Channel<Reply>) -> str { if replies.try_recv() is .Ok(.Keep { refresh, .. }) { refresh.clone() } else { "nothing" } }
+
 test "an old sign-in is renewed first, and the new refresh token is kept" {
-    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+        let replies = std.sync.Channel.new<Reply>(0)
         http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
         http.ClientStubCtrl.on_get("/v1/me/player", 204, "")
         let session = signed_in()
-        assert (try systol.session.call(session, .Get, "/me/player")).ok() == .Some("")
+        assert (try call(session, replies, .Get, "/me/player")).ok() == .Some("")
         let s = std.sync.Mutex.into_inner(move session)
         let sent = http.ClientStubCtrl.requests()
-        assert sent.len() == 2 && s.take_unsaved() == .Some("second") && s.take_unsaved() == .None
+        assert sent.len() == 2 && saved(replies) == "second" && s.take_unsaved() == .None
         assert (if sent[0].body is .Text { data } { data.clone() } else { "" }) == "grant_type=refresh_token&refresh_token=first&client_id=id"
         // One that stalls holds up its lane, or with the token every lane.
         assert sent[0].timeout.total_ms == 8_000 && sent[1].timeout.total_ms == 8_000
         // The access token goes to the API only.
         assert sent[0].headers.get("Authorization") == .None && sent[1].headers.get("Authorization") == .Some("Bearer fresh")
+        std.sync.Channel.release(move replies)
     }
 }
 
 test "a revoked sign-in is forgotten, and a passing failure is not" {
-    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+        let replies = std.sync.Channel.new<Reply>(0)
         http.ClientStubCtrl.on_post("/api/token", 503, "busy")
         let session = signed_in()
-        assert (try systol.session.call(session, .Get, "/me/player")).err() is .Some(.Refused { .. })
-        assert session.with { mut s => s.take_unsaved() == .None && s.can_resume() }
+        assert (try call(session, replies, .Get, "/me/player")).err() is .Some(.Refused { .. })
+        assert session.with { mut s => s.take_unsaved() == .None && s.can_resume() } && replies.try_recv() is .Err(_)
         http.ClientStubCtrl.clear_routes()
         http.ClientStubCtrl.on_post("/api/token", 400, r#"{"error":"invalid_grant"}"#)
-        assert (try systol.session.call(session, .Get, "/me/player")).err() == .Some(.SignedOut)
+        assert (try call(session, replies, .Get, "/me/player")).err() == .Some(.SignedOut)
         let s = std.sync.Mutex.into_inner(move session)
-        assert s.take_unsaved() == .Some("") && !s.can_resume()
+        assert saved(replies) == "" && !s.can_resume()
+        std.sync.Channel.release(move replies)
     }
 }
 
 test "Spotify's reasons become faults the window can explain" {
-    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+        let replies = std.sync.Channel.new<Reply>(0)
         http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
         http.ClientStubCtrl.on_put("/v1/me/player/play", 404, r#"{"error":{"status":404,"message":"x","reason":"NO_ACTIVE_DEVICE"}}"#)
         http.ClientStubCtrl.on_put("/v1/me/player/pause", 403, r#"{"error":{"status":403,"message":"x","reason":"PREMIUM_REQUIRED"}}"#)
         let session = signed_in()
-        assert (try systol.session.call(session, .Put, "/me/player/play")).err() == .Some(.NoDevice)
-        assert (try systol.session.call(session, .Put, "/me/player/pause")).err() == .Some(.NeedsPremium)
+        assert (try call(session, replies, .Put, "/me/player/play")).err() == .Some(.NoDevice)
+        assert (try call(session, replies, .Put, "/me/player/pause")).err() == .Some(.NeedsPremium)
         let _ = std.sync.Mutex.into_inner(move session)
+        std.sync.Channel.release(move replies)
+    }
+}
+
+test "a refresh token Spotify replaced is saved even when the request that needed it gets no answer" {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+        let replies = std.sync.Channel.new<Reply>(0)
+        http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
+        let session = signed_in()
+        assert (try call(session, replies, .Get, "/me/player")).err() is .Some(.Offline { .. })
+        assert saved(replies) == "second"
+        let _ = std.sync.Mutex.into_inner(move session)
+        std.sync.Channel.release(move replies)
     }
 }
 
@@ -175,7 +196,7 @@ test "coming back fetches the token before any list asks for it" {
         run(session, jobs, replies)
         assert http.ClientStubCtrl.requests().len() == 1 && replies.try_recv() is .Ok(.SignedIn) && replies.try_recv() is .Ok(.Finished { .. })
         // The old one no longer works, so the new one is saved even if the window closes now.
-        assert (if replies.try_recv() is .Ok(.Keep { refresh, .. }) { refresh.clone() } else { "" }) == "second"
+        assert saved(replies) == "second"
         let _ = std.sync.Mutex.into_inner(move session)
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move replies)

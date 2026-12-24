@@ -118,29 +118,18 @@ pub fn Session.token(mut s: Session, refused: str = "") -> str needs { http.Clie
     s.access.clone()
 }
 
-priv fn send(access: str, method: http.Method, path: str, body: str) -> http.ClientResponse needs { http.Client } fails { Fault } {
+/// Sends one request with the token `access`. A failure here means that no answer came.
+pub fn send(access: str, method: http.Method, path: str, body: str) -> http.ClientResponse needs { http.Client } fails { Fault } {
     let req = http.ClientRequest.new(method, "${systol.api.ROOT}$path").with_bearer(access) catch { _ => fail .SignedOut }
     if !body.is_empty() { req = req.with_json_body(body) }
     http.Client.execute(req.with_timeout(patience())) catch { e => fail offline(e) }
 }
 
-priv fn fault_of(resp: http.ClientResponse) -> Fault {
+/// What an answer other than success means.
+pub fn fault_of(resp: http.ClientResponse) -> Fault {
     let (reason, message) = systol.api.error_of(resp.text() ?? "")
     if resp.status == 429 { return .RateLimited { secs: resp.retry_after_secs() ?? 5 } }
     if reason == "NO_ACTIVE_DEVICE" { return .NoDevice }
     if reason == "PREMIUM_REQUIRED" { return .NeedsPremium }
     .Refused { why: if message.is_empty() { "Spotify answered ${resp.status}" } else { message } }
-}
-
-/// Calls `path` and gives the response text, empty for `204 No Content`. Renews the access token
-/// when it is about to run out, and once more if Spotify rejects it early.
-pub fn call(session: std.sync.Mutex<Session>, method: http.Method, path: str, body: str = "") -> str needs { http.Client, std.sys.Clock } fails { Fault } {
-    let access = session.with { mut s => s.token()? }
-    let resp = send(access, method, path, body)?
-    if resp.status == 401 {
-        let fresh = session.with { mut s => s.token(access)? }
-        resp = send(fresh, method, path, body)?
-    }
-    if !resp.is_ok() { fail fault_of(resp) }
-    resp.text() ?? ""
 }

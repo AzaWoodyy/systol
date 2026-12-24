@@ -142,10 +142,46 @@ pub fn Source.path(s: Source, offset: u64) -> str {
     }
 }
 
-priv fn open(session: std.sync.Mutex<systol.session.Session>, visit: u64, source: Source, offset: u64) -> Reply
-    needs { http.Client, std.sys.Clock } fails { systol.session.Fault }
+/// Passes on a refresh token that has not been saved, if there is one. Called with the lock held, so that it never
+/// reaches the keychain after a newer one.
+priv fn keep(mut s: systol.session.Session, replies: std.sync.Channel<Reply>) -> bool {
+    let .Some(refresh) = s.take_unsaved() else { return false }
+    let _ = replies.send(.Keep { client_id: s.client_id.clone(), refresh })
+    true
+}
+
+/// The access token, renewed when it has to be. Spotify may have replaced the refresh token with it, so
+/// the new one is saved at once: the request that needed it may take long, and the app may die first.
+priv fn token(session: std.sync.Mutex<systol.session.Session>, replies: std.sync.Channel<Reply>, refused: str = "") -> str
+    needs { systol.mac.Bell, http.Client, std.sys.Clock } fails { systol.session.Fault }
 {
-    let text = systol.session.call(session, .Get, source.path(offset))?
+    let access = session.with { mut s =>
+        let got = try s.token(refused)
+        if keep(mut s, replies) { systol.mac.Bell.ring() }
+        got
+    }
+    match move access { .Ok(access) => access, .Err(fault) => fail fault }
+}
+
+/// Calls `path` and gives the response text, empty for `204 No Content`. Renews the access token
+/// when it is about to run out, and once more if Spotify rejects it early.
+priv fn call(session: std.sync.Mutex<systol.session.Session>, replies: std.sync.Channel<Reply>, method: http.Method, path: str, body: str = "") -> str
+    needs { systol.mac.Bell, http.Client, std.sys.Clock } fails { systol.session.Fault }
+{
+    let access = token(session, replies)?
+    let resp = systol.session.send(access, method, path, body)?
+    if resp.status == 401 {
+        let fresh = token(session, replies, access)?
+        resp = systol.session.send(fresh, method, path, body)?
+    }
+    if !resp.is_ok() { fail systol.session.fault_of(resp) }
+    resp.text() ?? ""
+}
+
+priv fn open(session: std.sync.Mutex<systol.session.Session>, replies: std.sync.Channel<Reply>, visit: u64, source: Source, offset: u64) -> Reply
+    needs { systol.mac.Bell, http.Client, std.sys.Clock } fails { systol.session.Fault }
+{
+    let text = call(session, replies, .Get, source.path(offset))?
     if source is .Playlists { return .Covers { visit, offset, page: systol.api.playlists(text) catch { _ => fail garbled() } } }
     if source is .Albums { return .Covers { visit, offset, page: systol.api.saved_albums(text) catch { _ => fail garbled() } } }
     let page = match source {
@@ -187,7 +223,7 @@ priv fn answer(session: std.sync.Mutex<systol.session.Session>, job: Job, jobs: 
         .SignOut => .SignedOut { client_id: session.with { mut s => { s.forget(); s.ends += 1; s.client_id.clone() } } }
         .Interrupt => .Done
         .Player { turn } => {
-            let text = systol.session.call(session, .Get, "/me/player?additional_types=track,episode")?
+            let text = call(session, replies, .Get, "/me/player?additional_types=track,episode")?
             // An empty body is Spotify's way of saying that nothing is playing anywhere.
             let player: Option<systol.api.Player> = if text.is_empty() { .None } else {
                 .Some(systol.api.player(text) catch { _ => fail garbled() })
@@ -196,60 +232,44 @@ priv fn answer(session: std.sync.Mutex<systol.session.Session>, job: Job, jobs: 
         }
         // The call stays outside the `catch`, which would also take its failure for a garbled answer.
         .Queue => {
-            let text = systol.session.call(session, .Get, "/me/player/queue")?
+            let text = call(session, replies, .Get, "/me/player/queue")?
             .Queue { tracks: systol.api.queue(text) catch { _ => fail garbled() } }
         }
         .Devices => {
-            let text = systol.session.call(session, .Get, "/me/player/devices")?
+            let text = call(session, replies, .Get, "/me/player/devices")?
             .Devices { all: systol.api.devices(text) catch { _ => fail garbled() } }
         }
-        .Open { visit, source, offset } => open(session, visit, source, offset)?
+        .Open { visit, source, offset } => open(session, replies, visit, source, offset)?
         .Do { command } => {
             let (method, path, body) = command.request()
             let fallback = session.with { mut s => s.fallback.clone() }
-            let _ = systol.session.call(session, method, path, body) catch {
-                systol.session.Fault.NoDevice if !fallback.is_empty() => systol.session.call(session, method, aimed(path, fallback), body)?
+            let _ = call(session, replies, method, path, body) catch {
+                systol.session.Fault.NoDevice if !fallback.is_empty() => call(session, replies, method, aimed(path, fallback), body)?
                 e => fail e
             }
             .Done
         }
         .Fallback { device } => { session.with { mut s => s.fallback = device.clone() }; .Done }
         .IsLiked { uri } => {
-            let text = systol.session.call(session, .Get, "/me/library/contains?uris=${encoded(uri)}")?
+            let text = call(session, replies, .Get, "/me/library/contains?uris=${encoded(uri)}")?
             let found = std.json.decode<Vec<bool>>(text) catch { _ => fail garbled() }
             .Liked { uri: uri.clone(), on: !found.is_empty() && found[0] }
         }
         .Like { uri, on } => {
-            let _ = systol.session.call(session, if on { .Put } else { .Delete }, "/me/library?uris=${encoded(uri)}")?
+            let _ = call(session, replies, if on { .Put } else { .Delete }, "/me/library?uris=${encoded(uri)}")?
             .Liked { uri: uri.clone(), on }
         }
     }
 }
 
-/// Passes on a refresh token that has not been saved. Called with the lock held, so that it never
-/// reaches the keychain after a newer one.
-priv fn keep(mut s: systol.session.Session, replies: std.sync.Channel<Reply>) {
-    if s.take_unsaved() is .Some(refresh) { let _ = replies.send(.Keep { client_id: s.client_id.clone(), refresh }) }
-}
-
 /// Hands over `reply` to a job taken when the listener had signed out `ends` times.
 priv fn post(session: std.sync.Mutex<systol.session.Session>, ends: u64, lane: Lane, move reply: Reply, replies: std.sync.Channel<Reply>) {
     session.with { mut s =>
-        keep(mut s, replies)
+        let _ = keep(mut s, replies)
         // What was asked for before a sign-out must not fill the window after it.
         let _ = replies.send(if s.ends == ends || reply is .SignedOut { .. } { reply } else { .Done })
         let _ = replies.send(.Finished { lane })
     }
-}
-
-/// Gets the token while the window still opens, so that its first list need not wait for it.
-priv fn warm(session: std.sync.Mutex<systol.session.Session>, replies: std.sync.Channel<Reply>) needs { systol.mac.Bell, http.Client, std.sys.Clock } {
-    session.with { mut s =>
-        // The list that needs the token asks again after a failure, and says what is wrong.
-        let _ = s.token() catch { _ => "" }
-        keep(mut s, replies)
-    }
-    systol.mac.Bell.ring()
 }
 
 /// Serves the jobs of one lane one at a time, in order, until the channel closes.
@@ -270,7 +290,9 @@ pub fn run(session: std.sync.Mutex<systol.session.Session>, jobs: std.sync.Chann
         let back = job is .Restore { .. } && reply is .SignedIn
         post(session, ends, job.lane(), move reply, replies)
         systol.mac.Bell.ring()
-        if back { warm(session, replies) }
+        // The token comes while the window still opens, so that its first list need not wait for it. After
+        // a failure the list asks again, and says what is wrong.
+        if back { let _ = try token(session, replies) }
     }
 }
 
