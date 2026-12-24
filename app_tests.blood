@@ -721,6 +721,24 @@ test "signing out deletes the player's key and account too" {
     assert s.errands == [.Speaker { order: .Forget }] && s.outbox == [.SignOut]
 }
 
+test "a look at the player leaves with a tick of the clock, and a slow answer does not hurry the next" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.now_ms = 7000
+    update(mut s, .Tick, mut cmds)
+    assert s.polling
+    s.now_ms = 7300
+    receive(mut s, .Player { turn: 0, player: .Some(playing("a", 6000)) }, mut cmds)
+    s.now_ms = 11_002
+    assert s.rest_ms() == .Some(998)
+    s.now_ms = 12_000
+    update(mut s, .Tick, mut cmds)
+    assert s.polling
+    s.now_ms = 21_000
+    receive(mut s, .Player { turn: 0, player: .Some(playing("a", 20_000)) }, mut cmds)
+    assert s.poll_at_ms == 22_000
+}
+
 test "the window sleeps until something changes on it, and until the end of the song when nobody sees it" {
     let s = ready(playing("a", 0))
     assert s.rest_ms() == .Some(1000)

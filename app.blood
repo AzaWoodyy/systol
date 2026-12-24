@@ -170,6 +170,8 @@ pub struct State {
     pub turn: u64 = 0
     pub poll_at_ms: u64 = 0
     pub polling: bool = false
+    /// When the last look at the player left.
+    pub asked_ms: u64 = 0
     pub liked: Option<bool> = .None
     pub seek: Option<u64> = .None
     pub seek_turn: u64 = 0
@@ -628,6 +630,7 @@ priv fn take_off(mut s: State, mut cmds: ui.Cmds<Msg>) {
 priv fn poll(mut s: State) {
     if s.polling { return }
     s.polling = true
+    s.asked_ms = s.now_ms
     s.ask(.Player { turn: s.turn })
 }
 
@@ -996,7 +999,9 @@ priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
     if s.volume_told == s.volume { s.volume = .None }
     let device = if s.player is .Some(p) && p.device is .Some(d) { d.id.clone() } else { "" }
     for d in mut s.devices { d.active = d.id == device }
-    let wait = if s.playing() { POLL_PLAYING_MS } else { POLL_IDLE_MS }
+    // Counted from the last look, not from its answer: the next one then leaves with a tick of the clock
+    // and wakes the window no more often.
+    let wait = if s.playing() { std.num.max(POLL_PLAYING_MS.saturating_sub(s.now_ms.saturating_sub(s.asked_ms)), 1000) } else { POLL_IDLE_MS }
     if s.track() is .Some(t) {
         want_playing(mut s, t)
         // A drag along the last song means nothing in this one.
