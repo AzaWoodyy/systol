@@ -1,0 +1,272 @@
+namespace sillon.app
+
+fn tune(name: str, ms: u64 = 200_000) -> sillon.api.Track {
+    sillon.api.Track { uri: "spotify:track:$name", title: name.clone(), art_small: "https://i/$name", art_large: "https://i/$name-large", duration_ms: ms }
+}
+
+fn playing(name: str, at: u64) -> sillon.api.Player {
+    sillon.api.Player { track: .Some(tune(name)), playing: true, progress_ms: at }
+}
+
+/// Signed in, with the opening requests already sent and `player` on screen at time 1000.
+fn ready(move player: sillon.api.Player) -> State {
+    let s = State { account: .In, now_ms: 1000 }
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Player { turn: 0, player: .Some(player) }, mut cmds)
+    s.outbox = []
+    s.open_jobs = 0
+    s
+}
+
+test "signing in loads the library, the player and the devices" {
+    let s = State.start(false, "id", "r")
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .SignedIn, mut cmds)
+    assert s.account == .In && s.loading
+    assert s.outbox == [.Restore { client_id: "id", refresh: "r" }, .Playlists { offset: 0 }, .Open { visit: 1, source: .Liked, offset: 0 }, .Player { turn: 0 }, .Devices]
+}
+
+test "the position moves with the clock and stops at the end of the song" {
+    let s = ready(playing("a", 10_000))
+    s.now_ms = 4000
+    assert s.progress() == 13_000
+    s.now_ms = 900_000
+    assert s.progress() == 200_000
+}
+
+test "pausing holds the position and ignores a snapshot asked for earlier" {
+    let s = ready(playing("a", 10_000))
+    let cmds = ui.Cmds.new<Msg>()
+    s.now_ms = 3000
+    update(mut s, .TogglePlay, mut cmds)
+    assert !s.playing() && s.outbox == [.Do { command: .Pause }]
+    s.now_ms = 9000
+    assert s.progress() == 12_000
+    receive(mut s, .Player { turn: 0, player: .Some(playing("a", 12_500)) }, mut cmds)
+    assert !s.playing()
+    receive(mut s, .Player { turn: 1, player: .Some(playing("a", 12_500)) }, mut cmds)
+    assert s.playing()
+}
+
+test "a drag sends one seek, for where it stopped" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .SeekTo { ms: 50_000 }, mut cmds)
+    update(mut s, .SeekTo { ms: 60_000 }, mut cmds)
+    update(mut s, .SeekSettled { turn: 1 }, mut cmds)
+    assert s.outbox.is_empty() && s.progress() == 60_000
+    update(mut s, .SeekSettled { turn: 2 }, mut cmds)
+    assert s.outbox == [.Do { command: .Seek { ms: 60_000 } }] && s.progress() == 60_000
+}
+
+test "a page from a list already left is dropped" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    receive(mut s, .Tracks { visit: 1, offset: 0, page: sillon.api.TrackPage { tracks: [tune("old")] } }, mut cmds)
+    assert s.tracks.is_empty() && s.loading
+    receive(mut s, .Tracks { visit: 2, offset: 0, page: sillon.api.TrackPage { tracks: [tune("new")] } }, mut cmds)
+    assert s.tracks.len() == 1 && !s.loading
+}
+
+test "a playlist plays in its context, and liked songs as a run from the row" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.tracks = [tune("x"), tune("y"), tune("z")]
+    update(mut s, .PlayRow { at: 1 }, mut cmds)
+    assert s.outbox.contains(.Do { command: .PlayTracks { uris: ["spotify:track:y", "spotify:track:z"] } })
+    s.source = .Playlist(sillon.api.Collection { id: "p", uri: "spotify:playlist:p", title: "P" })
+    update(mut s, .PlayRow { at: 2 }, mut cmds)
+    assert s.outbox.contains(.Do { command: .PlayIn { context: "spotify:playlist:p", track: "spotify:track:z" } })
+    assert s.track() == .Some(tune("z"))
+}
+
+test "a refused like goes back to what it was" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.liked = .Some(false)
+    update(mut s, .Like, mut cmds)
+    assert s.liked == .Some(true)
+    receive(mut s, .Failed { fault: .Refused { why: "no" }, visit: .None, unliked: .Some(("spotify:track:a", false)), poll: false }, mut cmds)
+    assert s.liked == .Some(false)
+}
+
+test "a list that did not load can be asked for again, and so can the playlists" {
+    let s = State.start(false, "id", "r")
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .SignedIn, mut cmds)
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .Some(1), unliked: .None, poll: false }, mut cmds)
+    assert s.broken && !s.loading
+    s.outbox = []
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    update(mut s, .MorePlaylists, mut cmds)
+    assert !s.broken && s.outbox == [.Open { visit: 2, source: .Liked, offset: 0 }, .Playlists { offset: 0 }]
+    let page = sillon.api.CollectionPage { items: [sillon.api.Collection { id: "p", uri: "", title: "P" }] }
+    receive(mut s, .Playlists { offset: 0, page: page.clone() }, mut cmds)
+    receive(mut s, .Playlists { offset: 0, page }, mut cmds)
+    assert s.playlists.len() == 1
+}
+
+test "without a device the device list opens, and a rate limit pauses polling" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Failed { fault: .NoDevice, visit: .None, unliked: .None, poll: false }, mut cmds)
+    assert s.panel == .Devices && s.outbox == [.Devices]
+    receive(mut s, .Failed { fault: .RateLimited { secs: 30 }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    s.outbox = []
+    s.now_ms = 30_000
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox.is_empty()
+    s.now_ms = 31_000
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox.len() == 1
+}
+
+test "only the last keystroke searches" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .SearchText { text: "ni" }, mut cmds)
+    update(mut s, .SearchText { text: "night" }, mut cmds)
+    update(mut s, .SearchSettled { turn: 1 }, mut cmds)
+    assert s.outbox.is_empty()
+    update(mut s, .SearchSettled { turn: 2 }, mut cmds)
+    assert s.outbox == [.Open { visit: 1, source: .Search { text: "night" }, offset: 0 }]
+    update(mut s, .SearchText { text: "nights" }, mut cmds)
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    update(mut s, .SearchSettled { turn: 3 }, mut cmds)
+    assert s.source == .Albums && s.search == ""
+}
+
+test "covers off screen are let go, and those still loading are kept" {
+    let s = ready(playing("a", 0))
+    s.tracks = [tune("x")]
+    s.art = Map.new()
+    s.art.insert("https://i/x", ui.ImageId { raw: 1 })
+    s.art.insert("https://i/gone", ui.ImageId { raw: 2 })
+    s.art.insert("https://i/loading", ui.ImageId.none())
+    assert s.drop_covers(10).is_empty()
+    assert s.drop_covers(1) == [ui.ImageId { raw: 2 }]
+    assert s.art.contains("https://i/x") && s.art.contains("https://i/loading") && !s.art.contains("https://i/gone")
+}
+
+test "client ids and links are checked before they are used" {
+    assert valid_client_id("0123456789abcdef0123456789abcdef") && !valid_client_id("0123") && !valid_client_id("0123456789abcdef 123456789abcdef")
+    assert web_link("spotify:track:x") == .Some("https://open.spotify.com/track/x") && web_link("spotify:local:a:b:c") == .None
+}
+
+test "the queue is asked for again after a song is picked, though the song shown does not change" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.queue = [tune("b"), tune("c"), tune("d")]
+    update(mut s, .Next, mut cmds)
+    update(mut s, .Next, mut cmds)
+    assert s.track() == .Some(tune("c")) && s.queue == [tune("d")]
+    s.outbox = []
+    receive(mut s, .Player { turn: 2, player: .Some(playing("c", 0)) }, mut cmds)
+    assert s.outbox == [.Queue]
+    receive(mut s, .Player { turn: 2, player: .Some(playing("c", 5000)) }, mut cmds)
+    assert s.outbox == [.Queue]
+}
+
+test "a refused look at the player waits, and another failure leaves the look in flight" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.polling = true
+    receive(mut s, .Failed { fault: .Refused { why: "no" }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    assert s.polling && s.poll_at_ms == 1700
+    receive(mut s, .Failed { fault: .Refused { why: "no" }, visit: .None, unliked: .None, poll: true }, mut cmds)
+    assert !s.polling && s.poll_at_ms == 16_000
+}
+
+test "a snapshot asked for before a volume drag does not undo it" {
+    let s = ready(sillon.api.Player { device: .Some(sillon.api.Device { id: "d", name: "D", volume: .Some(20) }), ..playing("a", 0) })
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .VolumeTo { percent: 70 }, mut cmds)
+    receive(mut s, .Player { turn: 0, player: .Some(playing("a", 0)) }, mut cmds)
+    update(mut s, .VolumeSettled { turn: 1 }, mut cmds)
+    assert s.outbox.contains(.Do { command: .Volume { percent: 70 } })
+}
+
+test "a drag ends when a shorter song starts" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .SeekTo { ms: 190_000 }, mut cmds)
+    let short = sillon.api.Player { track: .Some(tune("b", 60_000)), playing: true, progress_ms: 0 }
+    receive(mut s, .Player { turn: 0, player: .Some(short) }, mut cmds)
+    assert s.seek.is_none() && s.progress() == 0
+}
+
+test "the look after a command waits for its answer" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .TogglePlay, mut cmds)
+    s.now_ms = 4000
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox == [.Do { command: .Pause }]
+    receive(mut s, .Done, mut cmds)
+    s.now_ms = 4700
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox == [.Do { command: .Pause }, .Player { turn: 1 }]
+}
+
+test "signing out on purpose says nothing about a lost sign-in" {
+    let s = State.start(false, "id", "r")
+    let cmds = ui.Cmds.new<Msg>()
+    assert s.client_id == "id"
+    receive(mut s, .SignedOut { client_id: "id" }, mut cmds)
+    receive(mut s, .Failed { fault: .SignedOut, visit: .None, unliked: .None, poll: true }, mut cmds)
+    assert s.notice == "" && s.account == .Out
+}
+
+test "a snapshot says which device plays, and one with no song empties what was next" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    let mac = sillon.api.Device { id: "mac", name: "Mac", active: true }
+    s.devices = [mac.clone(), sillon.api.Device { id: "phone", name: "Phone" }]
+    s.queue = [tune("b")]
+    update(mut s, .MoveTo { at: 1 }, mut cmds)
+    assert s.devices[1].active
+    receive(mut s, .Player { turn: 1, player: .Some(sillon.api.Player { device: .Some(mac), ..playing("a", 0) }) }, mut cmds)
+    assert s.devices[0].active && !s.devices[1].active && s.queue.len() == 1
+    receive(mut s, .Player { turn: 1, player: .None }, mut cmds)
+    assert s.queue.is_empty() && !s.devices[0].active
+}
+
+test "trying a failed search again keeps its words, and signing out clears them" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.search = "night"
+    update(mut s, .Go { source: .Search { text: "night" } }, mut cmds)
+    assert s.search == "night"
+    receive(mut s, .SignedOut { client_id: "id" }, mut cmds)
+    assert s.search == ""
+}
+
+test "changing song drops a seek that has not been sent" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .SeekTo { ms: 50_000 }, mut cmds)
+    update(mut s, .Previous, mut cmds)
+    update(mut s, .SeekSettled { turn: 1 }, mut cmds)
+    assert s.outbox == [.Do { command: .Previous }]
+}
+
+test "shuffle and repeat say why they do nothing when nothing plays" {
+    let s = State { account: .In }
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Shuffle, mut cmds)
+    assert s.notice == "Pick a song to start." && s.outbox.is_empty()
+    s.notice = ""
+    update(mut s, .Repeat, mut cmds)
+    assert s.notice == "Pick a song to start." && s.outbox.is_empty()
+}
+
+test "previous restarts a song that is under way, and leaves one that has just begun" {
+    let s = ready(playing("a", 30_000))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Previous, mut cmds)
+    assert s.progress() == 0 && s.outbox == [.Do { command: .Seek { ms: 0 } }]
+    update(mut s, .Previous, mut cmds)
+    assert s.outbox.len() == 2 && s.outbox.contains(.Do { command: .Previous })
+}

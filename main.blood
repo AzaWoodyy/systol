@@ -1,0 +1,142 @@
+/// Sillon, an unofficial desktop client for Spotify. This file wires the window to its workers.
+namespace sillon
+
+priv const KEEP_COVERS: u64 = 300
+
+priv struct Options { demo: bool = false, shot: Option<str> = .None }
+
+/// `--demo` runs without an account. `--shot FILE` saves the window as a PNG after three seconds and quits.
+priv fn options(args: Vec<str>) -> Options {
+    let o = Options {}
+    for i in 0..args.len() {
+        if args[i] == "--demo" { o.demo = true }
+        if args[i] == "--shot" { o.shot = args.get_cloned(i + 1) }
+    }
+    o
+}
+
+priv fn serve(demo: bool, jobs: std.sync.Channel<worker.Job>, replies: std.sync.Channel<worker.Reply>)
+    needs { http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
+{
+    if demo { sillon.demo.run(jobs, replies) } else { sillon.worker.run(jobs, replies) }
+}
+
+priv fn serve_art(demo: bool, wanted: std.sync.Channel<str>, ready: std.sync.Channel<worker.Art>) needs { http.Client } {
+    if demo { sillon.demo.run_art(wanted, ready) } else { sillon.worker.run_art(wanted, ready) }
+}
+
+priv const KEYCHAIN: str = "sillon"
+
+priv fn recall(account: str) -> str needs { ui.desktop.CredentialHost, std.sys.Stdio } {
+    let raw = ui.desktop.CredentialHost.get(KEYCHAIN, account) catch {
+        ui.desktop.CredentialError.NotFound => return ""
+        e => { std.sys.Stdio.eprintln("sillon: the keychain did not give the saved sign-in ($e)"); return "" }
+    }
+    std.text.from_utf8(raw) ?? ""
+}
+
+priv fn keep(client_id: str, refresh: str) needs { ui.desktop.CredentialHost } fails { ui.desktop.CredentialError } {
+    if refresh.is_empty() {
+        ui.desktop.CredentialHost.delete(KEYCHAIN, "refresh_token") catch {
+            ui.desktop.CredentialError.NotFound => {}
+            e => fail e
+        }
+        return
+    }
+    ui.desktop.CredentialHost.set(KEYCHAIN, "client_id", client_id)?
+    ui.desktop.CredentialHost.set(KEYCHAIN, "refresh_token", refresh)?
+}
+
+priv fn run_errand(e: app.Errand) needs { ui.desktop.Host, ui.desktop.CredentialHost, std.sys.Stdio } {
+    match e {
+        .Browse { url } => if (try ui.desktop.Host.open_url(url)).is_err() {
+            std.sys.Stdio.eprintln("sillon: no browser opened for the sign-in")
+        }
+        .Keep { client_id, refresh } => if (try keep(client_id, refresh)).is_err() {
+            std.sys.Stdio.eprintln("sillon: the keychain did not save the sign-in, so the next start will ask again")
+        }
+    }
+}
+
+priv fn shell(s: app.State, shot: Option<str>, mut sh: ui.app.Shell<ui.app.Main, app.Msg>) {
+    sh.window_with(ui.app.MAIN, "Sillon", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size { w: 1120.0, h: 760.0 }, min: .Some(ui.app.Size { w: 960.0, h: 620.0 }) }
+        capacity: 4096
+        theme: if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+    })
+    // While the browser has the sign-in there is nothing to hurry for.
+    if s.busy() { sh.every("drain", std.time.millis(if s.account is .Waiting { 250 } else { 30 }), .Drain) }
+    // Signed out, the tick still notices a switch between light and dark.
+    sh.every("tick", std.time.millis(if s.playing() || shot.is_some() { 500 } else { 2000 }), .Tick)
+}
+
+pub fn main() -> u8 {
+    provide { sillon.look.AppearanceSys, http.Client.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live } {
+        let o = options(std.os.args())
+        let jobs = std.sync.Channel.new<worker.Job>(0)
+        let replies = std.sync.Channel.new<worker.Reply>(0)
+        let wanted = std.sync.Channel.new<str>(0)
+        let ready = std.sync.Channel.new<worker.Art>(0)
+        let code: u8 = scope {
+            let serving = fork { serve(o.demo, jobs, replies) }
+            let art_one = fork { serve_art(o.demo, wanted, ready) }
+            let art_two = fork { serve_art(o.demo, wanted, ready) }
+            let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
+            r.font(sillon.view.DISPLAY, "Futura")
+            // The keychain answers on this thread only, so its values travel with the messages.
+            let s = if o.demo { app.State.start(true, "", "") } else { app.State.start(false, recall("client_id"), recall("refresh_token")) }
+            s.dark = sillon.look.AppearanceSys.is_dark() != 0
+            let opened_ms = sillon.session.now_ms()
+            let code: u8 = 0
+            loop {
+                for job in std.mem.take(mut s.outbox) { let _ = jobs.send(job.clone()) }
+                for url in std.mem.take(mut s.covers) { let _ = wanted.send(url.clone()) }
+                for errand in std.mem.take(mut s.errands) { run_errand(errand) }
+                while ready.try_recv() is .Ok(art) {
+                    s.open_covers -= 1
+                    if art.image is .Some(im) {
+                        let _ = r.with_window(ui.app.MAIN) { mut w =>
+                            s.art.insert(art.url.clone(), w.upload_image(im.pixels, im.w.to_u64(), im.h.to_u64()))
+                        }
+                    }
+                    r.invalidate(ui.app.MAIN)
+                }
+                for id in s.drop_covers(KEEP_COVERS) { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(id) } }
+                let going = r.next(mut s, { s, mut sh => shell(s, o.shot, mut sh) }, { _, s, mut v => sillon.view.draw(s, mut v) },
+                    { mut s, move msg, mut cmds =>
+                        s.now_ms = sillon.session.now_ms()
+                        s.dark = sillon.look.AppearanceSys.is_dark() != 0
+                        while replies.try_recv() is .Ok(reply) { app.receive(mut s, reply, mut cmds) }
+                        app.update(mut s, msg, mut cmds)
+                    })
+                if !going { break }
+                if !r.is_open(ui.app.MAIN) { code = 2; break }
+                if o.shot is .Some(path) && sillon.session.now_ms() > opened_ms + 3000 {
+                    let saved = false
+                    let _ = r.with_window(ui.app.MAIN) { mut w => saved = w.screenshot(path) }
+                    if !saved { code = 1 }
+                    break
+                }
+            }
+            r.close()
+            // A sign-out pressed just before quitting still has to delete the saved token.
+            for job in std.mem.take(mut s.outbox) { if job is .SignOut { let _ = jobs.send(job.clone()) } }
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(wanted)
+            serving.join_ok()
+            art_one.join_ok()
+            art_two.join_ok()
+            for errand in std.mem.take(mut s.errands) { if errand is .Keep { .. } { run_errand(errand) } }
+            // A token renewed during the last job replaces the saved one, which no longer works.
+            while replies.try_recv() is .Ok(reply) {
+                if reply is .Keep { client_id, refresh } { run_errand(.Keep { client_id: client_id.clone(), refresh: refresh.clone() }) }
+            }
+            code
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+        std.sync.Channel.release(move wanted)
+        std.sync.Channel.release(move ready)
+        code
+    }
+}

@@ -1,0 +1,72 @@
+namespace sillon.worker
+
+const TOKEN: str = r#"{"access_token":"fresh","token_type":"Bearer","expires_in":3600,"refresh_token":"second"}"#
+
+test "an old sign-in is renewed first, and the new refresh token is kept" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
+        http.ClientStubCtrl.on_get("/v1/me/player", 204, "")
+        let s = sillon.session.Session.resume("id", "first")
+        assert s.can_resume() && s.call(.Get, "/me/player")? == ""
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && s.take_unsaved() == .Some("second") && s.take_unsaved() == .None
+        assert (if sent[0].body is .Text { data } { data.clone() } else { "" }) == "grant_type=refresh_token&refresh_token=first&client_id=id"
+        // The access token goes to the API only.
+        assert sent[0].headers.get("Authorization") == .None && sent[1].headers.get("Authorization") == .Some("Bearer fresh")
+    }
+}
+
+test "a revoked sign-in is forgotten, and a passing failure is not" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/token", 503, "busy")
+        let s = sillon.session.Session.resume("id", "first")
+        assert (try s.call(.Get, "/me/player")).err() is .Some(.Refused { .. }) && s.take_unsaved() == .None && s.can_resume()
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/api/token", 400, r#"{"error":"invalid_grant"}"#)
+        assert (try s.call(.Get, "/me/player")).err() == .Some(.SignedOut) && s.take_unsaved() == .Some("") && !s.can_resume()
+    }
+}
+
+test "Spotify's reasons become faults the window can explain" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
+        http.ClientStubCtrl.on_put("/v1/me/player/play", 404, r#"{"error":{"status":404,"message":"x","reason":"NO_ACTIVE_DEVICE"}}"#)
+        http.ClientStubCtrl.on_put("/v1/me/player/pause", 403, r#"{"error":{"status":403,"message":"x","reason":"PREMIUM_REQUIRED"}}"#)
+        let s = sillon.session.Session.resume("id", "first")
+        assert (try s.call(.Put, "/me/player/play")).err() == .Some(.NoDevice)
+        assert (try s.call(.Put, "/me/player/pause")).err() == .Some(.NeedsPremium)
+    }
+}
+
+test "commands and lists use the paths Spotify documents" {
+    assert Command.PlayIn { context: "spotify:playlist:p", track: "spotify:track:t" }.request() == (.Put, "/me/player/play", r#"{"context_uri":"spotify:playlist:p","offset":{"uri":"spotify:track:t"}}"#)
+    assert Command.Enqueue { uri: "spotify:track:t" }.request().1 == "/me/player/queue?uri=spotify%3Atrack%3At"
+    assert Command.Shuffle { on: true }.request().1 == "/me/player/shuffle?state=true"
+    assert Command.Repeat { mode: .All }.request().1 == "/me/player/repeat?state=context"
+    let p = sillon.api.Collection { id: "p", uri: "", title: "" }
+    assert Source.Playlist(p).path(50) == "/playlists/p/items?limit=50&offset=50&additional_types=track,episode"
+    assert Source.Search { text: "a&b c" }.path(0) == "/search?type=track&limit=10&offset=0&q=a%26b%20c"
+}
+
+test "each job ends with one Finished, failed or not" {
+    provide { http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Fixed } {
+        let jobs = std.sync.Channel.new<Job>(0)
+        let replies = std.sync.Channel.new<Reply>(0)
+        let _ = jobs.send(.Restore { client_id: "id", refresh: "" })
+        let _ = jobs.send(.Queue)
+        std.sync.Channel.close(jobs)
+        run(jobs, replies)
+        let told: Vec<str> = []
+        while replies.try_recv() is .Ok(reply) {
+            told.push(match reply {
+                .SignedOut { client_id } => "signed out $client_id"
+                .Failed { fault: .SignedOut, .. } => "failed for want of a sign-in"
+                .Finished => "finished"
+                _ => "other"
+            })
+        }
+        assert told == ["signed out id", "finished", "failed for want of a sign-in", "finished"]
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+    }
+}

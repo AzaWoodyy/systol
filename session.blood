@@ -1,0 +1,125 @@
+/// Signed-in calls to the Web API: tokens, their refresh, and what each failure means.
+namespace sillon.session
+
+priv const EARLY_MS: u64 = 60_000
+
+@derive(Eq, Show)
+pub enum Fault {
+    /// Nobody is signed in, or Spotify no longer accepts the sign-in.
+    SignedOut
+    RateLimited { secs: u64 }
+    NoDevice
+    NeedsPremium
+    Refused { why: str }
+    Offline { why: str }
+}
+
+pub struct Session {
+    pub client_id: str = ""
+    priv access: str = ""
+    priv refresh: str = ""
+    priv expires_ms: u64 = 0
+    /// Set when the refresh token changed and has not been handed over for saving.
+    priv unsaved: bool = false
+}
+
+@derive(std.Json)
+priv struct WireToken { access_token: str, expires_in: u64, refresh_token: Option<str> }
+@derive(std.Json)
+priv struct WireTokenError { error: Option<str> }
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+pub fn Session.new() -> Session { Session {} }
+
+/// The last sign-in. Either part may be empty.
+pub fn Session.resume(client_id: str, refresh: str) -> Session { Session { client_id: client_id.clone(), refresh: refresh.clone() } }
+
+pub fn Session.can_resume(s: Session) -> bool { !s.client_id.is_empty() && !s.refresh.is_empty() }
+
+/// The refresh token to save, once after each change. Empty means to delete the saved one.
+pub fn Session.take_unsaved(mut s: Session) -> Option<str> {
+    if !s.unsaved { return .None }
+    s.unsaved = false
+    .Some(s.refresh.clone())
+}
+
+/// Forgets the tokens. The client id stays for the next sign-in.
+pub fn Session.forget(mut s: Session) {
+    s.access = ""
+    s.refresh = ""
+    s.expires_ms = 0
+    s.unsaved = true
+}
+
+priv fn offline(e: http.ClientError) -> Fault {
+    match e {
+        .Request { kind, .. } => .Offline { why: "$kind" }
+        .Response { status, .. } => .Refused { why: "Spotify answered $status" }
+    }
+}
+
+priv fn request_token(mut s: Session, fields: Vec<(str, str)>) needs { http.Client, std.sys.Clock } fails { Fault } {
+    let req = http.ClientRequest.post(sillon.auth.TOKEN)
+        .with_text_body(sillon.auth.form(fields))
+        .with_header("Content-Type", "application/x-www-form-urlencoded") catch { _ => fail .Refused { why: "bad token request" } }
+    let resp = http.Client.execute(req) catch { e => fail offline(e) }
+    let text = resp.text() ?? ""
+    if !resp.is_ok() {
+        let code = (std.json.decode<WireTokenError>(text) ?? WireTokenError { error: .None }).error ?? ""
+        // Only `invalid_grant` ends the sign-in. Anything else may pass, so the tokens stay.
+        if code == "invalid_grant" { s.forget(); fail .SignedOut }
+        if code == "invalid_client" { fail .Refused { why: "Spotify does not know this client ID" } }
+        if resp.status == 429 { fail .RateLimited { secs: resp.retry_after_secs() ?? 5 } }
+        fail .Refused { why: if code.is_empty() { "Spotify answered ${resp.status}" } else { "Spotify answered $code" } }
+    }
+    let token = std.json.decode<WireToken>(text) catch { _ => fail .Refused { why: "unreadable token" } }
+    s.access = token.access_token.clone()
+    s.expires_ms = now_ms() + token.expires_in * 1000
+    // Spotify sends a new refresh token only sometimes, and then the old one stops working.
+    if token.refresh_token is .Some(fresh) {
+        s.refresh = fresh.clone()
+        s.unsaved = true
+    }
+}
+
+pub fn Session.redeem(mut s: Session, code: str, verifier: str, redirect: str) needs { http.Client, std.sys.Clock } fails { Fault } {
+    request_token(mut s, [
+        ("grant_type", "authorization_code"), ("code", code.clone()), ("redirect_uri", redirect.clone()),
+        ("client_id", s.client_id.clone()), ("code_verifier", verifier.clone()),
+    ])?
+}
+
+priv fn renew(mut s: Session) needs { http.Client, std.sys.Clock } fails { Fault } {
+    if !s.can_resume() { fail .SignedOut }
+    request_token(mut s, [
+        ("grant_type", "refresh_token"), ("refresh_token", s.refresh.clone()), ("client_id", s.client_id.clone()),
+    ])?
+}
+
+priv fn send(s: Session, method: http.Method, path: str, body: str) -> http.ClientResponse needs { http.Client } fails { Fault } {
+    let req = http.ClientRequest.new(method, "${sillon.api.ROOT}$path").with_bearer(s.access) catch { _ => fail .SignedOut }
+    if !body.is_empty() { req = req.with_json_body(body) }
+    http.Client.execute(req) catch { e => fail offline(e) }
+}
+
+priv fn fault_of(resp: http.ClientResponse) -> Fault {
+    let (reason, message) = sillon.api.error_of(resp.text() ?? "")
+    if resp.status == 429 { return .RateLimited { secs: resp.retry_after_secs() ?? 5 } }
+    if reason == "NO_ACTIVE_DEVICE" { return .NoDevice }
+    if reason == "PREMIUM_REQUIRED" { return .NeedsPremium }
+    .Refused { why: if message.is_empty() { "Spotify answered ${resp.status}" } else { message } }
+}
+
+/// Calls `path` and gives the response text, empty for `204 No Content`. Renews the access token
+/// when it is about to run out, and once more if Spotify rejects it early.
+pub fn Session.call(mut s: Session, method: http.Method, path: str, body: str = "") -> str needs { http.Client, std.sys.Clock } fails { Fault } {
+    if s.access.is_empty() || now_ms() + EARLY_MS >= s.expires_ms { renew(mut s)? }
+    let resp = send(s, method, path, body)?
+    if resp.status == 401 {
+        renew(mut s)?
+        resp = send(s, method, path, body)?
+    }
+    if !resp.is_ok() { fail fault_of(resp) }
+    resp.text() ?? ""
+}

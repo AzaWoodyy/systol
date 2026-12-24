@@ -1,0 +1,24 @@
+/// Sillon: an unofficial native desktop client for a Spotify account.
+Package {
+    name: "sillon"
+    version: "0.1.0"
+    toolchain: "0.0.22"
+    entry: "sillon.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    ffi: Ffi {
+        symbols: ["sillon_is_dark"]
+        macos: Link { c_sources: ["appearance.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"], frameworks: ["CoreFoundation"] }
+    }
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

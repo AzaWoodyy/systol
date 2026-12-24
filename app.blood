@@ -1,0 +1,537 @@
+/// Everything the window knows and how messages change it. No I/O: work for the background goes
+/// into `outbox` and `covers`, which `main` empties after each message.
+namespace sillon.app
+
+@derive(Eq, Show)
+pub enum Account { Checking, Out, Waiting, In }
+
+@derive(Eq, Show)
+pub enum Panel { Queue, Devices }
+
+@derive(Eq, Show)
+pub enum Msg {
+    Tick
+    Drain
+    ClientId { text: str }
+    Connect
+    CancelConnect
+    OpenDashboard
+    SignOut
+    SearchText { text: str }
+    SearchSettled { turn: u64 }
+    FocusSearch
+    Go { source: sillon.worker.Source }
+    More
+    MorePlaylists
+    PlayRow { at: u64 }
+    PlayQueued { at: u64 }
+    Enqueue { at: u64 }
+    TogglePlay
+    Next
+    Previous
+    SeekTo { ms: u64 }
+    SeekSettled { turn: u64 }
+    VolumeTo { percent: u64 }
+    VolumeSettled { turn: u64 }
+    Shuffle
+    Repeat
+    Like
+    Show { panel: Panel }
+    MoveTo { at: u64 }
+    OpenInSpotify
+    Dismiss { turn: u64 }
+}
+
+/// What `main` must do on the window's own thread.
+@derive(Eq, Show)
+pub enum Errand { Browse { url: str }, Keep { client_id: str, refresh: str } }
+
+pub struct State {
+    pub account: Account = .Checking
+    pub demo: bool = false
+    /// macOS is in dark mode.
+    pub dark: bool = false
+    pub client_id: str = ""
+    pub now_ms: u64 = 0
+
+    pub playlists: Vec<sillon.api.Collection> = []
+    pub playlists_next: Option<u64> = .None
+
+    pub source: sillon.worker.Source = .Liked
+    pub visit: u64 = 0
+    pub tracks: Vec<sillon.api.Track> = []
+    pub albums: Vec<sillon.api.Collection> = []
+    pub next: Option<u64> = .None
+    pub loading: bool = false
+    /// The open list did not load, so an empty shelf says nothing about it.
+    pub broken: bool = false
+    pub search: str = ""
+    pub search_turn: u64 = 0
+
+    pub player: Option<sillon.api.Player> = .None
+    /// When `player.progress_ms` was true.
+    pub player_at_ms: u64 = 0
+    /// Bumped by every command, so a snapshot asked for before it is ignored.
+    pub turn: u64 = 0
+    pub poll_at_ms: u64 = 0
+    pub polling: bool = false
+    pub liked: Option<bool> = .None
+    pub seek: Option<u64> = .None
+    pub seek_turn: u64 = 0
+    pub volume: Option<u64> = .None
+    pub volume_turn: u64 = 0
+
+    pub panel: Panel = .Queue
+    pub queue: Vec<sillon.api.Track> = []
+    /// The `turn` the queue was last asked for in. Any command may change what comes next.
+    pub queue_turn: u64 = 0
+    pub devices: Vec<sillon.api.Device> = []
+
+    pub notice: str = ""
+    pub notice_turn: u64 = 0
+
+    pub outbox: Vec<sillon.worker.Job> = []
+    pub errands: Vec<Errand> = []
+    /// Jobs sent whose `.Finished` has not come back.
+    pub open_jobs: u64 = 0
+    pub covers: Vec<str> = []
+    pub open_covers: u64 = 0
+    /// Every cover asked for. `ImageId.none()` stands for one that is loading or unreadable.
+    pub art: Map<str, ui.ImageId> = Map.new()
+}
+
+pub const DASHBOARD: str = "https://developer.spotify.com/dashboard"
+/// Spotify settles a command a little after it answers.
+priv const SETTLE_MS: u64 = 700
+priv const POLL_PLAYING_MS: u64 = 5_000
+priv const POLL_IDLE_MS: u64 = 15_000
+/// Past this, Previous goes back to the start of the song. Spotify refuses it when no song came before.
+priv const RESTART_MS: u64 = 3_000
+priv const TRACKS_AT_ONCE: u64 = 100
+priv const PICK_FIRST: str = "Pick a song to start."
+
+pub fn State.start(demo: bool, client_id: str, refresh: str) -> State {
+    let s = State { demo, client_id: client_id.clone() }
+    s.ask(.Restore { client_id: client_id.clone(), refresh: refresh.clone() })
+    s
+}
+
+pub fn State.ask(mut s: State, move job: sillon.worker.Job) {
+    s.outbox.push(job)
+    s.open_jobs += 1
+}
+
+pub fn State.busy(s: State) -> bool { s.open_jobs > 0 || s.open_covers > 0 }
+
+pub fn State.playing(s: State) -> bool { if s.player is .Some(p) { p.playing } else { false } }
+
+pub fn State.track(s: State) -> Option<sillon.api.Track> { if s.player is .Some(p) { p.track.clone() } else { .None } }
+
+/// Where playback is now: the last snapshot, moved on by the time since, or the drag in progress.
+pub fn State.progress(s: State) -> u64 {
+    if s.seek is .Some(ms) { return ms }
+    let .Some(p) = s.player else { return 0 }
+    let .Some(t) = p.track else { return 0 }
+    let gone = if p.playing && s.now_ms > s.player_at_ms { s.now_ms - s.player_at_ms } else { 0 }
+    std.num.min(p.progress_ms + gone, t.duration_ms)
+}
+
+/// `.None` when no device is active or it has no volume control.
+pub fn State.volume_now(s: State) -> Option<u64> {
+    if s.volume.is_some() { return s.volume }
+    let .Some(p) = s.player else { return .None }
+    if p.device is .Some(d) { d.volume } else { .None }
+}
+
+pub fn State.title(s: State) -> str {
+    match s.source {
+        .Liked => "Liked songs"
+        .Albums => "Saved albums"
+        .Playlist(c) => c.title.clone()
+        .Album(c) => c.title.clone()
+        .Search { text } => if text.is_empty() { "Search" } else { "Results for “$text”" }
+    }
+}
+
+priv fn want_cover(mut s: State, url: str) {
+    if url.is_empty() || s.art.contains(url) { return }
+    s.art.insert(url.clone(), ui.ImageId.none())
+    s.covers.push(url.clone())
+    s.open_covers += 1
+}
+
+pub fn State.cover(s: State, url: str) -> ui.ImageId { s.art.lookup(url) ?? ui.ImageId.none() }
+
+/// Covers no longer on screen, once there are more than `keep`. They leave `art` with this call.
+pub fn State.drop_covers(mut s: State, keep: u64) -> Vec<ui.ImageId> {
+    let out: Vec<ui.ImageId> = []
+    if s.art.len() <= keep { return out }
+    let shown: Set<str> = Set.new()
+    for t in s.tracks { let _ = shown.insert(t.art_small.clone()) }
+    for t in s.queue { let _ = shown.insert(t.art_small.clone()) }
+    for c in s.albums { let _ = shown.insert(c.art.clone()) }
+    if s.track() is .Some(t) { let _ = shown.insert(t.art_large.clone()) }
+    let stale: Vec<str> = []
+    // A cover still loading keeps its place, or its pixels would arrive with no owner.
+    for url in s.art.keys_view() { if !shown.contains(url) && !s.cover(url).is_none() { stale.push(url.clone()) } }
+    for url in stale { if s.art.remove(url) is .Some(id) { out.push(id) } }
+    out
+}
+
+priv fn say(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
+    s.notice = text.clone()
+    s.notice_turn += 1
+    cmds.after(std.time.seconds(6), .Dismiss { turn: s.notice_turn })
+}
+
+priv fn go(mut s: State, move source: sillon.worker.Source) {
+    s.source = source
+    s.visit += 1
+    s.tracks = []
+    s.albums = []
+    s.next = .None
+    s.loading = true
+    s.broken = false
+    s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 })
+}
+
+priv fn poll(mut s: State) {
+    if s.polling { return }
+    s.polling = true
+    s.ask(.Player { turn: s.turn })
+}
+
+/// Sends `command`. Its `.Done` sets the next look at the player: one queued right behind the
+/// command could still show the state before it.
+priv fn command(mut s: State, move c: sillon.worker.Command) {
+    s.turn += 1
+    s.ask(.Do { command: c })
+    s.poll_at_ms = s.now_ms + POLL_IDLE_MS
+}
+
+/// Takes the first `n` songs off the queue, ahead of Spotify's own answer.
+priv fn drop_queued(mut s: State, n: u64) {
+    let rest: Vec<sillon.api.Track> = []
+    for i in n..s.queue.len() { rest.push(s.queue[i].clone()) }
+    s.queue = rest
+}
+
+/// Holds the current position as the snapshot, before a change to whether it advances.
+priv fn pin(mut s: State) {
+    let at = s.progress()
+    if s.player.take() is .Some(p) {
+        p.progress_ms = at
+        s.player = .Some(p)
+    }
+    s.player_at_ms = s.now_ms
+}
+
+/// Shows `t` as playing from its start, ahead of Spotify's own answer.
+priv fn assume(mut s: State, move t: sillon.api.Track) {
+    want_cover(mut s, t.art_large)
+    let was = s.player.take() ?? sillon.api.Player {}
+    s.player = .Some(sillon.api.Player { track: .Some(t), playing: true, progress_ms: 0, ..was })
+    s.player_at_ms = s.now_ms
+    s.seek = .None
+    ask_liked(mut s)
+}
+
+priv fn ask_liked(mut s: State) {
+    s.liked = .None
+    let .Some(t) = s.track() else { return }
+    if t.uri.starts_with("spotify:track:") { s.ask(.IsLiked { uri: t.uri }) }
+}
+
+priv fn play_row(mut s: State, at: u64) {
+    let .Some(t) = s.tracks.get_cloned(at) else { return }
+    let c: sillon.worker.Command = match s.source {
+        .Playlist(c) | .Album(c) => .PlayIn { context: c.uri.clone(), track: t.uri.clone() }
+        // Liked songs and results are no context Spotify can play, so send what is on screen.
+        _ => {
+            let uris: Vec<str> = []
+            for i in at..std.num.min(s.tracks.len(), at + TRACKS_AT_ONCE) { uris.push(s.tracks[i].uri.clone()) }
+            .PlayTracks { uris }
+        }
+    }
+    assume(mut s, t)
+    command(mut s, c)
+}
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Tick => if s.account is .In && s.now_ms >= s.poll_at_ms { poll(mut s) }
+        .Drain => {}
+        .ClientId { text } => s.client_id = text.trim()
+        .Connect => {
+            // Spotify's client ids are 32 hex digits. Catch a half-pasted one before the browser does.
+            if !valid_client_id(s.client_id) { say(mut s, "That does not look like a client ID. It has 32 letters and digits.", mut cmds); return }
+            s.account = .Waiting
+            s.ask(.SignIn { client_id: s.client_id.clone() })
+        }
+        .CancelConnect => { s.account = .Out; s.ask(.Interrupt) }
+        .OpenDashboard => s.errands.push(.Browse { url: DASHBOARD })
+        .SignOut => s.ask(.SignOut)
+        .SearchText { text } => {
+            s.search = text
+            s.search_turn += 1
+            cmds.after(std.time.millis(350), .SearchSettled { turn: s.search_turn })
+        }
+        .SearchSettled { turn } => {
+            let text = s.search.trim()
+            if turn == s.search_turn && !text.is_empty() { go(mut s, .Search { text }) }
+        }
+        .FocusSearch => cmds.focus(ui.key("root").child("body").child("side").child("search"))
+        .Go { source } => {
+            // Leaves the search, or its last keystroke would come back over the new list. Trying a
+            // failed search again keeps its words.
+            if !(source is .Search { .. }) { s.search = "" }
+            s.search_turn += 1
+            go(mut s, source)
+        }
+        .More => if s.next is .Some(offset) && !s.loading {
+            s.loading = true
+            s.ask(.Open { visit: s.visit, source: s.source.clone(), offset })
+        }
+        // The offset stays until its page is here, so a failed page can be asked for again.
+        .MorePlaylists => if s.playlists_next is .Some(offset) { s.ask(.Playlists { offset }) }
+        .PlayRow { at } => play_row(mut s, at)
+        .PlayQueued { at } => {
+            let uris: Vec<str> = []
+            for i in at..s.queue.len() { uris.push(s.queue[i].uri.clone()) }
+            let .Some(t) = s.queue.get_cloned(at) else { return }
+            assume(mut s, t)
+            drop_queued(mut s, at + 1)
+            command(mut s, .PlayTracks { uris })
+        }
+        .Enqueue { at } => {
+            let .Some(t) = s.tracks.get_cloned(at) else { return }
+            command(mut s, .Enqueue { uri: t.uri })
+            say(mut s, "Added “${t.title}” to the queue.", mut cmds)
+        }
+        .TogglePlay => {
+            let on = s.playing()
+            if s.track().is_none() { say(mut s, PICK_FIRST, mut cmds); return }
+            pin(mut s)
+            if s.player.take() is .Some(p) { p.playing = !on; s.player = .Some(p) }
+            command(mut s, if on { .Pause } else { .Resume })
+        }
+        .Next => {
+            if s.queue.get_cloned(0) is .Some(t) { assume(mut s, t); drop_queued(mut s, 1) }
+            s.seek = .None
+            command(mut s, .Next)
+        }
+        .Previous => {
+            s.seek = .None
+            if s.progress() <= RESTART_MS { command(mut s, .Previous); return }
+            s.seek = .Some(0)
+            pin(mut s)
+            s.seek = .None
+            command(mut s, .Seek { ms: 0 })
+        }
+        .SeekTo { ms } => {
+            if s.track().is_none() { return }
+            s.seek = .Some(ms)
+            s.seek_turn += 1
+            cmds.after(std.time.millis(180), .SeekSettled { turn: s.seek_turn })
+        }
+        .SeekSettled { turn } => {
+            if turn != s.seek_turn { return }
+            let .Some(ms) = s.seek else { return }
+            pin(mut s)
+            s.seek = .None
+            command(mut s, .Seek { ms })
+        }
+        .VolumeTo { percent } => if s.volume_now().is_some() {
+            s.volume = .Some(percent)
+            s.volume_turn += 1
+            // A snapshot asked for before the drag would put the slider back.
+            s.turn += 1
+            s.poll_at_ms = s.now_ms + SETTLE_MS
+            cmds.after(std.time.millis(180), .VolumeSettled { turn: s.volume_turn })
+        }
+        .VolumeSettled { turn } => {
+            if turn != s.volume_turn { return }
+            if s.volume is .Some(percent) { command(mut s, .Volume { percent }) }
+        }
+        .Shuffle => if s.player.take() is .Some(p) {
+            p.shuffle = !p.shuffle
+            let on = p.shuffle
+            s.player = .Some(p)
+            command(mut s, .Shuffle { on })
+        } else { say(mut s, PICK_FIRST, mut cmds) }
+        .Repeat => if s.player.take() is .Some(p) {
+            p.repeat = p.repeat.next()
+            let mode = p.repeat
+            s.player = .Some(p)
+            command(mut s, .Repeat { mode })
+        } else { say(mut s, PICK_FIRST, mut cmds) }
+        .Like => {
+            let (.Some(t), .Some(on)) = (s.track(), s.liked) else { return }
+            s.liked = .Some(!on)
+            s.ask(.Like { uri: t.uri, on: !on })
+        }
+        .Show { panel } => {
+            s.ask(if panel is .Devices { .Devices } else { .Queue })
+            s.panel = panel
+        }
+        .MoveTo { at } => {
+            let .Some(d) = s.devices.get_cloned(at) else { return }
+            for other in mut s.devices { other.active = other.id == d.id }
+            s.volume = .None
+            command(mut s, .MoveTo { device: d.id })
+        }
+        .OpenInSpotify => if s.track() is .Some(t) {
+            if web_link(t.uri) is .Some(url) { s.errands.push(.Browse { url }) }
+        }
+        .Dismiss { turn } => if turn == s.notice_turn { s.notice = "" }
+    }
+}
+
+pub fn valid_client_id(id: str) -> bool {
+    if id.len() != 32 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { return false }
+    }
+    true
+}
+
+/// `spotify:track:x` as the page Spotify's own app opens.
+pub fn web_link(uri: str) -> Option<str> {
+    let parts = uri.split(":")
+    if parts.len() != 3 || parts[0] != "spotify" { return .None }
+    .Some("https://open.spotify.com/${parts[1]}/${parts[2]}")
+}
+
+priv fn explain(f: sillon.session.Fault) -> str {
+    match f {
+        .SignedOut => "Your sign-in has ended. Connect again."
+        .RateLimited { secs } => "Spotify asked for a break. Trying again in $secs s."
+        .NoDevice => "No device is active. Open Spotify on your computer or phone, then pick it under Devices."
+        .NeedsPremium => "Spotify only lets Premium accounts control playback."
+        .Refused { why } => "That did not work: $why."
+        .Offline { .. } => "Spotify cannot be reached. Check your connection."
+    }
+}
+
+priv fn failed(mut s: State, fault: sillon.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, mut cmds: ui.Cmds<Msg>) {
+    // Jobs queued behind a sign-out fail this way, and the window already shows it.
+    if fault is .SignedOut && s.account is .Out { return }
+    if poll { s.polling = false }
+    if visit == .Some(s.visit) { s.loading = false; s.broken = true }
+    if unliked is .Some(was) && s.track() is .Some(t) && t.uri == was.0 { s.liked = .Some(was.1) }
+    s.poll_at_ms = s.now_ms + POLL_IDLE_MS
+    match fault {
+        .SignedOut => signed_out(mut s)
+        .RateLimited { secs } => s.poll_at_ms = s.now_ms + std.num.max(secs, 1) * 1000
+        .NoDevice => { s.panel = .Devices; s.ask(.Devices); s.player = .None; s.volume = .None; nothing_plays(mut s) }
+        // Another look undoes whatever was shown ahead of the refusal, unless looking is what failed.
+        .NeedsPremium | .Refused { .. } => if !poll { s.poll_at_ms = s.now_ms + SETTLE_MS }
+        .Offline { .. } => {}
+    }
+    if s.account is .Waiting { s.account = .Out }
+    say(mut s, explain(fault), mut cmds)
+}
+
+priv fn signed_out(mut s: State) {
+    s.account = .Out
+    s.polling = false
+    s.search = ""
+    s.search_turn += 1
+    s.player = .None
+    s.volume = .None
+    s.seek = .None
+    s.playlists = []
+    s.tracks = []
+    s.albums = []
+    s.queue = []
+    s.devices = []
+    s.liked = .None
+}
+
+/// Lets go of what belonged to the song that was playing.
+priv fn nothing_plays(mut s: State) {
+    s.queue = []
+    s.liked = .None
+    s.seek = .None
+}
+
+priv fn see_player(mut s: State, move player: Option<sillon.api.Player>) {
+    let before = if s.track() is .Some(t) { t.uri } else { "" }
+    s.player = player
+    s.player_at_ms = s.now_ms
+    s.volume = .None
+    let device = if s.player is .Some(p) && p.device is .Some(d) { d.id.clone() } else { "" }
+    for d in mut s.devices { d.active = d.id == device }
+    let wait = if s.playing() { POLL_PLAYING_MS } else { POLL_IDLE_MS }
+    if s.track() is .Some(t) {
+        want_cover(mut s, t.art_large)
+        // A drag along the last song means nothing in this one.
+        if t.uri != before { s.seek = .None }
+        // Look again just after the song ends, not up to five seconds later.
+        let at = s.progress()
+        if s.playing() && t.duration_ms > at { wait = std.num.min(wait, t.duration_ms - at + 400) }
+        if t.uri != before { ask_liked(mut s) }
+        if t.uri != before || s.queue_turn != s.turn { s.queue_turn = s.turn; s.ask(.Queue) }
+    } else { nothing_plays(mut s) }
+    s.poll_at_ms = s.now_ms + wait
+}
+
+pub fn receive(mut s: State, move r: sillon.worker.Reply, mut cmds: ui.Cmds<Msg>) {
+    match r {
+        .SignedIn => {
+            s.account = .In
+            s.playlists = []
+            s.playlists_next = .Some(0)
+            s.ask(.Playlists { offset: 0 })
+            go(mut s, .Liked)
+            poll(mut s)
+            s.ask(.Devices)
+        }
+        .SignedOut { client_id } => {
+            // A cancelled sign-in answers late. By then another one may be waiting.
+            if s.open_jobs > 1 && s.account is .Waiting { return }
+            if !client_id.is_empty() { s.client_id = client_id }
+            signed_out(mut s)
+        }
+        .OpenBrowser { url } => s.errands.push(.Browse { url })
+        .Keep { client_id, refresh } => s.errands.push(.Keep { client_id, refresh })
+        .Player { turn, player } => {
+            s.polling = false
+            if turn == s.turn { see_player(mut s, player) }
+        }
+        .Queue { tracks } => {
+            for t in tracks { want_cover(mut s, t.art_small) }
+            s.queue = tracks
+        }
+        .Devices { all } => s.devices = all
+        .Playlists { offset, page } => {
+            if s.playlists_next != .Some(offset) { return }
+            for c in move page.items { s.playlists.push(c) }
+            s.playlists_next = page.next
+        }
+        .Tracks { visit, offset: _, page } => {
+            if visit != s.visit { return }
+            s.loading = false
+            s.broken = false
+            for t in page.tracks { want_cover(mut s, t.art_small) }
+            for t in move page.tracks { s.tracks.push(t) }
+            s.next = page.next
+        }
+        .Albums { visit, offset: _, page } => {
+            if visit != s.visit { return }
+            s.loading = false
+            s.broken = false
+            for c in page.items { want_cover(mut s, c.art) }
+            for c in move page.items { s.albums.push(c) }
+            s.next = page.next
+        }
+        .Done => {
+            s.poll_at_ms = s.now_ms + SETTLE_MS
+            cmds.after(std.time.millis(SETTLE_MS.to_i64() + 20), .Tick)
+        }
+        .Liked { uri, on } => if s.track() is .Some(t) && t.uri == uri { s.liked = .Some(on) }
+        .Failed { fault, visit, unliked, poll } => failed(mut s, fault, visit, unliked, poll, mut cmds)
+        .Finished => s.open_jobs -= 1
+    }
+}

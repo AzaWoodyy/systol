@@ -1,0 +1,288 @@
+/// The Spotify Web API as Sillon reads it: wire JSON in, plain domain values out. No I/O here.
+namespace sillon.api
+
+pub const ROOT: str = "https://api.spotify.com/v1"
+pub const PAGE: u64 = 50
+/// Personal-tier apps get at most ten search results a page.
+pub const SEARCH_PAGE: u64 = 10
+
+@derive(Eq, Show)
+pub struct Track {
+    pub uri: str
+    pub title: str
+    pub artists: str = ""
+    pub album: str = ""
+    pub art_small: str = ""
+    pub art_large: str = ""
+    pub duration_ms: u64 = 0
+}
+
+/// A playlist or an album: something with a cover that opens into tracks.
+@derive(Eq, Show)
+pub struct Collection {
+    pub id: str
+    pub uri: str
+    pub title: str
+    pub by: str = ""
+    pub art: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Device {
+    pub id: str
+    pub name: str
+    pub kind: str = ""
+    pub active: bool = false
+    pub volume: Option<u64> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Repeat { Off, All, One }
+
+@derive(Eq, Show)
+pub struct Player {
+    pub track: Option<Track> = .None
+    pub playing: bool = false
+    pub progress_ms: u64 = 0
+    pub shuffle: bool = false
+    pub repeat: Repeat = .Off
+    pub device: Option<Device> = .None
+}
+
+@derive(Eq, Show)
+pub struct TrackPage {
+    pub tracks: Vec<Track>
+    /// Where the next page starts, when there is one.
+    pub next: Option<u64> = .None
+}
+
+@derive(Eq, Show)
+pub struct CollectionPage {
+    pub items: Vec<Collection>
+    pub next: Option<u64> = .None
+}
+
+@derive(std.Json) priv struct WireImage { url: str, width: Option<u32> }
+@derive(std.Json) priv struct WireArtist { name: Option<str> }
+@derive(std.Json) priv struct WireOwner { display_name: Option<str> }
+
+@derive(std.Json)
+priv struct WireCollection {
+    id: Option<str>
+    uri: Option<str>
+    name: Option<str>
+    images: Option<Vec<WireImage>>
+    artists: Option<Vec<WireArtist>>
+    owner: Option<WireOwner>
+}
+
+@derive(std.Json)
+priv struct WireTrack {
+    uri: Option<str>
+    name: Option<str>
+    duration_ms: Option<u64>
+    artists: Option<Vec<WireArtist>>
+    album: Option<WireCollection>
+    /// Episodes carry a show and their own images where tracks carry an album.
+    show: Option<WireCollection>
+    images: Option<Vec<WireImage>>
+}
+
+@derive(std.Json) priv struct WireSaved { track: Option<WireTrack>, item: Option<WireTrack> }
+@derive(std.Json) priv struct WireSavedPage { items: Vec<Option<WireSaved>>, next: Option<str>, offset: u64 = 0 }
+@derive(std.Json) priv struct WireTrackPage { items: Vec<Option<WireTrack>>, next: Option<str>, offset: u64 = 0 }
+@derive(std.Json) priv struct WireSearch { tracks: Option<WireTrackPage> }
+@derive(std.Json) priv struct WireListPage { items: Vec<Option<WireCollection>>, next: Option<str>, offset: u64 = 0 }
+@derive(std.Json) priv struct WireSavedAlbum { album: Option<WireCollection> }
+@derive(std.Json) priv struct WireAlbumPage { items: Vec<Option<WireSavedAlbum>>, next: Option<str>, offset: u64 = 0 }
+
+@derive(std.Json)
+priv struct WireDevice {
+    id: Option<str>
+    name: Option<str>
+    @std.Json(rename: "type")
+    kind: Option<str>
+    is_active: Option<bool>
+    volume_percent: Option<u64>
+    supports_volume: Option<bool>
+}
+@derive(std.Json) priv struct WireDevices { devices: Vec<WireDevice> }
+
+@derive(std.Json)
+priv struct WirePlayer {
+    item: Option<WireTrack>
+    is_playing: Option<bool>
+    progress_ms: Option<u64>
+    shuffle_state: Option<bool>
+    repeat_state: Option<str>
+    device: Option<WireDevice>
+}
+@derive(std.Json) priv struct WireQueue { queue: Vec<Option<WireTrack>> }
+
+@derive(std.Json) priv struct WireErrorBody { message: Option<str>, reason: Option<str> }
+@derive(std.Json) priv struct WireError { error: Option<WireErrorBody> }
+
+/// The narrowest image at least `want` wide, else the widest there is.
+priv fn pick_image(images: Option<Vec<WireImage>>, want: u32) -> str {
+    let .Some(all) = images else { return "" }
+    let best = ""
+    let best_w: u32 = 0
+    for im in all {
+        let w = im.width ?? want
+        let better = if best.is_empty() { true }
+            else if best_w < want { w > best_w }
+            else { w >= want && w < best_w }
+        if better { best = im.url.clone(); best_w = w }
+    }
+    best
+}
+
+priv fn names(artists: Option<Vec<WireArtist>>) -> str {
+    let .Some(all) = artists else { return "" }
+    let out: Vec<str> = []
+    for a in all { if a.name is .Some(n) { out.push(n.clone()) } }
+    std.text.join(out, ", ")
+}
+
+/// `.None` for entries Spotify no longer resolves, which it sends without a uri.
+priv fn track_of(w: WireTrack) -> Option<Track> {
+    let .Some(uri) = w.uri.clone() else { return .None }
+    let t = Track { uri, title: w.name.clone() ?? "Untitled", artists: names(w.artists), duration_ms: w.duration_ms ?? 0 }
+    if w.album is .Some(a) {
+        t.album = a.name.clone() ?? ""
+        t.art_small = pick_image(a.images, 64)
+        t.art_large = pick_image(a.images, 300)
+    } else {
+        if w.show is .Some(s) { t.artists = s.name.clone() ?? "" }
+        t.art_small = pick_image(w.images, 64)
+        t.art_large = pick_image(w.images, 300)
+    }
+    .Some(t)
+}
+
+priv fn collection_of(w: WireCollection) -> Option<Collection> {
+    let .Some(id) = w.id.clone() else { return .None }
+    let by = if w.owner is .Some(o) { o.display_name.clone() ?? "" } else { names(w.artists) }
+    .Some(Collection {
+        id, uri: w.uri.clone() ?? "", title: w.name.clone() ?? "Untitled", by, art: pick_image(w.images, 64)
+    })
+}
+
+/// The offset after a page that starts at `offset` and held `n` entries, unresolvable ones included.
+priv fn next_offset(next: Option<str>, offset: u64, n: u64) -> Option<u64> {
+    if next.is_some() && n > 0 { .Some(offset + n) } else { .None }
+}
+
+pub fn saved_tracks(json: str) -> TrackPage fails { std.json.Bad } {
+    let page = std.json.decode<WireSavedPage>(json)?
+    let tracks: Vec<Track> = []
+    for entry in page.items {
+        let .Some(e) = entry else { continue }
+        // Playlists name the field `item`, saved tracks name it `track`.
+        let found: Option<Track> = if e.item is .Some(i) { track_of(i) } else if e.track is .Some(t) { track_of(t) } else { .None }
+        if move found is .Some(t) { tracks.push(t) }
+    }
+    TrackPage { tracks, next: next_offset(page.next, page.offset, page.items.len()) }
+}
+
+priv fn plain_tracks(page: WireTrackPage) -> TrackPage {
+    let tracks: Vec<Track> = []
+    for entry in page.items {
+        let .Some(w) = entry else { continue }
+        if track_of(w) is .Some(t) { tracks.push(t) }
+    }
+    TrackPage { tracks, next: next_offset(page.next, page.offset, page.items.len()) }
+}
+
+/// An album's own tracks carry no album, so `album` lends them its title and cover.
+pub fn album_tracks(json: str, album: Collection) -> TrackPage fails { std.json.Bad } {
+    let page = plain_tracks(std.json.decode<WireTrackPage>(json)?)
+    for t in mut page.tracks {
+        t.album = album.title.clone()
+        t.art_small = album.art.clone()
+    }
+    page
+}
+
+pub fn search_tracks(json: str) -> TrackPage fails { std.json.Bad } {
+    let found = std.json.decode<WireSearch>(json)?
+    if found.tracks is .Some(page) { plain_tracks(page) } else { TrackPage { tracks: [] } }
+}
+
+pub fn playlists(json: str) -> CollectionPage fails { std.json.Bad } {
+    let page = std.json.decode<WireListPage>(json)?
+    let items: Vec<Collection> = []
+    for entry in page.items {
+        let .Some(w) = entry else { continue }
+        if collection_of(w) is .Some(c) { items.push(c) }
+    }
+    CollectionPage { items, next: next_offset(page.next, page.offset, page.items.len()) }
+}
+
+pub fn saved_albums(json: str) -> CollectionPage fails { std.json.Bad } {
+    let page = std.json.decode<WireAlbumPage>(json)?
+    let items: Vec<Collection> = []
+    for entry in page.items {
+        let .Some(e) = entry else { continue }
+        let .Some(w) = e.album else { continue }
+        if collection_of(w) is .Some(c) { items.push(c) }
+    }
+    CollectionPage { items, next: next_offset(page.next, page.offset, page.items.len()) }
+}
+
+/// Devices without an id are restricted and cannot be controlled.
+priv fn device_of(w: WireDevice) -> Option<Device> {
+    let .Some(id) = w.id.clone() else { return .None }
+    .Some(Device {
+        id, name: w.name.clone() ?? "Unnamed device", kind: w.kind.clone() ?? ""
+        active: w.is_active ?? false
+        volume: if w.supports_volume ?? true { w.volume_percent } else { .None }
+    })
+}
+
+pub fn devices(json: str) -> Vec<Device> fails { std.json.Bad } {
+    let out: Vec<Device> = []
+    for w in std.json.decode<WireDevices>(json)?.devices {
+        if device_of(w) is .Some(d) { out.push(d) }
+    }
+    out
+}
+
+pub fn player(json: str) -> Player fails { std.json.Bad } {
+    let w = std.json.decode<WirePlayer>(json)?
+    Player {
+        track: if w.item is .Some(i) { track_of(i) } else { .None }
+        playing: w.is_playing ?? false
+        progress_ms: w.progress_ms ?? 0
+        shuffle: w.shuffle_state ?? false
+        repeat: match w.repeat_state.clone() ?? "off" { "context" => .All, "track" => .One, _ => .Off }
+        device: if w.device is .Some(d) { device_of(d) } else { .None }
+    }
+}
+
+pub fn queue(json: str) -> Vec<Track> fails { std.json.Bad } {
+    let out: Vec<Track> = []
+    for entry in std.json.decode<WireQueue>(json)?.queue {
+        let .Some(w) = entry else { continue }
+        if track_of(w) is .Some(t) { out.push(t) }
+    }
+    out
+}
+
+/// `(reason, message)` from an error body, empty when it isn't one.
+pub fn error_of(json: str) -> (str, str) {
+    let w = std.json.decode<WireError>(json) catch { _ => return ("", "") }
+    let .Some(e) = w.error else { return ("", "") }
+    (e.reason.clone() ?? "", e.message.clone() ?? "")
+}
+
+pub fn Repeat.wire(r: Repeat) -> str { match r { .Off => "off", .All => "context", .One => "track" } }
+pub fn Repeat.next(r: Repeat) -> Repeat { match r { .Off => .All, .All => .One, .One => .Off } }
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// `m:ss`, or `h:mm:ss` from an hour up.
+pub fn clock(ms: u64) -> str {
+    let s = ms / 1000
+    if s >= 3600 { "${s / 3600}:${two(s / 60 % 60)}:${two(s % 60)}" } else { "${s / 60}:${two(s % 60)}" }
+}

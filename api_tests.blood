@@ -1,0 +1,55 @@
+namespace sillon.api
+
+const COVERS: str = r#"[{"url":"https://i/640","width":640},{"url":"https://i/300","width":300},{"url":"https://i/64","width":64}]"#
+
+fn track_json(name: str) -> str {
+    let q = "\""
+    "{${q}uri${q}:${q}spotify:track:$name${q},${q}name${q}:${q}$name${q},${q}duration_ms${q}:61000,${q}artists${q}:[{${q}name${q}:${q}Ada${q}},{${q}name${q}:${q}Bo${q}}],${q}album${q}:{${q}id${q}:${q}al${q},${q}name${q}:${q}First${q},${q}images${q}:$COVERS}}"
+}
+
+test "a playlist page reads `item`, skips gaps and still counts them in the next offset" {
+    let page = saved_tracks(r#"{"offset":50,"next":"https://more","items":[{"item":TRACK},null,{"item":null}]}"#.replace("TRACK", track_json("one")))?
+    assert page.tracks.len() == 1
+    assert page.tracks[0].artists == "Ada, Bo" && page.tracks[0].album == "First"
+    assert page.tracks[0].art_small == "https://i/64" && page.tracks[0].art_large == "https://i/300"
+    assert page.next == .Some(53)
+}
+
+test "a liked songs page reads `track` and ends without a next link" {
+    let page = saved_tracks(r#"{"offset":0,"next":null,"items":[{"added_at":"x","track":TRACK}]}"#.replace("TRACK", track_json("two")))?
+    assert page.tracks[0].uri == "spotify:track:two" && page.next == .None
+}
+
+test "album tracks borrow the album's title and cover" {
+    let album = Collection { id: "al", uri: "spotify:album:al", title: "First", art: "https://i/64" }
+    let page = album_tracks(r#"{"items":[{"uri":"spotify:track:x","name":"X","duration_ms":1000,"artists":[]}],"next":null}"#, album)?
+    assert page.tracks[0].album == "First" && page.tracks[0].art_small == "https://i/64"
+}
+
+test "player state survives nulls, restricted devices and episodes" {
+    let idle = player(r#"{"item":null,"is_playing":false,"progress_ms":null,"device":{"id":null,"name":"Car"}}"#)?
+    assert idle.track == .None && idle.device == .None && idle.progress_ms == 0
+    let talk = player(r#"{"item":{"uri":"spotify:episode:e","name":"Pilot","duration_ms":9,"show":{"name":"The Show"},"images":[]},"is_playing":true,"repeat_state":"track","shuffle_state":true}"#)?
+    let .Some(t) = talk.track else { assert false; return }
+    assert t.artists == "The Show" && talk.repeat == .One && talk.shuffle
+}
+
+test "a device without volume control reports none" {
+    let all = devices(r#"{"devices":[{"id":"a","name":"Phone","type":"Smartphone","is_active":true,"volume_percent":40,"supports_volume":false},{"id":"b","name":"Mac","type":"Computer","is_active":false,"volume_percent":70,"supports_volume":true}]}"#)?
+    assert all[0].volume == .None && all[0].active && all[1].volume == .Some(70)
+}
+
+test "search, albums and playlists read their own envelopes" {
+    assert search_tracks(r#"{"tracks":{"items":[TRACK],"next":"n","offset":10}}"#.replace("TRACK", track_json("s")))?.next == .Some(11)
+    assert saved_albums(r#"{"items":[{"album":{"id":"q","name":"Q","artists":[{"name":"Cy"}],"images":null}}],"next":null}"#)?.items[0].by == "Cy"
+    assert playlists(r#"{"items":[null,{"id":"p","name":"P","owner":{"display_name":"Me"},"images":null}],"next":null}"#)?.items[0].by == "Me"
+}
+
+test "error bodies give their reason, and other text gives nothing" {
+    assert error_of(r#"{"error":{"status":404,"message":"No device","reason":"NO_ACTIVE_DEVICE"}}"#) == ("NO_ACTIVE_DEVICE", "No device")
+    assert error_of("<html>") == ("", "")
+}
+
+test "clock pads seconds and shows hours only when needed" {
+    assert clock(0) == "0:00" && clock(61_000) == "1:01" && clock(3_725_000) == "1:02:05"
+}

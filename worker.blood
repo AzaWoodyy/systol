@@ -1,0 +1,232 @@
+/// The background side: the window sends a [[Job]], this sends back [[Reply]] values and then
+/// exactly one `.Finished`, so the window knows when to stop listening.
+namespace sillon.worker
+
+@derive(Eq, Show)
+pub enum Source {
+    Liked
+    Albums
+    Playlist(sillon.api.Collection)
+    Album(sillon.api.Collection)
+    Search { text: str }
+}
+
+@derive(Eq, Show)
+pub enum Command {
+    Resume
+    Pause
+    Next
+    Previous
+    Seek { ms: u64 }
+    Volume { percent: u64 }
+    Shuffle { on: bool }
+    Repeat { mode: sillon.api.Repeat }
+    /// Play inside a playlist or album, from one of its tracks.
+    PlayIn { context: str, track: str }
+    PlayTracks { uris: Vec<str> }
+    MoveTo { device: str }
+    Enqueue { uri: str }
+}
+
+@derive(Eq, Show)
+pub enum Job {
+    /// Picks up the saved sign-in. Either part may be empty.
+    Restore { client_id: str, refresh: str }
+    SignIn { client_id: str }
+    SignOut
+    /// Does nothing itself. Any job ends a sign-in that is still waiting on the browser.
+    Interrupt
+    Player { turn: u64 }
+    Queue
+    Devices
+    Playlists { offset: u64 }
+    Open { visit: u64, source: Source, offset: u64 }
+    Do { command: Command }
+    IsLiked { uri: str }
+    Like { uri: str, on: bool }
+}
+
+pub enum Reply {
+    SignedIn
+    SignedOut { client_id: str }
+    OpenBrowser { url: str }
+    /// Save this sign-in, or delete the saved one when `refresh` is empty.
+    Keep { client_id: str, refresh: str }
+    Player { turn: u64, player: Option<sillon.api.Player> }
+    Queue { tracks: Vec<sillon.api.Track> }
+    Devices { all: Vec<sillon.api.Device> }
+    Playlists { offset: u64, page: sillon.api.CollectionPage }
+    Tracks { visit: u64, offset: u64, page: sillon.api.TrackPage }
+    Albums { visit: u64, offset: u64, page: sillon.api.CollectionPage }
+    Done
+    Liked { uri: str, on: bool }
+    Failed { fault: sillon.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool }
+    Finished
+}
+
+/// A cover to fetch, and its pixels when it could be read.
+pub struct Art { pub url: str, pub image: Option<image.Image> }
+
+priv fn garbled() -> sillon.session.Fault { .Refused { why: "Spotify sent something unreadable" } }
+
+priv fn encoded(s: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, s)
+    out
+}
+
+pub fn Command.request(c: Command) -> (http.Method, str, str) {
+    match c {
+        .Resume => (.Put, "/me/player/play", "")
+        .Pause => (.Put, "/me/player/pause", "")
+        .Next => (.Post, "/me/player/next", "")
+        .Previous => (.Post, "/me/player/previous", "")
+        .Seek { ms } => (.Put, "/me/player/seek?position_ms=$ms", "")
+        .Volume { percent } => (.Put, "/me/player/volume?volume_percent=$percent", "")
+        .Shuffle { on } => (.Put, "/me/player/shuffle?state=$on", "")
+        .Repeat { mode } => (.Put, "/me/player/repeat?state=${mode.wire()}", "")
+        .PlayIn { context, track } => (.Put, "/me/player/play", std.json.encode(PlayInBody { context_uri: context.clone(), offset: Offset { uri: track.clone() } }))
+        .PlayTracks { uris } => (.Put, "/me/player/play", std.json.encode(PlayTracksBody { uris: uris.clone() }))
+        .MoveTo { device } => (.Put, "/me/player", std.json.encode(MoveBody { device_ids: [device.clone()] }))
+        .Enqueue { uri } => (.Post, "/me/player/queue?uri=${encoded(uri)}", "")
+    }
+}
+
+@derive(std.Json) priv struct Offset { uri: str }
+@derive(std.Json) priv struct PlayInBody { context_uri: str, offset: Offset }
+@derive(std.Json) priv struct PlayTracksBody { uris: Vec<str> }
+@derive(std.Json) priv struct MoveBody { device_ids: Vec<str> }
+
+pub fn Source.path(s: Source, offset: u64) -> str {
+    let window = "limit=${sillon.api.PAGE}&offset=$offset"
+    match s {
+        .Liked => "/me/tracks?$window"
+        .Albums => "/me/albums?$window"
+        .Playlist(c) => "/playlists/${encoded(c.id)}/items?$window&additional_types=track,episode"
+        .Album(c) => "/albums/${encoded(c.id)}/tracks?$window"
+        .Search { text } => "/search?type=track&limit=${sillon.api.SEARCH_PAGE}&offset=$offset&q=${encoded(text)}"
+    }
+}
+
+priv fn open(mut s: sillon.session.Session, visit: u64, source: Source, offset: u64) -> Reply
+    needs { http.Client, std.sys.Clock } fails { sillon.session.Fault }
+{
+    let text = s.call(.Get, source.path(offset))?
+    if source is .Albums {
+        return .Albums { visit, offset, page: sillon.api.saved_albums(text) catch { _ => fail garbled() } }
+    }
+    let page = match source {
+        .Album(c) => sillon.api.album_tracks(text, c) catch { _ => fail garbled() }
+        .Search { .. } => sillon.api.search_tracks(text) catch { _ => fail garbled() }
+        _ => sillon.api.saved_tracks(text) catch { _ => fail garbled() }
+    }
+    .Tracks { visit, offset, page }
+}
+
+priv fn sign_in(mut s: sillon.session.Session, client_id: str, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
+    needs { http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { sillon.session.Fault }
+{
+    s.client_id = client_id.clone()
+    let pkce = sillon.auth.Pkce.new() catch { _ => fail .Refused { why: "this Mac gave no random bytes" } }
+    let listener = sillon.auth.open_listener() catch { _ => fail .Refused { why: "no local port is free for the sign-in" } }
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener) catch { _ => fail .Refused { why: "the sign-in listener has no port" } }
+    let _ = replies.send(.OpenBrowser { url: sillon.auth.authorize_url(client_id, port, pkce) })
+    let outcome = sillon.auth.await_code(listener, pkce.state) { => jobs.len() > 0 || jobs.is_closed() }
+    match outcome {
+        .Code(code) => { s.redeem(code, pkce.verifier, sillon.auth.redirect_uri(port))?; .SignedIn }
+        .Denied(_) => fail .Refused { why: "Spotify did not grant access" }
+        .TimedOut => fail .Refused { why: "the sign-in took too long" }
+        .Cancelled => .SignedOut { client_id: client_id.clone() }
+    }
+}
+
+priv fn answer(mut s: sillon.session.Session, job: Job, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
+    needs { http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { sillon.session.Fault }
+{
+    match job {
+        .Restore { client_id, refresh } => {
+            s = sillon.session.Session.resume(client_id, refresh)
+            if s.can_resume() { .SignedIn } else { .SignedOut { client_id: s.client_id.clone() } }
+        }
+        .SignIn { client_id } => sign_in(mut s, client_id, jobs, replies)?
+        .SignOut => { s.forget(); .SignedOut { client_id: s.client_id.clone() } }
+        .Interrupt => .Done
+        .Player { turn } => {
+            let text = s.call(.Get, "/me/player?additional_types=track,episode")?
+            // An empty body is Spotify's way of saying that nothing is playing anywhere.
+            let player: Option<sillon.api.Player> = if text.is_empty() { .None } else {
+                .Some(sillon.api.player(text) catch { _ => fail garbled() })
+            }
+            .Player { turn, player }
+        }
+        // The call stays outside the `catch`, which would also take its failure for a garbled answer.
+        .Queue => {
+            let text = s.call(.Get, "/me/player/queue")?
+            .Queue { tracks: sillon.api.queue(text) catch { _ => fail garbled() } }
+        }
+        .Devices => {
+            let text = s.call(.Get, "/me/player/devices")?
+            .Devices { all: sillon.api.devices(text) catch { _ => fail garbled() } }
+        }
+        .Playlists { offset } => {
+            let text = s.call(.Get, "/me/playlists?limit=${sillon.api.PAGE}&offset=$offset")?
+            .Playlists { offset, page: sillon.api.playlists(text) catch { _ => fail garbled() } }
+        }
+        .Open { visit, source, offset } => open(mut s, visit, source, offset)?
+        .Do { command } => {
+            let (method, path, body) = command.request()
+            let _ = s.call(method, path, body)?
+            .Done
+        }
+        .IsLiked { uri } => {
+            let text = s.call(.Get, "/me/library/contains?uris=${encoded(uri)}")?
+            let found = std.json.decode<Vec<bool>>(text) catch { _ => fail garbled() }
+            .Liked { uri: uri.clone(), on: !found.is_empty() && found[0] }
+        }
+        .Like { uri, on } => {
+            let _ = s.call(if on { .Put } else { .Delete }, "/me/library?uris=${encoded(uri)}")?
+            .Liked { uri: uri.clone(), on }
+        }
+    }
+}
+
+/// Serves jobs one at a time, in order, until the channel closes.
+pub fn run(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
+    needs { http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
+{
+    let s = sillon.session.Session.new()
+    loop {
+        let job = jobs.recv() catch { _ => break }
+        let reply = answer(mut s, job, jobs, replies) catch {
+            fault => Reply.Failed {
+                fault
+                visit: if job is .Open { visit, .. } { .Some(visit) } else { .None }
+                unliked: if job is .Like { uri, on } { .Some((uri.clone(), !on)) } else { .None }
+                poll: job is .Player { .. }
+            }
+        }
+        if s.take_unsaved() is .Some(refresh) { let _ = replies.send(.Keep { client_id: s.client_id.clone(), refresh }) }
+        let _ = replies.send(move reply)
+        let _ = replies.send(.Finished)
+    }
+}
+
+priv const ART_LIMIT: u64 = 2 * 1024 * 1024
+
+pub fn fetch_art(url: str) -> Option<image.Image> needs { http.Client } {
+    let resp = http.Client.execute(http.ClientRequest.get(url).with_max_response_bytes(ART_LIMIT)) catch { _ => return .None }
+    if !resp.is_ok() { return .None }
+    (try image.decode(resp.bytes(), image.Caps.default())).ok()
+}
+
+/// Covers load apart from [[run]], so a page of them never holds up a press of Pause.
+pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<Art>) needs { http.Client } {
+    loop {
+        let url = wanted.recv() catch { _ => break }
+        // The window is gone, and what is left in the channel would only delay the exit.
+        if wanted.is_closed() { break }
+        let got = fetch_art(url)
+        let _ = ready.send(Art { url, image: move got })
+    }
+}

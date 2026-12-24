@@ -1,0 +1,141 @@
+/// Sign-in with Spotify: OAuth 2.0 authorization code with PKCE, so there is no client secret.
+/// The browser comes back to a listener on 127.0.0.1 that lives only while a sign-in is open.
+namespace sillon.auth
+
+/// The port in the redirect URI registered with Spotify. PKCE lets the real one differ.
+pub const PORT: u16 = 43117
+pub const REDIRECT: str = "http://127.0.0.1:43117/callback"
+pub const AUTHORIZE: str = "https://accounts.spotify.com/authorize"
+pub const TOKEN: str = "https://accounts.spotify.com/api/token"
+pub const SCOPES: str = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative user-library-read user-library-modify"
+
+pub const HEAD_LIMIT: u64 = 8192
+priv const HEAD_WAIT_NS: u64 = 2_000_000_000
+priv const SIGN_IN_WAIT_NS: u64 = 300_000_000_000
+
+pub struct Pkce { pub verifier: str, pub challenge: str, pub state: str }
+
+pub fn challenge(verifier: str) -> str {
+    let digest = std.crypto.sha256(verifier)
+    std.enc.base64_str(digest, .UrlNoPad)
+}
+
+pub fn Pkce.new() -> Pkce needs { std.sys.Random } fails { std.os.Errno } {
+    let verifier = std.enc.base64_str(std.sys.Random.bytes(48)?, .UrlNoPad)
+    let state = std.enc.base64_str(std.sys.Random.bytes(24)?, .UrlNoPad)
+    Pkce { challenge: challenge(verifier), verifier, state }
+}
+
+pub fn redirect_uri(port: u16) -> str { "http://127.0.0.1:$port/callback" }
+
+pub fn authorize_url(client_id: str, port: u16, pkce: Pkce) -> str {
+    let query = ""
+    for (key, value) in [
+        ("client_id", client_id.clone()), ("response_type", "code"), ("redirect_uri", redirect_uri(port)),
+        ("scope", SCOPES), ("state", pkce.state.clone()),
+        ("code_challenge_method", "S256"), ("code_challenge", pkce.challenge.clone()),
+    ] {
+        if !query.is_empty() { query.push("&") }
+        std.url.encode_component(mut query, key)
+        query.push("=")
+        std.url.encode_component(mut query, value)
+    }
+    "$AUTHORIZE?$query"
+}
+
+pub fn form(fields: Vec<(str, str)>) -> str {
+    let out = ""
+    for (key, value) in fields {
+        if !out.is_empty() { out.push("&") }
+        std.url.encode_form(mut out, key)
+        out.push("=")
+        std.url.encode_form(mut out, value)
+    }
+    out
+}
+
+@derive(Eq, Show)
+pub enum Callback {
+    Code(str)
+    Denied(str)
+    /// Not our redirect: another path, or a `state` this sign-in did not issue.
+    Stranger
+}
+
+pub fn read_callback(head: str, state: str) -> Callback {
+    let line = head.lines()
+    if line.is_empty() || !line[0].starts_with("GET /callback?") { return .Stranger }
+    let parts = line[0].split(" ")
+    if parts.len() != 3 { return .Stranger }
+    let query = parts[1].replace("/callback?", "")
+    let got = std.url.query_param(query, "state") catch { _ => return .Stranger }
+    if !std.crypto.ct_eq(got, state) { return .Stranger }
+    if (try std.url.query_param(query, "error")).ok() is .Some(why) { return .Denied(why) }
+    let code = std.url.query_param(query, "code") catch { _ => return .Stranger }
+    if code.is_empty() { .Stranger } else { .Code(code) }
+}
+
+pub enum Outcome { Code(str), Denied(str), Cancelled, TimedOut }
+
+/// Listens on [[PORT]], or on any free port when something already has it.
+pub fn open_listener() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let options = std.sys.ListenOptions { backlog: 8 }
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(PORT), options) catch {
+        _ => std.sys.Net.listen(std.sys.SocketAddr.localhost(0), options)?
+    }
+    try { std.sys.Net.set_nonblocking(fd, true)? } catch {
+        e => { std.sys.Net.close_quiet(move fd); fail e }
+    }
+    fd
+}
+
+/// The request head a client sends, or what arrived of it before it stalled.
+priv fn read_head(fd: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
+    let got = std.bytes.Bytes.new()
+    let until = std.sys.Clock.now() + HEAD_WAIT_NS
+    while got.len() < HEAD_LIMIT && std.sys.Clock.now() < until {
+        let n = std.sys.Net.recv_upto(fd, mut got, HEAD_LIMIT - got.len()) catch {
+            std.sys.IoError { kind, .. } => {
+                if !(kind is .WouldBlock) { break }
+                std.sys.Clock.sleep(std.time.millis(10))
+                continue
+            }
+        }
+        if n == 0 { break }
+        if (got.to_str() ?? "").contains("\r\n\r\n") { break }
+    }
+    got.to_str() ?? ""
+}
+
+priv fn answer(fd: std.os.Fd, status: str, text: str) needs { std.sys.Net } {
+    let page = "<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'><title>Sillon</title><body style='font:18px system-ui;background:light-dark(#fcfcfc,#000);color:light-dark(#18181b,#f1f3f7);display:grid;place-items:center;height:100vh;margin:0'><p>$text"
+    let _ = try std.sys.Net.send(fd, "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nConnection: close\r\n\r\n$page")
+}
+
+/// Waits for the browser to come back. `stop` is asked between connections.
+pub fn await_code(listener: std.os.Fd, state: str, stop: () -> bool) -> Outcome needs { std.sys.Net, std.sys.Clock } {
+    let until = std.sys.Clock.now() + SIGN_IN_WAIT_NS
+    while std.sys.Clock.now() < until {
+        if stop() { return .Cancelled }
+        // Nothing yet, or a browser that opened a connection early and dropped it. Neither ends the wait.
+        let conn = std.sys.Net.accept_nonblocking(listener) catch {
+            _ => {
+                std.sys.Clock.sleep(std.time.millis(80))
+                continue
+            }
+        }
+        defer std.sys.Net.close_quiet(move conn)
+        match read_callback(read_head(conn), state) {
+            .Code(code) => {
+                answer(conn, "200 OK", "Spotify said yes. Close this tab and go back to Sillon, which finishes the sign-in.")
+                return .Code(code)
+            }
+            .Denied(why) => {
+                answer(conn, "200 OK", "Sign-in was cancelled. Close this tab and go back to Sillon.")
+                return .Denied(why)
+            }
+            .Stranger => answer(conn, "404 Not Found", "Nothing here.")
+        }
+    }
+    .TimedOut
+}

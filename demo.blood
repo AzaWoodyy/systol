@@ -1,0 +1,186 @@
+/// `--demo`: the same window over an invented catalogue and a pretend player. No network, no account.
+namespace sillon.demo
+
+priv const TITLES: [str; 12] = [
+    "Paper Lanterns", "Low Tide Radio", "Seventh Floor", "Copper Wire", "A Field in Two Colors", "Night Ferry",
+    "Slow Machines", "The Cartographer’s Daughter Goes Out Walking Before Breakfast", "Salt", "Half the Orchard", "Ladder to the Roof", "Evening Post",
+]
+priv const BANDS: [str; 4] = ["Marrow & Pine", "Odile Vance", "The Tin Harbour", "Kestrel Avenue"]
+priv const RECORDS: [str; 4] = ["Small Hours", "Harbour Lights", "Weathervane", "Blue Ledger"]
+priv const INKS: [u32; 8] = [0xe4572e, 0xf3e9d2, 0x2e86ab, 0xf6c85f, 0x6b4e71, 0xf4a698, 0x3d8b6e, 0xf9f3dc]
+
+fn song(i: u64) -> sillon.api.Track {
+    let n = i % 12
+    let a = i % 4
+    sillon.api.Track {
+        uri: "spotify:track:$i", title: TITLES[n].clone(), artists: BANDS[a].clone(), album: RECORDS[a].clone()
+        art_small: "demo:$a", art_large: "demo:$a", duration_ms: 150_000 + n * 13_700
+    }
+}
+
+fn songs(from: u64, n: u64) -> Vec<sillon.api.Track> {
+    let out: Vec<sillon.api.Track> = []
+    for i in from..from + n { out.push(song(i)) }
+    out
+}
+
+fn lists() -> Vec<sillon.api.Collection> {
+    let out: Vec<sillon.api.Collection> = []
+    for name in ["Sunday kitchen", "Long drives", "Concentration", "Rain on the window", "First coffee"] {
+        out.push(sillon.api.Collection { id: name.clone(), uri: "demo:list:$name", title: name.clone(), by: "You" })
+    }
+    out
+}
+
+fn records() -> Vec<sillon.api.Collection> {
+    let out: Vec<sillon.api.Collection> = []
+    for i in 0..4u64 { out.push(sillon.api.Collection { id: "$i", uri: "demo:album:$i", title: RECORDS[i].clone(), by: BANDS[i].clone(), art: "demo:$i" }) }
+    out
+}
+
+struct Stage { player: sillon.api.Player, at_ms: u64, queue: Vec<sillon.api.Track>, likes: Vec<str>, phone: bool = false }
+
+fn Stage.new(now: u64) -> Stage {
+    Stage {
+        player: sillon.api.Player { track: .Some(song(3)), playing: true, progress_ms: 61_000, device: .Some(speaker(false)) }
+        at_ms: now, queue: songs(4, 8), likes: ["spotify:track:3"]
+    }
+}
+
+fn speaker(phone: bool) -> sillon.api.Device {
+    if phone { sillon.api.Device { id: "phone", name: "Pocket phone", kind: "Smartphone", active: true, volume: .None } }
+    else { sillon.api.Device { id: "mac", name: "Desk computer", kind: "Computer", active: true, volume: .Some(64) } }
+}
+
+fn Stage.start(mut g: Stage, move t: sillon.api.Track) {
+    g.player.track = .Some(t)
+    g.player.playing = true
+    g.player.progress_ms = 0
+}
+
+/// Moves the pretend player to `now`, on to the next song when this one has ended.
+fn Stage.advance(mut g: Stage, now: u64) {
+    if g.player.playing { g.player.progress_ms += now - g.at_ms }
+    g.at_ms = now
+    let over = if g.player.track is .Some(t) { g.player.progress_ms >= t.duration_ms } else { false }
+    if over { g.skip() }
+}
+
+fn Stage.skip(mut g: Stage) {
+    if g.queue.is_empty() { g.queue = songs(0, 12) }
+    let t = g.queue.remove(0) catch { _ => return }
+    g.start(move t)
+}
+
+fn Stage.obey(mut g: Stage, c: sillon.worker.Command) {
+    match c {
+        .Resume => g.player.playing = true
+        .Pause => g.player.playing = false
+        .Next => g.skip()
+        .Previous | .Seek { ms: 0 } => g.player.progress_ms = 0
+        .Seek { ms } => g.player.progress_ms = ms
+        .Volume { percent } => if g.player.device.take() is .Some(d) { d.volume = .Some(percent); g.player.device = .Some(d) }
+        .Shuffle { on } => g.player.shuffle = on
+        .Repeat { mode } => g.player.repeat = mode
+        .PlayIn { track, .. } => g.play_from(track)
+        .PlayTracks { uris } => if uris.len() > 0 { g.play_from(uris[0]) }
+        .MoveTo { device } => { g.phone = device == "phone"; g.player.device = .Some(speaker(g.phone)) }
+        .Enqueue { uri } => { let _ = try g.queue.insert(0, song(number(uri))) }
+    }
+}
+
+fn holds(text: str, part: str) -> bool { std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(part)) }
+
+fn number(uri: str) -> u64 { std.num.parse_u64(uri.replace("spotify:track:", "")) ?? 0 }
+
+fn Stage.play_from(mut g: Stage, uri: str) {
+    let i = number(uri)
+    g.start(song(i))
+    g.queue = songs(i + 1, 8)
+}
+
+fn Stage.answer(mut g: Stage, job: sillon.worker.Job) -> sillon.worker.Reply {
+    match job {
+        .Restore { .. } | .SignIn { .. } => .SignedIn
+        .SignOut => .SignedOut { client_id: "" }
+        .Interrupt => .Done
+        .Player { turn } => .Player { turn, player: .Some(g.player.clone()) }
+        .Queue => .Queue { tracks: g.queue.clone() }
+        .Devices => {
+            let mac = speaker(false)
+            let phone = speaker(true)
+            mac.active = !g.phone
+            phone.active = g.phone
+            .Devices { all: [mac, phone] }
+        }
+        .Playlists { offset } => .Playlists { offset, page: sillon.api.CollectionPage { items: lists() } }
+        .Open { visit, source, offset } => match source {
+            .Albums => .Albums { visit, offset, page: sillon.api.CollectionPage { items: records() } }
+            .Search { text } => {
+                let hits: Vec<sillon.api.Track> = []
+                for t in songs(0, 12) { if holds(t.title, text) || holds(t.artists, text) { hits.push(t.clone()) } }
+                .Tracks { visit, offset, page: sillon.api.TrackPage { tracks: hits } }
+            }
+            .Album(c) => {
+                let tracks: Vec<sillon.api.Track> = []
+                for i in 0..3u64 { tracks.push(song(number(c.id) + i * 4)) }
+                .Tracks { visit, offset, page: sillon.api.TrackPage { tracks } }
+            }
+            .Playlist(c) => .Tracks { visit, offset, page: sillon.api.TrackPage { tracks: songs(c.title.len(), 9) } }
+            .Liked => .Tracks { visit, offset, page: sillon.api.TrackPage { tracks: songs(offset, 24), next: if offset < 48 { .Some(offset + 24) } else { .None } } }
+        }
+        .Do { command } => { g.obey(command); .Done }
+        .IsLiked { uri } => .Liked { uri: uri.clone(), on: g.likes.contains(uri) }
+        .Like { uri, on } => {
+            if on { g.likes.push(uri.clone()) } else { g.likes = g.likes.filter { x => x != uri } }
+            .Liked { uri: uri.clone(), on }
+        }
+    }
+}
+
+pub fn run(jobs: std.sync.Channel<sillon.worker.Job>, replies: std.sync.Channel<sillon.worker.Reply>) needs { std.sys.Clock } {
+    let g = Stage.new(sillon.session.now_ms())
+    loop {
+        let job = jobs.recv() catch { _ => break }
+        std.sys.Clock.sleep(std.time.millis(60))
+        g.advance(sillon.session.now_ms())
+        let _ = replies.send(g.answer(job))
+        let _ = replies.send(.Finished)
+    }
+}
+
+/// Four plain geometric covers: stripes, a sun, a quilt and steps.
+pub fn draw_cover(n: u64) -> image.Image {
+    let side: u64 = 300
+    let ground = INKS[(n * 2) % 8]
+    let figure = INKS[(n * 2 + 1) % 8]
+    let pixels: Vec<u8> = Vec.with_capacity(side * side * 4)
+    for y in 0..side {
+        for x in 0..side {
+            let on = match n % 4 {
+                0 => (x + y) / 38 % 2 == 0
+                1 => {
+                    let dx = x.to_i64() - 150
+                    let dy = y.to_i64() - 180
+                    dx * dx + dy * dy < 8100 && (y < 180 || y / 9 % 2 == 0)
+                }
+                2 => (x / 50 + y / 50) % 2 == 0 && x % 50 > y % 50
+                _ => y > 300 - (x / 50 + 1) * 46
+            }
+            let rgb = if on { figure } else { ground }
+            pixels.push((rgb >> 16 & 255).to_u8())
+            pixels.push((rgb >> 8 & 255).to_u8())
+            pixels.push((rgb & 255).to_u8())
+            pixels.push(255)
+        }
+    }
+    image.Image { w: side.to_u32(), h: side.to_u32(), pixels }
+}
+
+pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<sillon.worker.Art>) {
+    loop {
+        let url = wanted.recv() catch { _ => break }
+        let n = std.num.parse_u64(url.replace("demo:", "")) ?? 0
+        let _ = ready.send(sillon.worker.Art { url, image: .Some(draw_cover(n)) })
+    }
+}

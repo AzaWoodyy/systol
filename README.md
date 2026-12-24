@@ -1,0 +1,57 @@
+# Sillon
+
+An unofficial macOS client for Spotify, written in [Blood](https://github.com/anomalyco/blood).
+
+It shows your liked songs, saved albums and playlists, searches songs, and controls playback: play, seek, volume, shuffle, repeat, queue, likes and the device that plays. Sillon makes no sound itself. The music comes from a Spotify app you already have open on a computer, phone or speaker.
+
+The colors are those of T3 Code's stock theme. They follow the light or dark setting of macOS, also while Sillon runs.
+
+## Try it without an account
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+blood build --dev -o ./sillon
+./sillon --demo
+```
+
+The demo has invented songs and a pretend player. It uses no network.
+
+## Connect your account
+
+You need Spotify Premium, and an app of your own in Spotify's dashboard:
+
+1. Create an app at https://developer.spotify.com/dashboard.
+2. Add the redirect address `http://127.0.0.1:43117/callback`.
+3. Run `./sillon`, paste the app's client ID and choose **Connect to Spotify**.
+
+There is no client secret to copy: the sign-in uses PKCE. The client ID and the refresh token go to the macOS keychain, under `sillon`. **Sign out** deletes the token from this Mac. To withdraw access altogether, remove the app on your Spotify account page.
+
+Spotify ends a sign-in after 180 days. Sillon then asks you to connect again. A dashboard app of this kind serves its owner and up to five other people.
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| ⌘P | Play or pause |
+| ⌘[ and ⌘] | Previous and next song |
+| ⌘L | Like or unlike the song |
+| ⌘K | Search |
+
+## Work on it
+
+`blood check`, `blood test` and `blood lint`. `./sillon --demo --shot out.png` saves the window as an image after three seconds and quits.
+
+| File | Holds |
+|---|---|
+| `api.blood` | Spotify's JSON and the types the app uses |
+| `auth.blood` | The browser sign-in |
+| `session.blood` | Tokens, their renewal, and what each refusal means |
+| `worker.blood` | Requests, in the background |
+| `app.blood` | The state and how each message changes it, with no I/O |
+| `view.blood` | The window |
+| `look.blood` | The light and dark colors |
+| `appearance.c` | Reads the light or dark setting of macOS |
+| `demo.blood` | The invented catalogue and player |
+| `main.blood` | Threads, window, keychain |
+
+Sillon is not made or endorsed by Spotify.
