@@ -8,11 +8,11 @@ fn track_json(name: str) -> str {
 }
 
 test "a playlist page reads `item`, skips gaps and still counts them in the next offset" {
-    let page = saved_tracks(r#"{"offset":50,"next":"https://more","items":[{"item":TRACK},null,{"item":null}]}"#.replace("TRACK", track_json("one")))?
+    let page = saved_tracks(r#"{"offset":50,"next":"https://more","total":80,"items":[{"item":TRACK},null,{"item":null}]}"#.replace("TRACK", track_json("one")))?
     assert page.tracks.len() == 1
     assert page.tracks[0].artists == "Ada, Bo" && page.tracks[0].album == "First"
     assert page.tracks[0].art_small == "https://i/64" && page.tracks[0].art_large == "https://i/300"
-    assert page.next == .Some(53)
+    assert page.next == .Some(53) && page.total == .Some(80)
 }
 
 test "a liked songs page reads `track` and ends without a next link" {

@@ -79,6 +79,8 @@ pub enum Errand { Browse { url: str }, Keep { client_id: str, refresh: str }, Sp
 pub struct Wall {
     pub items: Vec<systol.api.Collection> = []
     pub next: Option<u64> = .None
+    /// How long the whole wall was when its first page came.
+    pub total: Option<u64> = .None
     /// The visit its last request went out with.
     pub visit: u64 = 0
     pub loading: bool = false
@@ -92,10 +94,11 @@ priv fn Wall.take(mut w: Wall, visit: u64, offset: u64, page: systol.api.Collect
     w.broken = false
     if offset == 0 {
         // A second look that finds the same start keeps the pages after it, if there still are any.
-        let same = page.next.is_some() && w.items.len() > page.items.len()
+        let same = page.next.is_some() && page.total == w.total && w.items.len() > page.items.len()
         if same { for i in 0..page.items.len() { if w.items[i] != page.items[i] { same = false; break } } }
         if same { return true }
         w.items = []
+        w.total = page.total
     }
     for c in page.items { w.items.push(c.clone()) }
     w.next = page.next
@@ -113,7 +116,7 @@ priv fn Wall.more(mut w: Wall, visit: u64) -> Option<u64> {
 priv fn Wall.lost(mut w: Wall, visit: u64) { if visit == w.visit { w.loading = false; w.broken = true } }
 
 /// The songs of a list that was open before, so that it shows at once the next time.
-pub struct Shelf { pub source: systol.worker.Source, pub tracks: Vec<systol.api.Track>, pub next: Option<u64> }
+pub struct Shelf { pub source: systol.worker.Source, pub tracks: Vec<systol.api.Track>, pub next: Option<u64>, pub total: Option<u64> }
 
 /// The hand on the island: its height when taken, how far up it was pulled, how fast it moves, and the
 /// farthest it went either way.
@@ -151,6 +154,8 @@ pub struct State {
     pub visit: u64 = 0
     pub tracks: Vec<systol.api.Track> = []
     pub next: Option<u64> = .None
+    /// How long the whole list was when its first page came. Another length later means that songs came or went.
+    pub total: Option<u64> = .None
     pub loading: bool = false
     /// The lists seen last, the latest at the end.
     pub shelves: Vec<Shelf> = []
@@ -556,8 +561,9 @@ priv fn shelve(mut s: State, move shelf: Shelf) {
 /// Leaves the open list and keeps its songs.
 priv fn put_back(mut s: State) {
     let tracks = std.mem.take(mut s.tracks)
-    if !(s.source is .Playlists || s.source is .Albums) { shelve(mut s, Shelf { source: s.source.clone(), tracks, next: s.next }) }
+    if !(s.source is .Playlists || s.source is .Albums) { shelve(mut s, Shelf { source: s.source.clone(), tracks, next: s.next, total: s.total }) }
     s.next = .None
+    s.total = .None
 }
 
 priv fn go(mut s: State, move source: systol.worker.Source) {
@@ -565,7 +571,7 @@ priv fn go(mut s: State, move source: systol.worker.Source) {
     forgive(mut s)
     s.source = source
     s.visit += 1
-    for old in s.shelves { if old.source == s.source { s.tracks = old.tracks.clone(); s.next = old.next } }
+    for old in s.shelves { if old.source == s.source { s.tracks = old.tracks.clone(); s.next = old.next; s.total = old.total } }
     match s.source {
         // What a wall shows stays until its new page is here.
         .Playlists => { s.lists.visit = s.visit; s.lists.loading = true; s.lists.broken = false }
@@ -1109,7 +1115,7 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
         .Tracks { visit, offset, page } => {
             if visit == AHEAD_LIKED {
                 for old in s.shelves { if old.source is .Liked { return } }
-                shelve(mut s, Shelf { source: .Liked, tracks: page.tracks, next: page.next })
+                shelve(mut s, Shelf { source: .Liked, tracks: page.tracks, next: page.next, total: page.total })
                 return
             }
             if visit != s.visit { return }
@@ -1117,10 +1123,11 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
             s.broken = false
             if offset == 0 {
                 // The list came off its shelf. The same start keeps the pages after it, if there still are any.
-                let same = page.next.is_some() && s.tracks.len() >= page.tracks.len() && !page.tracks.is_empty()
+                let same = page.next.is_some() && page.total == s.total && s.tracks.len() >= page.tracks.len() && !page.tracks.is_empty()
                 if same { for i in 0..page.tracks.len() { if s.tracks[i] != page.tracks[i] { same = false; break } } }
                 if same { return }
                 s.tracks = []
+                s.total = page.total
             }
             for t in move page.tracks { s.tracks.push(t) }
             s.next = page.next

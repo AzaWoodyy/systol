@@ -58,12 +58,15 @@ pub struct TrackPage {
     pub tracks: Vec<Track>
     /// Where the next page starts, when there is one.
     pub next: Option<u64> = .None
+    /// How many entries the whole list has, when Spotify says so.
+    pub total: Option<u64> = .None
 }
 
 @derive(Eq, Show)
 pub struct CollectionPage {
     pub items: Vec<Collection>
     pub next: Option<u64> = .None
+    pub total: Option<u64> = .None
 }
 
 @derive(std.Json) priv struct WireImage { url: str, width: Option<u32> }
@@ -93,12 +96,12 @@ priv struct WireTrack {
 }
 
 @derive(std.Json) priv struct WireSaved { track: Option<WireTrack>, item: Option<WireTrack> }
-@derive(std.Json) priv struct WireSavedPage { items: Vec<Option<WireSaved>>, next: Option<str>, offset: u64 = 0 }
-@derive(std.Json) priv struct WireTrackPage { items: Vec<Option<WireTrack>>, next: Option<str>, offset: u64 = 0 }
+@derive(std.Json) priv struct WireSavedPage { items: Vec<Option<WireSaved>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
+@derive(std.Json) priv struct WireTrackPage { items: Vec<Option<WireTrack>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
 @derive(std.Json) priv struct WireSearch { tracks: Option<WireTrackPage> }
-@derive(std.Json) priv struct WireListPage { items: Vec<Option<WireCollection>>, next: Option<str>, offset: u64 = 0 }
+@derive(std.Json) priv struct WireListPage { items: Vec<Option<WireCollection>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
 @derive(std.Json) priv struct WireSavedAlbum { album: Option<WireCollection> }
-@derive(std.Json) priv struct WireAlbumPage { items: Vec<Option<WireSavedAlbum>>, next: Option<str>, offset: u64 = 0 }
+@derive(std.Json) priv struct WireAlbumPage { items: Vec<Option<WireSavedAlbum>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
 
 @derive(std.Json)
 priv struct WireDevice {
@@ -194,7 +197,7 @@ pub fn saved_tracks(json: str) -> TrackPage fails { std.json.Bad } {
         let found: Option<Track> = if e.item is .Some(i) { track_of(i) } else if e.track is .Some(t) { track_of(t) } else { .None }
         if move found is .Some(t) { tracks.push(t) }
     }
-    TrackPage { tracks, next: next_offset(page.next, page.offset, page.items.len()) }
+    TrackPage { tracks, next: next_offset(page.next, page.offset, page.items.len()), total: page.total }
 }
 
 priv fn plain_tracks(page: WireTrackPage) -> TrackPage {
@@ -203,7 +206,7 @@ priv fn plain_tracks(page: WireTrackPage) -> TrackPage {
         let .Some(w) = entry else { continue }
         if track_of(w) is .Some(t) { tracks.push(t) }
     }
-    TrackPage { tracks, next: next_offset(page.next, page.offset, page.items.len()) }
+    TrackPage { tracks, next: next_offset(page.next, page.offset, page.items.len()), total: page.total }
 }
 
 /// An album's own tracks carry no album, so `album` lends them its title and cover.
@@ -230,7 +233,7 @@ pub fn playlists(json: str) -> CollectionPage fails { std.json.Bad } {
         let .Some(w) = entry else { continue }
         if collection_of(w) is .Some(c) { items.push(c) }
     }
-    CollectionPage { items, next: next_offset(page.next, page.offset, page.items.len()) }
+    CollectionPage { items, next: next_offset(page.next, page.offset, page.items.len()), total: page.total }
 }
 
 pub fn saved_albums(json: str) -> CollectionPage fails { std.json.Bad } {
@@ -241,7 +244,7 @@ pub fn saved_albums(json: str) -> CollectionPage fails { std.json.Bad } {
         let .Some(w) = e.album else { continue }
         if collection_of(w) is .Some(c) { items.push(c) }
     }
-    CollectionPage { items, next: next_offset(page.next, page.offset, page.items.len()) }
+    CollectionPage { items, next: next_offset(page.next, page.offset, page.items.len()), total: page.total }
 }
 
 /// Devices without an id are restricted and cannot be controlled.

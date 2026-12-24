@@ -59,6 +59,29 @@ test "a list seen before, or loaded ahead, shows at once, and its first page is 
     assert s.shelves.is_empty() && s.tracks.is_empty()
 }
 
+test "a song or a playlist removed past the first page leaves, though the first page is the same" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    let first = systol.api.TrackPage { tracks: [tune("a"), tune("b")], next: .Some(2), total: .Some(4) }
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    receive(mut s, .Tracks { visit: s.visit, offset: 0, page: first.clone() }, mut cmds)
+    update(mut s, .More, mut cmds)
+    receive(mut s, .Tracks { visit: s.visit, offset: 2, page: systol.api.TrackPage { tracks: [tune("c"), tune("d")], total: .Some(4) } }, mut cmds)
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: systol.api.CollectionPage { total: .Some(3), ..hung(["x", "y"], .Some(2)) } }, mut cmds)
+    update(mut s, .More, mut cmds)
+    receive(mut s, .Covers { visit: s.visit, offset: 2, page: systol.api.CollectionPage { total: .Some(3), ..hung(["z"], .None) } }, mut cmds)
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    receive(mut s, .Tracks { visit: s.visit, offset: 0, page: first.clone() }, mut cmds)
+    assert s.tracks.len() == 4 && s.next.is_none()
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    receive(mut s, .Tracks { visit: s.visit, offset: 0, page: systol.api.TrackPage { total: .Some(3), ..first } }, mut cmds)
+    assert s.tracks == [tune("a"), tune("b")] && s.next == .Some(2)
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: systol.api.CollectionPage { total: .Some(4), ..hung(["x", "y"], .Some(2)) } }, mut cmds)
+    assert s.albums.items.len() == 2 && s.albums.next == .Some(2)
+}
+
 test "the position moves with the clock and stops at the end of the song" {
     let s = ready(playing("a", 10_000))
     s.now_ms = 4000
