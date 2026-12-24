@@ -75,10 +75,17 @@ priv fn torn(mut k: ui.canvas.Ctx, w: f32, y: f32, h: f32, tear: f32, seed: u64,
     }
 }
 
+/// The button in the part `key`. The toolkit rings the shape whose `focus_for` names what the keyboard is on.
+priv fn inside(v: ui.View<systol.app.Msg>, key: str) -> ui.Id { v.scope_id().child(key).child("hit") }
+
+/// Lets the toolkit ring what was just closed. Tab stops on whatever answers a press, but only a
+/// button or a part that listens gets a ring.
+priv fn ringed(mut v: ui.View<systol.app.Msg>) { v.on_input({ move _ => ui.Reply<systol.app.Msg>.Pass }) }
+
 /// A button that is only a symbol. `label` is what a screen reader says.
 priv fn symbol(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, name: str, label: str, box: f32, pt: f32, ink: u32, move msg: systol.app.Msg) {
     let hit = v.style(ui.Style {
-        font: ui.Font.sized(0.0, 0), radius: 8.0
+        font: ui.Font.sized(0.0, 0), radius: 8.0, focus_for: inside(v, key)
         bg: .Some(c(look.ink).with_alpha(0.0)), hover_bg: .Some(c(look.ink).with_alpha(0.08)), pressed_bg: .Some(c(look.ink).with_alpha(0.16))
     })
     v.stack(key, ui.Box { w: .Fixed(box), h: .Fixed(box) }) { mut v =>
@@ -95,7 +102,7 @@ priv fn stamp_button(mut v: ui.View<systol.app.Msg>, key: str, label: str, w: f3
     // Lighter, not darker: the black words on it must stay readable.
     let shade = c(0xffffff)
     let hit = v.style(ui.Style {
-        font: ui.Font.sized(0.0, 0), corners: .Sharp
+        font: ui.Font.sized(0.0, 0), corners: .Sharp, focus_for: v.scope_id().child(key).child("press").child("hit")
         bg: .Some(ui.Color.clear()), hover_bg: .Some(shade.with_alpha(0.16)), pressed_bg: .Some(shade.with_alpha(0.3))
     })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
@@ -116,14 +123,14 @@ priv fn pill(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, l
         return
     }
     let st = v.style(ui.Style {
-        font: ui.Font.sized(13.0, systol.look.TEXT), radius: 8.0, pad: ui.Insets.xy(14.0, 9.0)
+        font: ui.Font.sized(13.0, systol.look.TEXT), radius: 8.0, pad: ui.Insets.xy(14.0, 9.0), focus_for: v.scope_id().child(key)
         color: .Some(c(look.ink)), bg: .Some(c(look.raised)), hover_bg: .Some(ui.Color.mix_srgb(c(look.raised), c(look.ink), 0.12))
     })
     v.button_styled(key, label, st, move msg)
 }
 
 /// `of` is the playlist or album whose cover this is. Between its wall and its page it travels.
-priv fn cover(mut v: ui.View<systol.app.Msg>, s: systol.app.State, url: str, side: f32, radius: f32, of: Option<str> = .None) {
+priv fn cover(mut v: ui.View<systol.app.Msg>, s: systol.app.State, url: str, side: f32, radius: f32, of: Option<str> = .None, focus_for: ui.Id = ui.NO_KEY) {
     let look = systol.look.look(s.dark)
     let id = s.cover(url)
     // The toolkit cuts at the place of arrival, so a cover on its way has square corners, and it
@@ -131,7 +138,7 @@ priv fn cover(mut v: ui.View<systol.app.Msg>, s: systol.app.State, url: str, sid
     let flies = of.is_some() && of == s.flying
     let round = if of is .Some(name) { v.spring("round:$name", if flies { 0.0 } else { radius }, ui.motion.SNAP) } else { radius }
     let box = v.style(ui.Style {
-        radius: if flies { 0.0 } else { round }, clip_children: !flies, overlay: flies, blocks_input: false
+        focus_for, radius: if flies { 0.0 } else { round }, clip_children: !flies, overlay: flies, blocks_input: false
         bg: if id.is_none() { .Some(c(look.raised)) } else { .None }
     })
     v.stack("cover", ui.Box { w: .Fixed(side), h: .Fixed(side), style: box }) { mut v =>
@@ -164,7 +171,7 @@ priv fn para(mut v: ui.View<systol.app.Msg>, key: str, text: str, width: f32, si
 /// A slider that fills a hatched bar `tall` points high with red ink. `pick` gets 0.0 to 1.0.
 priv fn slider(mut v: ui.View<systol.app.Msg>, s: systol.app.State, key: str, label: str, value: str, ratio: f32, width: f32, tall: f32, back: Option<systol.app.Msg>, ahead: Option<systol.app.Msg>, pick: f32 -> systol.app.Msg) {
     let r = ui.clamp01(ratio)
-    let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()) })
+    let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), focus_for: inside(v, key) })
     v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(20.0) }) { mut v =>
         v.button_box("hit", label, .Fill, .Fill, hit, pick(r))
         v.describe(0, value)
@@ -197,7 +204,7 @@ priv fn texture(mut v: ui.View<systol.app.Msg>, s: systol.app.State, key: str, n
 /// A link out of the app.
 priv fn side_link(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, label: str, move msg: systol.app.Msg) {
     let st = v.style(ui.Style {
-        font: ui.Font.sized(12.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 4.0)
+        font: ui.Font.sized(12.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 4.0), focus_for: v.scope_id().child(key)
         color: .Some(c(look.red_ink)), hover_color: .Some(c(look.ink)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear())
     })
     v.button_styled(key, label, st, move msg)

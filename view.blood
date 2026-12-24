@@ -22,7 +22,7 @@ priv fn time_w(ms: u64) -> f32 { if ms < 3_600_000 { TIME_W } else { LONG_TIME_W
 priv fn tab(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, label: str, on: bool, move msg: systol.app.Msg) {
     let w = std.f32.ceil(v.measure_text(label, ui.Font.sized(13.0, systol.look.TEXT)))
     let st = v.style(ui.Style {
-        font: ui.Font.sized(13.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 7.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear())
+        font: ui.Font.sized(13.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 7.0), focus_for: inside(v, key), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear())
         color: .Some(c(if on { look.ink } else { look.muted })), hover_color: .Some(c(look.ink))
     })
     let grown = v.spring(key, if on { 1.0 } else { 0.0 }, ui.motion.SNAP)
@@ -88,13 +88,15 @@ priv fn card(s: systol.app.State, a: systol.api.Collection, i: u64, side: f32, m
     let look = systol.look.look(s.dark)
     v.col_ix(i, ui.Box { w: .Fixed(side), gap: 3.0 }) { mut v =>
         v.on_click(.Go { source: if s.source is .Albums { .Album(a.clone()) } else { .Playlist(a.clone()) } })
-        cover(mut v, s, a.art, side, 8.0, .Some(a.id.clone()))
+        let me = v.scope_id()
+        cover(mut v, s, a.art, side, 8.0, .Some(a.id.clone()), me)
         v.spacer("gap", .Fill, .Fixed(6.0))
         let font = ui.Font.sized(13.0, systol.look.TEXT)
         let title = v.style(ui.Style { font, color: .Some(c(look.ink)), hover_color: .Some(c(look.red_ink)), inherit_hover: true })
         v.text("title", fit(mut v, a.title, side, font), title)
         line(mut v, "by", a.by, side, 12.0, systol.look.TEXT, look.muted)
     }
+    ringed(mut v)
 }
 
 /// How many covers go side by side in `width` points, and how wide each is.
@@ -133,10 +135,12 @@ priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover:
     let text_w = width - 16.0 - 32.0 - clock_w - 24.0 - if with_cover { 52.0 } else { 0.0 }
     v.stack_ix(i, ui.Box { w: .Fixed(width), h: .Fixed(ROW_H) }) { mut v =>
         v.on_click(.PlayRow { at: i })
+        // Around the words: the list would cut a ring around the whole row.
+        let ring = v.style(ui.Style { radius: 4.0, focus_for: v.scope_id() })
         v.rect("lit", ui.Box { w: .Fill, h: .Fill, style: lit })
         v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 12.0, style: row }) { mut v =>
             if with_cover { cover(mut v, s, t.art_small, 40.0, 4.0) }
-            v.col("what", ui.Box { w: .Fixed(text_w), gap: 2.0 }) { mut v =>
+            v.col("what", ui.Box { w: .Fixed(text_w), gap: 2.0, style: ring }) { mut v =>
                 line(mut v, "title", t.title, text_w, 13.0, systol.look.TEXT, if t.uri == now { look.red_ink } else { look.ink })
                 line(mut v, "by", t.artists, text_w, 12.0, systol.look.TEXT, look.muted)
             }
@@ -147,6 +151,7 @@ priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover:
             v.text_box("time", systol.api.clock(t.duration_ms), .Fixed(clock_w), .Hug, time)
         }
     }
+    ringed(mut v)
 }
 
 priv fn empty_text(s: systol.app.State) -> str {
@@ -218,7 +223,7 @@ priv fn page(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
 
 priv fn back(mut v: ui.View<systol.app.Msg>, look: systol.look.Look) {
     let st = v.style(ui.Style {
-        font: ui.Font.sized(13.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 4.0)
+        font: ui.Font.sized(13.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 4.0), focus_for: v.scope_id().child("back")
         color: .Some(c(look.muted)), hover_color: .Some(c(look.ink)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear())
     })
     v.button_styled("back", "‹ All covers", st, .Back)
@@ -226,7 +231,7 @@ priv fn back(mut v: ui.View<systol.app.Msg>, look: systol.look.Look) {
 
 priv fn play_all(mut v: ui.View<systol.app.Msg>, look: systol.look.Look) {
     let hit = v.style(ui.Style {
-        font: ui.Font.sized(0.0, 0), corners: .Capsule
+        font: ui.Font.sized(0.0, 0), corners: .Capsule, focus_for: inside(v, "play")
         bg: .Some(c(look.ink)), hover_bg: .Some(ui.Color.mix_srgb(c(look.ink), c(look.ground), 0.15)), pressed_bg: .Some(ui.Color.mix_srgb(c(look.ink), c(look.ground), 0.3))
     })
     let words = type_style(mut v, 13.0, systol.look.BOLD, look.ground)

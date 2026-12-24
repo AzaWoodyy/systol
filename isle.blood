@@ -36,7 +36,7 @@ priv fn isle(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
         else { v.spring("isle", BAR_H, ui.motion.SETTLE) }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let glass = v.style(ui.Style {
-        overlay: true, frost: 1.0, radius: 20.0, clip_children: true
+        overlay: true, frost: 1.0, radius: 20.0, clip_children: true, focus_for: v.scope_id().child("over").child("isle").child("grip")
         bg: .Some(c(look.glass).with_alpha(look.glass_a)), border_w: 1.0, border: .Some(c(look.ink).with_alpha(0.1))
         shadow_blur: 44.0, shadow_dy: 16.0, shadow_alpha: 0.4
     })
@@ -103,7 +103,7 @@ priv fn isle_bar(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
         v.row("keys", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
             symbol(mut v, look, "prev", "backward.end.fill", "Previous song", 36.0, 15.0, look.ink, .Previous)
             let hit = v.style(ui.Style {
-                font: ui.Font.sized(0.0, 0), corners: .Circle, bg: .Some(c(look.ink))
+                font: ui.Font.sized(0.0, 0), corners: .Circle, focus_for: inside(v, "play"), bg: .Some(c(look.ink))
                 hover_bg: .Some(ui.Color.mix_srgb(c(look.ink), c(look.ground), 0.15)), pressed_bg: .Some(ui.Color.mix_srgb(c(look.ink), c(look.ground), 0.3))
             })
             v.stack("play", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0) }) { mut v =>
@@ -141,7 +141,7 @@ priv fn edge(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let at = s.progress()
     let w = WIDE - 40.0
     let ratio = if total > 0 { ui.clamp01(at.to_f32() / total.to_f32()) } else { 0.0 }
-    let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+    let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), focus_for: inside(v, "seek"), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
     v.stack("seek", ui.Box { w: .Fixed(w), h: .Fixed(12.0) }) { mut v =>
         v.button_box("hit", "Position in the song", .Fill, .Fill, hit, .SeekTo { ms: at })
         v.describe(0, systol.api.clock(at))
@@ -301,15 +301,17 @@ priv fn queue(s: systol.app.State, tall: f32, mut v: ui.View<systol.app.Msg>) {
                 let t = s.queue[i]
                 v.row_ix(i, ui.Box { h: .Fixed(48.0), align: .Center, gap: 12.0, style: row }) { mut v =>
                     v.on_click(.PlayQueued { at: i })
+                    let ring = v.style(ui.Style { radius: 4.0, focus_for: v.scope_id() })
                     cover(mut v, s, t.art_small, 36.0, 4.0)
                     let clock_w = time_w(t.duration_ms)
                     let w = INNER - 20.0 - 36.0 - 24.0 - clock_w
-                    v.col("what", ui.Box { w: .Fixed(w), gap: 1.0 }) { mut v =>
+                    v.col("what", ui.Box { w: .Fixed(w), gap: 1.0, style: ring }) { mut v =>
                         line(mut v, "title", t.title, w, 13.0, systol.look.TEXT, look.ink)
                         line(mut v, "by", t.artists, w, 12.0, systol.look.TEXT, look.muted)
                     }
                     v.text_box("time", systol.api.clock(t.duration_ms), .Fixed(clock_w), .Hug, time)
                 }
+                ringed(mut v)
             }
             v.spacer("end", .Fill, .Fixed(12.0))
         }
@@ -329,10 +331,14 @@ priv fn devices(s: systol.app.State, tall: f32, mut v: ui.View<systol.app.Msg>) 
             let here = if s.speaker is .Ready { device } { device == d.id } else { false }
             v.row_ix(i, ui.Box { h: .Fixed(44.0), align: .Center, gap: 12.0, style: row }) { mut v =>
                 v.on_click(.MoveTo { at: i })
+                let ring = v.style(ui.Style { radius: 4.0, focus_for: v.scope_id() })
                 let icon = match d.kind { "Smartphone" => "iphone", "Speaker" => "hifispeaker", "TV" => "tv", _ => "laptopcomputer" }
                 v.system_symbol("icon", icon, 24.0, 15.0, 1, .Color { color: c(if d.active { look.red_ink } else { look.muted }) })
-                line(mut v, "name", if here { "This Mac" } else { d.name.clone() }, INNER - 60.0, 14.0, systol.look.TEXT, if d.active { look.red_ink } else { look.ink })
+                v.col("what", ui.Box { w: .Fixed(INNER - 60.0), style: ring }) { mut v =>
+                    line(mut v, "name", if here { "This Mac" } else { d.name.clone() }, INNER - 60.0, 14.0, systol.look.TEXT, if d.active { look.red_ink } else { look.ink })
+                }
             }
+            ringed(mut v)
         }
         v.spacer("end", .Fill, .Fixed(12.0))
     }

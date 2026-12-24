@@ -214,3 +214,65 @@ test "Play stays above the island in a low window, under a title of any length" 
         }
     }
 }
+
+/// Whether a ring shows where the keyboard is.
+struct Ring { shown: bool = false }
+
+impl ui.engine.Backend for Ring {
+    fn present(mut l: Ring, decl: ui.engine.Decl, shown: ui.engine.Shown, out: ui.engine.Projected, kind: ui.engine.FrameKind) { l.shown = shown.focus_anchor != ui.NO_NODE }
+    fn projects_paint() -> bool { true }
+    fn fullscreen(mut l: Ring) {}
+    fn access(mut l: Ring, a: ui.engine.Access) {}
+}
+
+/// The stops of `tabs` presses of Tab where nothing shows, by their number and place.
+fn blind(mut w: ui.Scene<systol.app.Msg>, mut s: systol.app.State, tabs: u64) -> str {
+    let bar = ui.key("root").child("body").child("bar")
+    let found = ""
+    for n in 1..=tabs {
+        w.input_with(mut s, .Key { key: .Tab }, systol.view.draw, on)
+        let ring = Ring {}
+        let _ = w.step_with(s, mut ring, ui.OutlineText {}, systol.view.draw)
+        let at = w.focused()
+        // A field shows its caret instead. The empty part of the bar answers the mouse only, but the
+        // toolkit has no way to keep Tab off it.
+        if ring.shown || at == bar.child("head").child("search") || at == bar.child("bare") { continue }
+        let r = w.rect_of(at) ?? ui.Rect.zero()
+        found.push("$n at ${r.x},${r.y} ${r.w}x${r.h}; ")
+    }
+    found
+}
+
+test "every control that Tab reaches shows it" {
+    let s = house()
+    s.lists.items = s.lists.items.slice(0, 3)
+    s.tracks = [systol.api.Track { uri: "spotify:track:c", title: "C" }]
+    s.queue = [systol.api.Track { uri: "spotify:track:b", title: "B", duration_ms: 3_700_000 }]
+    s.devices = [systol.api.Device { id: "d", name: "D" }]
+    s.volume = .Some(40)
+    s.liked = .Some(true)
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    let wall = blind(mut w, mut s, 20)
+    assert wall == ""
+    // The ring takes nothing away from the key that opens what it is on.
+    let card = stage().child("lists").index(0).index(0)
+    for _ in 0..30u64 { if w.focused() == card { break }; w.input_with(mut s, .Key { key: .Tab }, systol.view.draw, on) }
+    w.input_with(mut s, .Key { key: .Enter }, systol.view.draw, on)
+    assert s.source is .Playlist(_)
+    s.source = .Liked
+    settle(mut w, mut s, mut sh, mut ns)
+    let songs = blind(mut w, mut s, 20)
+    assert songs == ""
+    s.open = true
+    s.panel = .Queue
+    settle(mut w, mut s, mut sh, mut ns)
+    let queue = blind(mut w, mut s, 24)
+    assert queue == ""
+    s.panel = .Devices
+    settle(mut w, mut s, mut sh, mut ns)
+    let devices = blind(mut w, mut s, 24)
+    assert devices == ""
+}
