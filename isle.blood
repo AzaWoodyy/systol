@@ -219,10 +219,13 @@ priv fn ask(s: systol.app.State, p: Print, mut v: ui.View<systol.app.Msg>) {
 }
 
 /// How dark line `j` is when the eye rests at `at`, counted in lines.
-priv fn shade(j: u64, at: f32, timed: bool, reading: bool) -> f32 {
+priv fn shade(j: u64, at: f32, timed: bool, reading: bool, dark: bool) -> f32 {
     if !timed { return 0.9 }
     let off = j.to_f32() - at
-    let rest = if reading { 0.62 } else if off < 0.0 { 0.24 } else { 0.38 }
+    // Colors mix in linear light, where dark words fade on paper much faster than light ones on black.
+    // On paper 0.72 is 3:1, the least that large type may have.
+    let rest = if dark { if reading { 0.62 } else if off < 0.0 { 0.24 } else { 0.38 } }
+        else if reading { 0.9 } else if off < 0.0 { 0.72 } else { 0.8 }
     rest + (1.0 - rest) * ui.clamp01(1.0 - std.f32.abs(off))
 }
 
@@ -268,7 +271,7 @@ priv fn verses(s: systol.app.State, lines: Vec<systol.lyrics.Line>, timed: bool,
                 let h = verse_tall(w, p)
                 // Lines fade towards both edges, in steps that keep the number of styles small.
                 let fade = ui.clamp01(std.num.min(y + h * 0.5, tall - y - h * 0.5) / 56.0)
-                let alpha = std.f32.round(shade(i, at, timed, s.reading.is_some()) * fade * 40.0) / 40.0
+                let alpha = std.f32.round(shade(i, at, timed, s.reading.is_some(), s.dark) * fade * 40.0) / 40.0
                 let st = v.style(ui.Style { opacity: alpha, hover_opacity: if timed { .Some(std.num.max(alpha, 0.85 * fade)) } else { .None } })
                 let ink = v.style(ui.Style { font, color: .Some(c(look.ink)) })
                 v.col_ix(i, ui.Box { h: .Fixed(h), style: st }) { mut v =>
