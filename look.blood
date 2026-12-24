@@ -23,21 +23,19 @@ pub struct Look {
     pub wax: u32
     pub groove: u32
     pub lit: u32
-    /// Light on the turning record, drawn almost clear.
-    pub sheen: u32
 }
 
 /// `muted` is two steps darker than T3 Code's #71717b, to stay readable (4.5:1) on `raised`.
 priv const LIGHT: Look = Look {
     ground: 0xfcfcfc, pane: 0xfafafa, raised: 0xf4f4f5, active: 0xffffff, line: 0xe4e4e7, track: 0xd4d4d8
     ink: 0x18181b, muted: 0x6f6f79, accent: 0x1b4ed8, on_accent: 0xffffff, accent_ink: 0x1b4ed8, like: 0xfb414a
-    wax: 0x18181b, groove: 0x3f3f46, lit: 0x50a2ff, sheen: 0xffffff
+    wax: 0x18181b, groove: 0x3f3f46, lit: 0x50a2ff
 }
 
 priv const DARK: Look = Look {
     ground: 0x000000, pane: 0x000000, raised: 0x1b1b1b, active: 0x1b1b1b, line: 0x141414, track: 0x2e2e2e
     ink: 0xf1f3f7, muted: 0xa3a3a3, accent: 0x346bf1, on_accent: 0xffffff, accent_ink: 0x50a2ff, like: 0xfb414a
-    wax: 0x111111, groove: 0x2e2e2e, lit: 0x50a2ff, sheen: 0xffffff
+    wax: 0x111111, groove: 0x2e2e2e, lit: 0x50a2ff
 }
 
 pub fn look(dark: bool) -> Look { if dark { DARK } else { LIGHT } }

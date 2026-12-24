@@ -224,7 +224,6 @@ priv fn turntable(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
     let out = v.spring("slide", if s.playing() { 80.0 } else { 34.0 }, ui.motion.DRIFT)
     let t = s.track()
     let done = if t is .Some(x) && x.duration_ms > 0 { s.progress().to_f32() / x.duration_ms.to_f32() } else { 0.0 }
-    let spinning = s.playing()
     v.stack("table", ui.Box { w: .Fill, h: .Fixed(SLEEVE) }) { mut v =>
         v.canvas("disc", ui.Size { w: SLEEVE + 80.0, h: SLEEVE }) { mut k, _ =>
             // Covers must stay whole and uncovered, so nothing is drawn over the sleeve.
@@ -234,11 +233,6 @@ priv fn turntable(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
             k.arc(mid, r / 2.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: r, ink: c(look.wax) })
             for i in 0..9u64 {
                 k.arc(mid, r - 14.0 - i.to_f32() * 6.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 0.8, ink: c(look.groove) })
-            }
-            if spinning {
-                for turn in [0.4f32, 3.5416] {
-                    k.arc(mid, r - 36.0, turn, turn + 0.5, ui.canvas.StrokeStyle { width: 40.0, ink: ui.Color.from_rgb(look.sheen, 0.03), drift: .Spin { rad_per_s: 3.49 } })
-                }
             }
             // The visible edge runs from top to bottom, so the groove fills along it.
             k.arc(mid, r - 5.0, -1.45, 1.45, ui.canvas.StrokeStyle { width: 4.0, ink: c(look.groove), caps: ui.CAP_ROUND })
@@ -296,13 +290,15 @@ priv fn below(s: sillon.app.State, width: f32, mut v: ui.View<sillon.app.Msg>) {
             }
             .Devices => {
                 if s.devices.is_empty() { v.text("none", "Open Spotify on a computer or phone and it shows up here.", muted) }
+                if !(s.speaker is .Off || s.speaker is .Ready { .. }) { pill(mut v, look, "here", "Play on this Mac", false, .SetUp) }
                 for i in 0..s.devices.len() {
                     let d = s.devices[i]
+                    let here = if s.speaker is .Ready { device } { device == d.id } else { false }
                     v.row_ix(i, ui.Box { align: .Center, gap: 10.0, style: row }) { mut v =>
                         v.on_click(.MoveTo { at: i })
                         let icon = match d.kind { "Smartphone" => "iphone", "Speaker" => "hifispeaker", "TV" => "tv", _ => "laptopcomputer" }
                         v.system_symbol("icon", icon, 24.0, 14.0, 1, .Color { color: c(if d.active { look.accent_ink } else { look.muted }) })
-                        line(mut v, "name", d.name, width - 60.0, 13.0, 0, if d.active { look.accent_ink } else { look.ink })
+                        line(mut v, "name", if here { "This Mac" } else { d.name.clone() }, width - 60.0, 13.0, 0, if d.active { look.accent_ink } else { look.ink })
                     }
                 }
             }
@@ -360,6 +356,61 @@ priv fn step(mut v: ui.View<sillon.app.Msg>, look: sillon.look.Look, key: str, t
     v.text(key, text, st)
 }
 
+priv fn field_style(mut v: ui.View<sillon.app.Msg>, look: sillon.look.Look, empty: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        font: ui.Font.sized(14.0, ui.FACE_MONO), radius: 8.0, pad: ui.Insets.xy(12.0, 9.0), color: .Some(c(if empty { look.muted } else { look.ink }))
+        caret_ink: .Some(c(look.ink))
+        bg: .Some(c(look.pane)), border_w: 1.0, border: .Some(c(look.track))
+    })
+}
+
+/// Sets up the sound on this Mac. Needed once.
+priv fn setup(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
+    let look = sillon.look.look(s.dark)
+    let title = type_style(mut v, 34.0, DISPLAY, look.ink)
+    let muted = type_style(mut v, 14.0, 0, look.muted)
+    v.col("setup", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(480.0), gap: 16.0 }) { mut v =>
+            v.text_box("name", "Play on this Mac", .Fill, .Hug, title)
+            match s.speaker {
+                .NeedsKey => {
+                    v.text("what", "Sillon plays through Soloist, Spotify's own player without a window. It downloads from Spotify, about 11 MB.", muted)
+                    step(mut v, look, "one", "1. Create or copy your key on Spotify's Soloist page.")
+                    step(mut v, look, "two", "2. Paste it here. It stays on this Mac.")
+                    let field = field_style(mut v, look, s.key.is_empty())
+                    v.field("key", "Soloist key", s.key, ui.FieldSpec { h: .Fixed(40.0), style: field }) { move text => .KeyText { text } }
+                    v.on_key(.Enter, ui.Mods {}, .SaveKey)
+                    v.row("go", ui.Box { gap: 10.0 }) { mut v =>
+                        pill(mut v, look, "save", "Set up", true, .SaveKey)
+                        pill(mut v, look, "page", "Open the Soloist page", false, .OpenKeyPage)
+                        pill(mut v, look, "later", "Not now", false, .Later)
+                    }
+                }
+                .Unpaired => {
+                    v.text("what", "One last step, needed only once.", muted)
+                    step(mut v, look, "one", "1. Open Spotify on this Mac. The phone app may not show a new player.")
+                    step(mut v, look, "two", "2. Play a song, open the list of devices and pick “${sillon.speaker.NAME}”.")
+                    v.text("grey", "If the devices are greyed out, play another song first.", muted)
+                    v.text("then", "This page closes by itself, and you can quit Spotify.", muted)
+                    pill(mut v, look, "later", "Not now", false, .Later)
+                }
+                .Failed { why } => {
+                    v.text("what", "This Mac cannot play: $why.", muted)
+                    v.row("go", ui.Box { gap: 10.0 }) { mut v =>
+                        pill(mut v, look, "again", "Try again", true, .StartSpeaker)
+                        pill(mut v, look, "key", "Use another key", false, .ChangeKey)
+                        pill(mut v, look, "later", "Not now", false, .Later)
+                    }
+                }
+                _ => {
+                    v.text("wait", if s.speaker is .Installing { "Getting the player from Spotify…" } else { "Starting the player…" }, muted)
+                    pill(mut v, look, "later", "Hide", false, .Later)
+                }
+            }
+        }
+    }
+}
+
 priv fn welcome(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
     let look = sillon.look.look(s.dark)
     let title = type_style(mut v, 44.0, DISPLAY, look.ink)
@@ -375,16 +426,12 @@ priv fn welcome(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
                     pill(mut v, look, "cancel", "Cancel", false, .CancelConnect)
                 }
                 _ => {
-                    v.text("what", "Browse your Spotify library and control what plays. The sound comes from Spotify on your computer, phone or speaker. You need a Premium account.", muted)
+                    v.text("what", "Browse your Spotify library and control what plays. It plays on this Mac or on any device where Spotify is open. You need a Premium account.", muted)
                     step(mut v, look, "one", "1. Create an app in the Spotify dashboard.")
                     step(mut v, look, "two", "2. Give it this redirect address:")
                     v.text("uri", sillon.auth.REDIRECT, mono)
                     step(mut v, look, "three", "3. Paste its client ID here.")
-                    let field = v.style(ui.Style {
-                        font: ui.Font.sized(14.0, ui.FACE_MONO), radius: 8.0, pad: ui.Insets.xy(12.0, 9.0), color: .Some(c(if s.client_id.is_empty() { look.muted } else { look.ink }))
-                        caret_ink: .Some(c(look.ink))
-                        bg: .Some(c(look.pane)), border_w: 1.0, border: .Some(c(look.track))
-                    })
+                    let field = field_style(mut v, look, s.client_id.is_empty())
                     v.field("client", "Client ID", s.client_id, ui.FieldSpec { h: .Fixed(40.0), style: field }) { move text => .ClientId { text } }
                     v.on_key(.Enter, ui.Mods {}, .Connect)
                     v.row("go", ui.Box { gap: 10.0 }) { mut v =>
@@ -401,7 +448,8 @@ pub fn draw(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
     let look = sillon.look.look(s.dark)
     let ground = v.style(ui.Style { bg: .Some(c(look.ground)) })
     v.stack("root", ui.Box { h: .Fill, style: ground }) { mut v =>
-        if s.account is .In {
+        if s.account is .In && s.setup { setup(s, mut v) }
+        else if s.account is .In {
             let cmd = ui.Mods { cmd: true }
             v.key(.Char { ch: 'p' }, cmd, .TogglePlay)
             v.key(.Char { ch: ']' }, cmd, .Next)

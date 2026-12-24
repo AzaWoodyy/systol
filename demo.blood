@@ -103,7 +103,7 @@ fn Stage.answer(mut g: Stage, job: sillon.worker.Job) -> sillon.worker.Reply {
     match job {
         .Restore { .. } | .SignIn { .. } => .SignedIn
         .SignOut => .SignedOut { client_id: "" }
-        .Interrupt => .Done
+        .Interrupt | .Fallback { .. } => .Done
         .Player { turn } => .Player { turn, player: .Some(g.player.clone()) }
         .Queue => .Queue { tracks: g.queue.clone() }
         .Devices => {

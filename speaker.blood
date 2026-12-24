@@ -1,0 +1,164 @@
+/// The sound on this Mac: Spotify Soloist, Spotify's own player without a window. Sillon downloads it
+/// from Spotify, keeps it running while the window is open, and drives it like any other device.
+namespace sillon.speaker
+
+/// The name Spotify's apps show for this Mac.
+pub const NAME: str = "Sillon"
+pub const KEY_PAGE: str = "https://developer.spotify.com/dashboard/soloist"
+priv const DOWNLOAD: str = "https://soloist-builds.spotifycdn.com/soloist_release_osx_arm64.tar.gz"
+/// A build stops working 90 days after its date, and says so with this exit code.
+priv const EXPIRED: u8 = 10
+
+@derive(Eq, Show)
+pub enum Order {
+    Start
+    /// Downloads the player when it is missing, and saves the user's own Soloist key with it.
+    Install { key: str }
+    /// Deletes the key and the account it plays for.
+    Forget
+}
+
+@derive(Eq, Show)
+pub enum News { NeedsKey, Installing, Running, Stopped { why: str } }
+
+/// What the window knows about the player.
+@derive(Eq, Show)
+pub enum Speaker {
+    Off
+    NeedsKey
+    Installing
+    /// Running, and not yet among the account's devices.
+    Starting
+    /// Still not among them, so no Spotify app has picked it yet.
+    Unpaired
+    Ready { device: str }
+    Failed { why: str }
+}
+
+/// `$1` is Sillon's folder. Only a program signed by Spotify replaces the one in use.
+priv const FETCH: str = r#"set -eu
+umask 077
+mkdir -p "$1/bin"
+new=$(mktemp -d "$1/bin/new.XXXXXX")
+trap 'rm -rf "$new"' EXIT
+curl -fsSL --proto '=https' --max-time 180 -o "$new/soloist.tgz" "$2"
+tar -xzf "$new/soloist.tgz" -C "$new" soloist
+codesign --verify --strict -R '=anchor apple generic and certificate leaf[subject.OU] = "2FNC3A47ZF"' "$new/soloist"
+mv -f "$new/soloist" "$1/bin/soloist"
+"#
+
+/// Reads the key from standard input, so that it never shows in the list of processes.
+priv const SAVE_KEY: str = r#"umask 077; mkdir -p "$1/soloist"; exec "$1/bin/soloist" setup-api-key --data-dir "$1/soloist""#
+
+/// Runs the player until it ends or until standard input closes, which also happens if Sillon crashes.
+priv const PLAY: str = r#"umask 077
+exec 3<&0
+"$1/bin/soloist" --device-name "$2" --data-dir "$1/soloist" --cache-dir "$3" --cache-size 1024 </dev/null 3<&- &
+player=$!
+(cat <&3; kill $player) >/dev/null 2>&1 &
+guard=$!
+exec 3<&-
+wait $player
+code=$?
+kill $guard 2>/dev/null
+exit $code
+"#
+
+priv enum End { Exit { code: Option<u8> }, Told { order: Order }, Closing }
+
+priv fn script(text: str, args: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/bin/sh")
+    for a in ["-c", text.clone(), "sillon"] { std.sys.arg(mut cmd, a) }
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false })?
+}
+
+/// Waits for `child` to end or for something new to do, whichever comes first.
+priv fn watch(mut child: std.sys.IoChild, orders: std.sync.Channel<Order>, every_ms: u64) -> End {
+    loop {
+        match orders.recv_timeout(every_ms * 1_000_000) {
+            .Ok(order) => return .Told { order: order.clone() }
+            .Err(.Closed) => return .Closing
+            .Err(.Timeout) => {}
+        }
+        let ended = child.wait_within(0) catch { _ => return .Exit { code: .None } }
+        if ended is .Some(e) { return .Exit { code: if e is .Code { code } { .Some(code) } else { .None } } }
+    }
+}
+
+/// Lets the player close by itself, which takes it off the account's list of active devices.
+priv fn stop(move child: std.sys.IoChild) needs { std.sys.Process } {
+    child.close_stdin()
+    let _ = try child.wait_within(3_000_000_000)
+    child.abort()
+}
+
+/// Runs a short script, with `input` as a line on its standard input.
+priv fn finish(text: str, args: Vec<str>, input: str, orders: std.sync.Channel<Order>) -> End needs { std.sys.Process } {
+    let child = script(text, args) catch { _ => return .Exit { code: .None } }
+    if !input.is_empty() && (try child.write_all(std.bytes.of_str("$input\n"))).is_err() { child.abort(); return .Exit { code: .None } }
+    let end = watch(mut child, orders, 200)
+    child.abort()
+    end
+}
+
+pub fn valid_key(key: str) -> bool {
+    if key.is_empty() || key.len() > 4096 { return false }
+    for i in 0..key.len() { if key.byte(i) <= ' ' || key.byte(i) > '~' { return false } }
+    true
+}
+
+/// Follows orders until the channel closes, and tells the window what became of them.
+pub fn run(home: str, orders: std.sync.Channel<Order>, replies: std.sync.Channel<sillon.worker.Reply>) needs { std.sys.Process, std.sys.Fs } {
+    let base = "$home/Library/Application Support/Sillon"
+    let next: Option<Order> = .None
+    loop {
+        let order = if next.take() is .Some(o) { o } else { orders.recv() catch { _ => return } }
+        next = obey(base, "$home/Library/Caches/Sillon", order, orders, replies)
+    }
+}
+
+priv fn has(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+priv fn tell(replies: std.sync.Channel<sillon.worker.Reply>, move news: News) { let _ = replies.send(.Speaker { news }) }
+
+/// Does `order`, and gives back the one that interrupted it.
+priv fn obey(base: str, cache: str, order: Order, orders: std.sync.Channel<Order>, replies: std.sync.Channel<sillon.worker.Reply>) -> Option<Order>
+    needs { std.sys.Process, std.sys.Fs }
+{
+    if order is .Forget {
+        let _ = try std.sys.Fs.remove_tree("$base/soloist")
+        return .None
+    }
+    let program = "$base/bin/soloist"
+    if order is .Start && !has("$base/soloist/credentials/api_key") { tell(replies, .NeedsKey); return .None }
+    let fresh = !has(program)
+    if fresh {
+        tell(replies, .Installing)
+        match finish(FETCH, [base.clone(), DOWNLOAD], "", orders) {
+            .Exit { code } => if code != .Some(0) { tell(replies, .Stopped { why: "the player did not download" }); return .None }
+            .Told { order } => return .Some(order)
+            .Closing => return .None
+        }
+    }
+    if order is .Install { key } {
+        match finish(SAVE_KEY, [base.clone()], key, orders) {
+            .Exit { code } => if code != .Some(0) { tell(replies, .Stopped { why: "the key was not saved" }); return .None }
+            .Told { order } => return .Some(order)
+            .Closing => return .None
+        }
+    }
+    let child = script(PLAY, [base.clone(), NAME, cache.clone()]) catch { _ => { tell(replies, .Stopped { why: "the player did not start" }); return .None } }
+    tell(replies, .Running)
+    let end = watch(mut child, orders, 2_000)
+    stop(move child)
+    match end {
+        .Told { order } => .Some(order)
+        .Closing => .None
+        .Exit { code } => {
+            if code == .Some(EXPIRED) && !fresh && (try std.sys.Fs.remove_tree(program)).is_ok() { return .Some(.Start) }
+            tell(replies, .Stopped { why: if code == .Some(EXPIRED) { "Spotify has no newer version of it yet" } else { "the player stopped" } })
+            .None
+        }
+    }
+}

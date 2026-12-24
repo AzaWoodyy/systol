@@ -42,6 +42,8 @@ pub enum Job {
     Playlists { offset: u64 }
     Open { visit: u64, source: Source, offset: u64 }
     Do { command: Command }
+    /// The device that plays from now on when Spotify says that none is active.
+    Fallback { device: str }
     IsLiked { uri: str }
     Like { uri: str, on: bool }
 }
@@ -61,6 +63,8 @@ pub enum Reply {
     Done
     Liked { uri: str, on: bool }
     Failed { fault: sillon.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool }
+    /// Sent by [[sillon.speaker.run]], so no `.Finished` follows it.
+    Speaker { news: sillon.speaker.News }
     Finished
 }
 
@@ -91,6 +95,9 @@ pub fn Command.request(c: Command) -> (http.Method, str, str) {
         .Enqueue { uri } => (.Post, "/me/player/queue?uri=${encoded(uri)}", "")
     }
 }
+
+/// `path`, aimed at one device in place of the active one.
+pub fn aimed(path: str, device: str) -> str { "$path${if path.contains("?") { "&" } else { "?" }}device_id=${encoded(device)}" }
 
 @derive(std.Json) priv struct Offset { uri: str }
 @derive(std.Json) priv struct PlayInBody { context_uri: str, offset: Offset }
@@ -141,7 +148,7 @@ priv fn sign_in(mut s: sillon.session.Session, client_id: str, jobs: std.sync.Ch
     }
 }
 
-priv fn answer(mut s: sillon.session.Session, job: Job, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
+priv fn answer(mut s: sillon.session.Session, mut fallback: str, job: Job, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
     needs { http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { sillon.session.Fault }
 {
     match job {
@@ -150,7 +157,7 @@ priv fn answer(mut s: sillon.session.Session, job: Job, jobs: std.sync.Channel<J
             if s.can_resume() { .SignedIn } else { .SignedOut { client_id: s.client_id.clone() } }
         }
         .SignIn { client_id } => sign_in(mut s, client_id, jobs, replies)?
-        .SignOut => { s.forget(); .SignedOut { client_id: s.client_id.clone() } }
+        .SignOut => { s.forget(); fallback = ""; .SignedOut { client_id: s.client_id.clone() } }
         .Interrupt => .Done
         .Player { turn } => {
             let text = s.call(.Get, "/me/player?additional_types=track,episode")?
@@ -176,9 +183,13 @@ priv fn answer(mut s: sillon.session.Session, job: Job, jobs: std.sync.Channel<J
         .Open { visit, source, offset } => open(mut s, visit, source, offset)?
         .Do { command } => {
             let (method, path, body) = command.request()
-            let _ = s.call(method, path, body)?
+            let _ = s.call(method, path, body) catch {
+                sillon.session.Fault.NoDevice if !fallback.is_empty() => s.call(method, aimed(path, fallback), body)?
+                e => fail e
+            }
             .Done
         }
+        .Fallback { device } => { fallback = device.clone(); .Done }
         .IsLiked { uri } => {
             let text = s.call(.Get, "/me/library/contains?uris=${encoded(uri)}")?
             let found = std.json.decode<Vec<bool>>(text) catch { _ => fail garbled() }
@@ -196,9 +207,10 @@ pub fn run(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
     needs { http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
 {
     let s = sillon.session.Session.new()
+    let fallback = ""
     loop {
         let job = jobs.recv() catch { _ => break }
-        let reply = answer(mut s, job, jobs, replies) catch {
+        let reply = answer(mut s, mut fallback, job, jobs, replies) catch {
             fault => Reply.Failed {
                 fault
                 visit: if job is .Open { visit, .. } { .Some(visit) } else { .None }

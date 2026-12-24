@@ -270,3 +270,86 @@ test "previous restarts a song that is under way, and leaves one that has just b
     update(mut s, .Previous, mut cmds)
     assert s.outbox.len() == 2 && s.outbox.contains(.Do { command: .Previous })
 }
+
+/// Signed in with nothing playing anywhere, and Soloist just started at time 1000.
+fn silent() -> State {
+    let s = State { account: .In, now_ms: 1000, poll_at_ms: 900_000 }
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Speaker { news: .Running }, mut cmds)
+    s
+}
+
+fn this_mac() -> sillon.api.Device { sillon.api.Device { id: "mac", name: sillon.speaker.NAME } }
+
+test "this Mac takes over once, paused, when no device plays" {
+    let s = silent()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox == [.Devices]
+    receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
+    assert s.speaker == .Ready { device: "mac" } && !s.setup
+    assert s.outbox == [.Devices, .Fallback { device: "mac" }, .Do { command: .MoveTo { device: "mac" } }]
+    receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
+    assert s.outbox.len() == 3
+    // The song comes back a few seconds late, so the first looks are close together.
+    assert s.poll_at_ms == s.now_ms + 2000
+    s.now_ms += 10_000
+    receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
+    assert s.poll_at_ms == s.now_ms + 15_000
+}
+
+test "a device that already plays keeps playing" {
+    let s = silent()
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Player { turn: 0, player: .Some(playing("a", 0)) }, mut cmds)
+    receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
+    assert s.speaker == .Ready { device: "mac" }
+    for job in s.outbox { assert !(job is .Do { .. }) }
+}
+
+test "an unpaired player opens the setup page after eight seconds, and pairing closes it" {
+    let s = silent()
+    let cmds = ui.Cmds.new<Msg>()
+    s.now_ms = 8000
+    update(mut s, .Tick, mut cmds)
+    assert s.speaker == .Starting && !s.setup
+    s.now_ms = 10_000
+    update(mut s, .Tick, mut cmds)
+    assert s.speaker == .Unpaired && s.setup
+    receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
+    assert !s.setup
+}
+
+test "the search for the player stops after Not now, waits when Spotify asks, and a dead player gets no commands" {
+    let s = State { account: .In, speaker: .Unpaired, setup: true, poll_at_ms: 90_000 }
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Failed { fault: .RateLimited { secs: 5 }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    s.now_ms = 4000
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox.is_empty()
+    update(mut s, .Later, mut cmds)
+    s.now_ms = 6000
+    s.poll_at_ms = 90_000
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox.is_empty()
+    receive(mut s, .Speaker { news: .Stopped { why: "it stopped" } }, mut cmds)
+    assert s.outbox == [.Fallback { device: "" }]
+}
+
+test "the Soloist key leaves the window as soon as it is sent" {
+    let s = State { account: .In, speaker: .NeedsKey }
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .KeyText { text: "two words" }, mut cmds)
+    update(mut s, .SaveKey, mut cmds)
+    assert s.errands.is_empty() && s.speaker == .NeedsKey
+    update(mut s, .KeyText { text: " key_1 " }, mut cmds)
+    update(mut s, .SaveKey, mut cmds)
+    assert s.key == "" && s.errands == [.Speaker { order: .Install { key: "key_1" } }]
+}
+
+test "signing out deletes the player's key and account too" {
+    let s = State { account: .In }
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .SignOut, mut cmds)
+    assert s.errands == [.Speaker { order: .Forget }] && s.outbox == [.SignOut]
+}

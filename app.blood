@@ -40,11 +40,19 @@ pub enum Msg {
     MoveTo { at: u64 }
     OpenInSpotify
     Dismiss { turn: u64 }
+    /// Opens the page that sets up the sound on this Mac.
+    SetUp
+    Later
+    KeyText { text: str }
+    SaveKey
+    OpenKeyPage
+    StartSpeaker
+    ChangeKey
 }
 
 /// What `main` must do on the window's own thread.
 @derive(Eq, Show)
-pub enum Errand { Browse { url: str }, Keep { client_id: str, refresh: str } }
+pub enum Errand { Browse { url: str }, Keep { client_id: str, refresh: str }, Speaker { order: sillon.speaker.Order } }
 
 pub struct State {
     pub account: Account = .Checking
@@ -87,6 +95,16 @@ pub struct State {
     pub queue_turn: u64 = 0
     pub devices: Vec<sillon.api.Device> = []
 
+    pub speaker: sillon.speaker.Speaker = .Off
+    /// The setup page covers the library.
+    pub setup: bool = false
+    pub key: str = ""
+    /// When the player started, and when to look for it among the devices again.
+    pub speaker_since_ms: u64 = 0
+    pub speaker_look_ms: u64 = 0
+    /// When this Mac took over from no device at all. It does so once.
+    pub adopted_ms: Option<u64> = .None
+
     pub notice: str = ""
     pub notice_turn: u64 = 0
 
@@ -107,6 +125,11 @@ priv const POLL_PLAYING_MS: u64 = 5_000
 priv const POLL_IDLE_MS: u64 = 15_000
 /// Past this, Previous goes back to the start of the song. Spotify refuses it when no song came before.
 priv const RESTART_MS: u64 = 3_000
+/// A paired player shows up among the devices well before this.
+priv const PAIRED_WITHIN_MS: u64 = 8_000
+priv const LOOK_MS: u64 = 2_000
+/// A player that just started takes about three seconds to bring back the last song.
+priv const ADOPTED_WITHIN_MS: u64 = 10_000
 priv const TRACKS_AT_ONCE: u64 = 100
 priv const PICK_FIRST: str = "Pick a song to start."
 
@@ -259,7 +282,15 @@ priv fn play_row(mut s: State, at: u64) {
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match msg {
-        .Tick => if s.account is .In && s.now_ms >= s.poll_at_ms { poll(mut s) }
+        .Tick => if s.account is .In {
+            if s.now_ms >= s.poll_at_ms { poll(mut s) }
+            // After “Not now”, only the list of devices looks for it.
+            if (s.speaker is .Starting || s.speaker is .Unpaired && s.setup) && s.now_ms >= s.speaker_look_ms {
+                if s.speaker is .Starting && s.now_ms >= s.speaker_since_ms + PAIRED_WITHIN_MS { s.speaker = .Unpaired; s.setup = true }
+                s.speaker_look_ms = s.now_ms + LOOK_MS
+                s.ask(.Devices)
+            }
+        }
         .Drain => {}
         .ClientId { text } => s.client_id = text.trim()
         .Connect => {
@@ -270,7 +301,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .CancelConnect => { s.account = .Out; s.ask(.Interrupt) }
         .OpenDashboard => s.errands.push(.Browse { url: DASHBOARD })
-        .SignOut => s.ask(.SignOut)
+        .SignOut => { s.errands.push(.Speaker { order: .Forget }); s.ask(.SignOut) }
         .SearchText { text } => {
             s.search = text
             s.search_turn += 1
@@ -384,6 +415,17 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if web_link(t.uri) is .Some(url) { s.errands.push(.Browse { url }) }
         }
         .Dismiss { turn } => if turn == s.notice_turn { s.notice = "" }
+        .SetUp => s.setup = true
+        .Later => s.setup = false
+        .KeyText { text } => s.key = text.trim()
+        .SaveKey => {
+            if !sillon.speaker.valid_key(s.key) { say(mut s, "Paste the key from Spotify's Soloist page first.", mut cmds); return }
+            s.speaker = .Installing
+            s.errands.push(.Speaker { order: .Install { key: std.mem.take(mut s.key) } })
+        }
+        .OpenKeyPage => s.errands.push(.Browse { url: sillon.speaker.KEY_PAGE })
+        .ChangeKey => s.speaker = .NeedsKey
+        .StartSpeaker => { s.speaker = .Installing; s.errands.push(.Speaker { order: .Start }) }
     }
 }
 
@@ -407,7 +449,7 @@ priv fn explain(f: sillon.session.Fault) -> str {
     match f {
         .SignedOut => "Your sign-in has ended. Connect again."
         .RateLimited { secs } => "Spotify asked for a break. Trying again in $secs s."
-        .NoDevice => "No device is active. Open Spotify on your computer or phone, then pick it under Devices."
+        .NoDevice => "No device can play yet. Set up this Mac under Devices, or open Spotify on another device."
         .NeedsPremium => "Spotify only lets Premium accounts control playback."
         .Refused { why } => "That did not work: $why."
         .Offline { .. } => "Spotify cannot be reached. Check your connection."
@@ -423,11 +465,11 @@ priv fn failed(mut s: State, fault: sillon.session.Fault, visit: Option<u64>, un
     s.poll_at_ms = s.now_ms + POLL_IDLE_MS
     match fault {
         .SignedOut => signed_out(mut s)
-        .RateLimited { secs } => s.poll_at_ms = s.now_ms + std.num.max(secs, 1) * 1000
+        .RateLimited { secs } => { s.poll_at_ms = s.now_ms + std.num.max(secs, 1) * 1000; s.speaker_look_ms = s.poll_at_ms }
         .NoDevice => { s.panel = .Devices; s.ask(.Devices); s.player = .None; s.volume = .None; nothing_plays(mut s) }
         // Another look undoes whatever was shown ahead of the refusal, unless looking is what failed.
         .NeedsPremium | .Refused { .. } => if !poll { s.poll_at_ms = s.now_ms + SETTLE_MS }
-        .Offline { .. } => {}
+        .Offline { .. } => s.speaker_look_ms = s.poll_at_ms
     }
     if s.account is .Waiting { s.account = .Out }
     say(mut s, explain(fault), mut cmds)
@@ -435,6 +477,9 @@ priv fn failed(mut s: State, fault: sillon.session.Fault, visit: Option<u64>, un
 
 priv fn signed_out(mut s: State) {
     s.account = .Out
+    s.speaker = .Off
+    s.setup = false
+    s.adopted_ms = .None
     s.polling = false
     s.search = ""
     s.search_turn += 1
@@ -473,8 +518,50 @@ priv fn see_player(mut s: State, move player: Option<sillon.api.Player>) {
         if s.playing() && t.duration_ms > at { wait = std.num.min(wait, t.duration_ms - at + 400) }
         if t.uri != before { ask_liked(mut s) }
         if t.uri != before || s.queue_turn != s.turn { s.queue_turn = s.turn; s.ask(.Queue) }
-    } else { nothing_plays(mut s) }
+    } else {
+        nothing_plays(mut s)
+        if s.adopted_ms is .Some(at) && s.now_ms < at + ADOPTED_WITHIN_MS { wait = LOOK_MS }
+    }
     s.poll_at_ms = s.now_ms + wait
+}
+
+priv fn hear(mut s: State, news: sillon.speaker.News) {
+    match news {
+        .NeedsKey => { s.speaker = .NeedsKey; s.setup = true }
+        .Installing => s.speaker = .Installing
+        .Running => {
+            s.speaker = .Starting
+            s.speaker_since_ms = s.now_ms
+            s.speaker_look_ms = 0
+        }
+        .Stopped { why } => {
+            s.speaker = .Failed { why: why.clone() }
+            s.setup = true
+            s.ask(.Fallback { device: "" })
+        }
+    }
+}
+
+/// Once the account lists this Mac, it plays whenever nothing else does.
+priv fn find_speaker(mut s: State) {
+    if !(s.speaker is .Starting || s.speaker is .Unpaired) { return }
+    for d in s.devices {
+        if d.name != sillon.speaker.NAME { continue }
+        s.speaker = .Ready { device: d.id.clone() }
+        s.setup = false
+        s.ask(.Fallback { device: d.id.clone() })
+        break
+    }
+    adopt(mut s)
+}
+
+/// Brings back the last song on this Mac, paused, when no device holds it.
+priv fn adopt(mut s: State) {
+    if s.adopted_ms.is_some() || s.polling || s.player.is_some() { return }
+    if s.speaker is .Ready { device } {
+        s.adopted_ms = .Some(s.now_ms)
+        command(mut s, .MoveTo { device: device.clone() })
+    }
 }
 
 pub fn receive(mut s: State, move r: sillon.worker.Reply, mut cmds: ui.Cmds<Msg>) {
@@ -487,6 +574,7 @@ pub fn receive(mut s: State, move r: sillon.worker.Reply, mut cmds: ui.Cmds<Msg>
             go(mut s, .Liked)
             poll(mut s)
             s.ask(.Devices)
+            if !s.demo { s.errands.push(.Speaker { order: .Start }) }
         }
         .SignedOut { client_id } => {
             // A cancelled sign-in answers late. By then another one may be waiting.
@@ -498,13 +586,14 @@ pub fn receive(mut s: State, move r: sillon.worker.Reply, mut cmds: ui.Cmds<Msg>
         .Keep { client_id, refresh } => s.errands.push(.Keep { client_id, refresh })
         .Player { turn, player } => {
             s.polling = false
-            if turn == s.turn { see_player(mut s, player) }
+            if turn == s.turn { see_player(mut s, player); adopt(mut s) }
         }
         .Queue { tracks } => {
             for t in tracks { want_cover(mut s, t.art_small) }
             s.queue = tracks
         }
-        .Devices { all } => s.devices = all
+        .Devices { all } => { s.devices = all; find_speaker(mut s) }
+        .Speaker { news } => if s.account is .In { hear(mut s, news) }
         .Playlists { offset, page } => {
             if s.playlists_next != .Some(offset) { return }
             for c in move page.items { s.playlists.push(c) }

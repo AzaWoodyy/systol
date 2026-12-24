@@ -70,3 +70,8 @@ test "each job ends with one Finished, failed or not" {
         std.sync.Channel.release(move replies)
     }
 }
+
+test "a request can be aimed at one device" {
+    assert aimed("/me/player/play", "a b") == "/me/player/play?device_id=a%20b"
+    assert aimed("/me/player/seek?position_ms=5", "x") == "/me/player/seek?position_ms=5&device_id=x"
+}

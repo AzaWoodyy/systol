@@ -2,7 +2,7 @@
 
 An unofficial macOS client for Spotify, written in [Blood](https://github.com/anomalyco/blood).
 
-It shows your liked songs, saved albums and playlists, searches songs, and controls playback: play, seek, volume, shuffle, repeat, queue, likes and the device that plays. Sillon makes no sound itself. The music comes from a Spotify app you already have open on a computer, phone or speaker.
+It shows your liked songs, saved albums and playlists, searches songs, and controls playback: play, seek, volume, shuffle, repeat, queue, likes and the device that plays. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
 
 The colors are those of T3 Code's stock theme. They follow the light or dark setting of macOS, also while Sillon runs.
 
@@ -28,6 +28,15 @@ There is no client secret to copy: the sign-in uses PKCE. The client ID and the 
 
 Spotify ends a sign-in after 180 days. Sillon then asks you to connect again. A dashboard app of this kind serves its owner and up to five other people.
 
+## Play on this Mac
+
+The sound comes from [Soloist](https://developer.spotify.com/documentation/soloist), Spotify's own player without a window. It needs an Apple Silicon Mac. Sillon sets it up after the first sign-in:
+
+1. Copy your key from https://developer.spotify.com/dashboard/soloist and paste it. Sillon downloads Soloist from Spotify and checks that Spotify signed it.
+2. Once only, open Spotify on this Mac, play a song and pick **Sillon** in the list of devices. If the devices are greyed out, play another song first. The phone app may not show **Sillon** before that. Soloist has no other way to sign in.
+
+Soloist runs only while Sillon is open. A build works for 90 days, and Sillon then downloads the next one by itself. The program, your key and its sign-in are in `~/Library/Application Support/Sillon`, its cache in `~/Library/Caches/Sillon`. **Sign out** deletes the key and the sign-in.
+
 ## Shortcuts
 
 | Keys | Action |
@@ -47,6 +56,7 @@ Spotify ends a sign-in after 180 days. Sillon then asks you to connect again. A 
 | `auth.blood` | The browser sign-in |
 | `session.blood` | Tokens, their renewal, and what each refusal means |
 | `worker.blood` | Requests, in the background |
+| `speaker.blood` | Soloist: its download, its key, and its start and stop |
 | `app.blood` | The state and how each message changes it, with no I/O |
 | `view.blood` | The window |
 | `look.blood` | The light and dark colors |
