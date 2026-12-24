@@ -185,6 +185,8 @@ pub struct State {
     pub errands: Vec<Errand> = []
     /// Songs whose lyrics to ask LRCLIB for.
     pub unsung: Vec<systol.api.Track> = []
+    /// LRCLIB still owes an answer. Songs wait here and not behind it, where a refusal could not reach them.
+    pub asking: bool = false
     /// Jobs sent whose `.Finished` has not come back.
     pub open_jobs: u64 = 0
     pub covers: Vec<str> = []
@@ -366,13 +368,15 @@ priv fn go(mut s: State, move source: systol.worker.Source) {
         .Albums => { s.albums.visit = s.visit; s.albums.loading = true; s.albums.broken = false }
         _ => { s.loading = true; s.broken = false }
     }
+    if s.source is .Playlists || s.source is .Albums { want_wall(mut s) }
     s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 })
 }
 
 /// Asks for the words once they are on screen and the listener agreed.
 priv fn want_words(mut s: State) {
     if !s.lyrics_on || !s.open || !(s.panel is .Lyrics) || !(s.words is .Unasked) { return }
-    if s.track() is .Some(t) { s.words = .Loading; s.unsung.push(t) }
+    if s.asking { return }
+    if s.track() is .Some(t) { s.words = .Loading; s.asking = true; s.unsung.push(t) }
 }
 
 priv fn forget_words(mut s: State) {
@@ -831,7 +835,10 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
         .Covers { visit, offset, page } => if s.lists.take(visit, offset, page) || s.albums.take(visit, offset, page) {
             for c in page.items { want_cover(mut s, c.art) }
         }
-        .Words { uri, sheet } => if s.lyrics_on && s.track() is .Some(t) && t.uri == uri { s.words = .Here { sheet } }
+        .Words { uri, sheet } => {
+            s.asking = false
+            if s.lyrics_on && s.track() is .Some(t) && t.uri == uri { s.words = .Here { sheet } } else { want_words(mut s) }
+        }
         .Done => s.poll_at_ms = s.now_ms + SETTLE_MS
         .Liked { uri, on } => if s.track() is .Some(t) && t.uri == uri { s.liked = .Some(on) }
         .Failed { fault, visit, unliked, poll } => failed(mut s, fault, visit, unliked, poll, mut cmds)

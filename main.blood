@@ -45,7 +45,7 @@ priv fn allow_lyrics(home: str, on: bool) needs { std.sys.Fs, std.sys.Stdio } {
         let _ = try std.sys.Fs.make_dir_all("$home/Library/Application Support/Systol")
         (try std.sys.write_text(path, "")).is_ok()
     } else { (try std.sys.Fs.remove(path)).is_ok() }
-    if !done { std.sys.Stdio.eprintln("systol: the choice about lyrics was not saved, so the next start will ask again") }
+    if !done { std.sys.Stdio.eprintln(if on { "systol: the choice about lyrics was not saved, so the next start will ask again" } else { "systol: lyrics stay allowed at the next start, because this file was not deleted: $path" }) }
 }
 
 priv const KEYCHAIN: str = "systol"

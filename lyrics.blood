@@ -97,8 +97,6 @@ pub fn run(wanted: std.sync.Channel<systol.api.Track>, replies: std.sync.Channel
     loop {
         let t = wanted.recv() catch { _ => break }
         if wanted.is_closed() { break }
-        // A song skipped meanwhile needs no words, and LRCLIB need not hear of it.
-        if wanted.len() > 0 { continue }
         let _ = replies.send(.Words { uri: t.uri.clone(), sheet: fetch(t) })
         systol.mac.Bell.ring()
     }

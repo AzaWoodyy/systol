@@ -132,7 +132,10 @@ test "going back shows the wall as it was, without a request" {
     update(mut s, .Back, mut cmds)
     assert s.source == .Albums && s.albums.items.len() == 3 && s.outbox.is_empty() && s.covers == ["https://i/x"]
     // A tab asks again. The same start keeps the pages behind it, another one replaces them.
+    let _ = s.art.remove("https://i/z")
+    s.covers = []
     update(mut s, .Go { source: .Albums }, mut cmds)
+    assert s.covers == ["https://i/z"]
     receive(mut s, .Covers { visit: s.visit, offset: 0, page: hung(["x", "y"], .Some(2)) }, mut cmds)
     assert s.albums.items.len() == 3 && s.albums.next.is_none()
     update(mut s, .Go { source: .Albums }, mut cmds)
@@ -189,13 +192,13 @@ test "no song goes to LRCLIB before the listener agrees, nor while the lyrics ar
     update(mut s, .Next, mut cmds)
     assert s.unsung.len() == 1
     update(mut s, .Show { panel: .Lyrics }, mut cmds)
-    assert s.unsung.len() == 2 && s.unsung[1].title == "b"
-    // The answer for the song before is late.
+    // One question at a time: the next song goes out once the last one is answered.
+    assert s.unsung.len() == 1
     receive(mut s, .Words { uri: "spotify:track:a", sheet: .Missing }, mut cmds)
-    assert s.words is .Loading
+    assert s.words is .Loading && s.unsung.len() == 2 && s.unsung[1].title == "b"
+    update(mut s, .Next, mut cmds)
     update(mut s, .ForbidLyrics, mut cmds)
     receive(mut s, .Words { uri: "spotify:track:b", sheet: .Missing }, mut cmds)
-    update(mut s, .Next, mut cmds)
     assert s.words is .Unasked && s.unsung.len() == 2
 }
 
