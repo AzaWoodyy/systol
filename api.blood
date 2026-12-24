@@ -95,13 +95,14 @@ priv struct WireTrack {
     images: Option<Vec<WireImage>>
 }
 
+/// Spotify sends `null` where a value is missing, whole lists included.
 @derive(std.Json) priv struct WireSaved { track: Option<WireTrack>, item: Option<WireTrack> }
-@derive(std.Json) priv struct WireSavedPage { items: Vec<Option<WireSaved>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
-@derive(std.Json) priv struct WireTrackPage { items: Vec<Option<WireTrack>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
+@derive(std.Json) priv struct WireSavedPage { items: Option<Vec<Option<WireSaved>>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
+@derive(std.Json) priv struct WireTrackPage { items: Option<Vec<Option<WireTrack>>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
 @derive(std.Json) priv struct WireSearch { tracks: Option<WireTrackPage> }
-@derive(std.Json) priv struct WireListPage { items: Vec<Option<WireCollection>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
+@derive(std.Json) priv struct WireListPage { items: Option<Vec<Option<WireCollection>>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
 @derive(std.Json) priv struct WireSavedAlbum { album: Option<WireCollection> }
-@derive(std.Json) priv struct WireAlbumPage { items: Vec<Option<WireSavedAlbum>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
+@derive(std.Json) priv struct WireAlbumPage { items: Option<Vec<Option<WireSavedAlbum>>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
 
 @derive(std.Json)
 priv struct WireDevice {
@@ -113,7 +114,7 @@ priv struct WireDevice {
     volume_percent: Option<u64>
     supports_volume: Option<bool>
 }
-@derive(std.Json) priv struct WireDevices { devices: Vec<WireDevice> }
+@derive(std.Json) priv struct WireDevices { devices: Option<Vec<WireDevice>> }
 
 @derive(std.Json)
 priv struct WirePlayer {
@@ -124,7 +125,7 @@ priv struct WirePlayer {
     repeat_state: Option<str>
     device: Option<WireDevice>
 }
-@derive(std.Json) priv struct WireQueue { queue: Vec<Option<WireTrack>> }
+@derive(std.Json) priv struct WireQueue { queue: Option<Vec<Option<WireTrack>>> }
 
 @derive(std.Json) priv struct WireErrorBody { message: Option<str>, reason: Option<str> }
 @derive(std.Json) priv struct WireError { error: Option<WireErrorBody> }
@@ -190,23 +191,25 @@ priv fn next_offset(next: Option<str>, offset: u64, n: u64) -> Option<u64> {
 
 pub fn saved_tracks(json: str) -> TrackPage fails { std.json.Bad } {
     let page = std.json.decode<WireSavedPage>(json)?
+    let sent = page.items ?? []
     let tracks: Vec<Track> = []
-    for entry in page.items {
+    for entry in sent {
         let .Some(e) = entry else { continue }
         // Playlists name the field `item`, saved tracks name it `track`.
         let found: Option<Track> = if e.item is .Some(i) { track_of(i) } else if e.track is .Some(t) { track_of(t) } else { .None }
         if move found is .Some(t) { tracks.push(t) }
     }
-    TrackPage { tracks, next: next_offset(page.next, page.offset, page.items.len()), total: page.total }
+    TrackPage { tracks, next: next_offset(page.next, page.offset, sent.len()), total: page.total }
 }
 
-priv fn plain_tracks(page: WireTrackPage) -> TrackPage {
+priv fn plain_tracks(move page: WireTrackPage) -> TrackPage {
+    let sent = page.items ?? []
     let tracks: Vec<Track> = []
-    for entry in page.items {
+    for entry in sent {
         let .Some(w) = entry else { continue }
         if track_of(w) is .Some(t) { tracks.push(t) }
     }
-    TrackPage { tracks, next: next_offset(page.next, page.offset, page.items.len()), total: page.total }
+    TrackPage { tracks, next: next_offset(page.next, page.offset, sent.len()), total: page.total }
 }
 
 /// An album's own tracks carry no album, so `album` lends them its title and cover.
@@ -223,28 +226,30 @@ pub fn album_tracks(json: str, album: Collection) -> TrackPage fails { std.json.
 
 pub fn search_tracks(json: str) -> TrackPage fails { std.json.Bad } {
     let found = std.json.decode<WireSearch>(json)?
-    if found.tracks is .Some(page) { plain_tracks(page) } else { TrackPage { tracks: [] } }
+    if move found.tracks is .Some(page) { plain_tracks(move page) } else { TrackPage { tracks: [] } }
 }
 
 pub fn playlists(json: str) -> CollectionPage fails { std.json.Bad } {
     let page = std.json.decode<WireListPage>(json)?
+    let sent = page.items ?? []
     let items: Vec<Collection> = []
-    for entry in page.items {
+    for entry in sent {
         let .Some(w) = entry else { continue }
         if collection_of(w) is .Some(c) { items.push(c) }
     }
-    CollectionPage { items, next: next_offset(page.next, page.offset, page.items.len()), total: page.total }
+    CollectionPage { items, next: next_offset(page.next, page.offset, sent.len()), total: page.total }
 }
 
 pub fn saved_albums(json: str) -> CollectionPage fails { std.json.Bad } {
     let page = std.json.decode<WireAlbumPage>(json)?
+    let sent = page.items ?? []
     let items: Vec<Collection> = []
-    for entry in page.items {
+    for entry in sent {
         let .Some(e) = entry else { continue }
         let .Some(w) = e.album else { continue }
         if collection_of(w) is .Some(c) { items.push(c) }
     }
-    CollectionPage { items, next: next_offset(page.next, page.offset, page.items.len()), total: page.total }
+    CollectionPage { items, next: next_offset(page.next, page.offset, sent.len()), total: page.total }
 }
 
 /// Devices without an id are restricted and cannot be controlled.
@@ -259,7 +264,7 @@ priv fn device_of(w: WireDevice) -> Option<Device> {
 
 pub fn devices(json: str) -> Vec<Device> fails { std.json.Bad } {
     let out: Vec<Device> = []
-    for w in std.json.decode<WireDevices>(json)?.devices {
+    for w in std.json.decode<WireDevices>(json)?.devices ?? [] {
         if device_of(w) is .Some(d) { out.push(d) }
     }
     out
@@ -279,7 +284,7 @@ pub fn player(json: str) -> Player fails { std.json.Bad } {
 
 pub fn queue(json: str) -> Vec<Track> fails { std.json.Bad } {
     let out: Vec<Track> = []
-    for entry in std.json.decode<WireQueue>(json)?.queue {
+    for entry in std.json.decode<WireQueue>(json)?.queue ?? [] {
         let .Some(w) = entry else { continue }
         if track_of(w) is .Some(t) { out.push(t) }
     }

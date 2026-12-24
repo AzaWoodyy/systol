@@ -76,6 +76,11 @@ test "a refresh token Spotify replaced is saved even when the request that neede
     }
 }
 
+test "an answer that breaks off counts as no answer, not as a refusal" {
+    let cut = http.ClientError.Response { method: .Get, url: "", status: 200, headers: http.ClientHeaders.new(), body: [], kind: .Malformed { detail: "" } }
+    assert systol.session.offline(cut) is .Offline { .. }
+}
+
 test "nothing leaves during the break Spotify asked for, not even for a token" {
     provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Clock.Test } {
         let replies = std.sync.Channel.new<Reply>(0)

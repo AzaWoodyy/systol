@@ -45,6 +45,13 @@ test "search, albums and playlists read their own envelopes" {
     assert playlists(r#"{"items":[null,{"id":"p","name":"P","owner":{"display_name":"Me"},"images":null}],"next":null}"#)?.items[0].by == "Me"
 }
 
+test "`null` in place of a whole list is an empty one" {
+    let none = r#"{"items":null,"next":null,"total":0}"#
+    assert saved_tracks(none)?.tracks.is_empty() && playlists(none)?.items.is_empty() && saved_albums(none)?.items.is_empty()
+    assert album_tracks(none, Collection { id: "", uri: "", title: "" })?.tracks.is_empty()
+    assert devices(r#"{"devices":null}"#)?.is_empty() && queue(r#"{"queue":null}"#)?.is_empty()
+}
+
 test "error bodies give their reason, and other text gives nothing" {
     assert error_of(r#"{"error":{"status":404,"message":"No device","reason":"NO_ACTIVE_DEVICE"}}"#) == ("NO_ACTIVE_DEVICE", "No device")
     assert error_of("<html>") == ("", "")

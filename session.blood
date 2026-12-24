@@ -71,9 +71,11 @@ pub fn Session.forget(mut s: Session) {
 
 priv fn patience() -> http.ClientTimeout { http.ClientTimeout { total_ms: PATIENCE_MS } }
 
-priv fn offline(e: http.ClientError) -> Fault {
+pub fn offline(e: http.ClientError) -> Fault {
     match e {
         .Request { kind, .. } => .Offline { why: "$kind" }
+        // The start of the answer came, and then the connection broke.
+        .Response { status, .. } if status < 300 => .Offline { why: "the answer broke off" }
         .Response { status, .. } => .Refused { why: "Spotify answered $status" }
     }
 }
