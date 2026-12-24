@@ -269,14 +269,18 @@ priv fn verses(s: systol.app.State, lines: Vec<systol.lyrics.Line>, timed: bool,
             let now = s.line()
             for (i, w) in words {
                 let h = verse_tall(w, p)
-                // Lines fade towards both edges, in steps that keep the number of styles small.
-                let fade = ui.clamp01(std.num.min(y + h * 0.5, tall - y - h * 0.5) / 56.0)
-                let alpha = std.f32.round(shade(i, at, timed, s.reading.is_some(), s.dark) * fade * 40.0) / 40.0
-                let st = v.style(ui.Style { opacity: alpha, hover_opacity: if timed { .Some(std.num.max(alpha, 0.85 * fade)) } else { .None } })
+                // In steps that keep the number of styles small.
+                let alpha = std.f32.round(shade(i, at, timed, s.reading.is_some(), s.dark) * 40.0) / 40.0
+                let st = v.style(ui.Style { opacity: alpha, hover_opacity: if timed { .Some(std.num.max(alpha, 0.85)) } else { .None } })
                 let ink = v.style(ui.Style { font, color: .Some(c(look.ink)) })
                 v.col_ix(i, ui.Box { h: .Fixed(h), style: st }) { mut v =>
                     if timed { v.on_click(.SeekTo { ms: lines[i].at_ms }) }
-                    for k in 0..w.len() { v.row_ix(k, ui.Box { h: .Fixed(p.line) }) { mut v => v.text("t", w[k], ink) } }
+                    for k in 0..w.len() {
+                        // Each line fades towards both edges by itself, or the end of a long verse would be cut through.
+                        let mid = y + k.to_f32() * p.line + (p.line + p.gap) * 0.5
+                        let fade = v.style(ui.Style { opacity: std.f32.round(ui.clamp01(std.num.min(mid, tall - mid) / 56.0) * 40.0) / 40.0 })
+                        v.row_ix(k, ui.Box { h: .Fixed(p.line), style: fade }) { mut v => v.text("t", w[k], ink) }
+                    }
                 }
                 y += h
             }
