@@ -295,12 +295,13 @@ priv fn queue(s: systol.app.State, tall: f32, mut v: ui.View<systol.app.Msg>) {
                 v.row_ix(i, ui.Box { h: .Fixed(48.0), align: .Center, gap: 12.0, style: row }) { mut v =>
                     v.on_click(.PlayQueued { at: i })
                     cover(mut v, s, t.art_small, 36.0, 4.0)
-                    let w = INNER - 20.0 - 36.0 - 24.0 - 48.0
+                    let clock_w = time_w(t.duration_ms)
+                    let w = INNER - 20.0 - 36.0 - 24.0 - clock_w
                     v.col("what", ui.Box { w: .Fixed(w), gap: 1.0 }) { mut v =>
                         line(mut v, "title", t.title, w, 13.0, systol.look.TEXT, look.ink)
                         line(mut v, "by", t.artists, w, 12.0, systol.look.TEXT, look.muted)
                     }
-                    v.text_box("time", systol.api.clock(t.duration_ms), .Fixed(48.0), .Hug, time)
+                    v.text_box("time", systol.api.clock(t.duration_ms), .Fixed(clock_w), .Hug, time)
                 }
             }
             v.spacer("end", .Fill, .Fixed(12.0))

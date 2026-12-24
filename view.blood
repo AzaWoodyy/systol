@@ -12,7 +12,11 @@ priv const CARD_W: f32 = 190.0
 priv const CARD_GAP: f32 = 18.0
 priv const HERO: f32 = 300.0
 priv const ROW_H: f32 = 54.0
+/// Wide enough for 59:59. A longer song takes the room it needs.
 priv const TIME_W: f32 = 48.0
+priv const LONG_TIME_W: f32 = 64.0
+
+priv fn time_w(ms: u64) -> f32 { if ms < 3_600_000 { TIME_W } else { LONG_TIME_W } }
 
 /// A tab of the header. Its rule of torn ink grows when it opens.
 priv fn tab(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, label: str, on: bool, move msg: systol.app.Msg) {
@@ -125,7 +129,8 @@ priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover:
     // Lit from the row, so it stays while the pointer is on the button inside.
     let lit = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c(look.raised)), inherit_hover: true })
     let time = v.style(ui.Style { font: ui.Font.aligned(12.0, systol.look.TEXT, .Right), color: .Some(c(look.muted)) })
-    let text_w = width - 16.0 - 32.0 - TIME_W - 24.0 - if with_cover { 52.0 } else { 0.0 }
+    let clock_w = time_w(t.duration_ms)
+    let text_w = width - 16.0 - 32.0 - clock_w - 24.0 - if with_cover { 52.0 } else { 0.0 }
     v.stack_ix(i, ui.Box { w: .Fixed(width), h: .Fixed(ROW_H) }) { mut v =>
         v.on_click(.PlayRow { at: i })
         v.rect("lit", ui.Box { w: .Fill, h: .Fill, style: lit })
@@ -139,7 +144,7 @@ priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover:
             v.stack("shy", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), style: shy }) { mut v =>
                 symbol(mut v, look, "add", "text.badge.plus", "Add ${t.title} to the queue", 32.0, 14.0, look.ink, .Enqueue { at: i })
             }
-            v.text_box("time", systol.api.clock(t.duration_ms), .Fixed(TIME_W), .Hug, time)
+            v.text_box("time", systol.api.clock(t.duration_ms), .Fixed(clock_w), .Hug, time)
         }
     }
 }
