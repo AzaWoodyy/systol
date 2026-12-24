@@ -577,7 +577,36 @@ test "a refused look at the player waits, and another failure leaves the look in
     receive(mut s, .Failed { fault: .Refused { why: "no" }, visit: .None, unliked: .None, poll: false }, mut cmds)
     assert s.polling && s.poll_at_ms == 1700
     receive(mut s, .Failed { fault: .Refused { why: "no" }, visit: .None, unliked: .None, poll: true }, mut cmds)
-    assert !s.polling && s.poll_at_ms == 16_000
+    assert !s.polling && s.poll_at_ms == 6_000
+}
+
+test "a look that fails is tried again soon and in silence, then slower and with a word" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    for _ in 0..2u64 {
+        receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .None, unliked: .None, poll: true }, mut cmds)
+        assert s.poll_at_ms == 6_000 && s.notice.is_empty()
+    }
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .None, unliked: .None, poll: true }, mut cmds)
+    assert s.poll_at_ms == 16_000 && !s.notice.is_empty()
+    s.notice = ""
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .None, unliked: .None, poll: true }, mut cmds)
+    assert s.notice.is_empty()
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("a", 0)) }, mut cmds)
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .None, unliked: .None, poll: true }, mut cmds)
+    assert s.poll_at_ms == 6_000 && s.notice.is_empty()
+}
+
+test "a command lost on the way is not sent again, and a look soon tells what became of it" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .TogglePlay, mut cmds)
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    assert s.outbox == [.Do { command: .Pause }] && !s.notice.is_empty()
+    s.now_ms = 1700
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox.len() == 2 && s.outbox[1] is .Player { .. }
 }
 
 test "the volume follows the hand a few times a second, ends on its last value, and no old snapshot undoes it" {

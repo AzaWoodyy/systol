@@ -177,6 +177,8 @@ pub struct State {
     pub polling: bool = false
     /// When the last look at the player left.
     pub asked_ms: u64 = 0
+    /// How many looks at the player failed in a row.
+    pub misses: u64 = 0
     pub liked: Option<bool> = .None
     pub seek: Option<u64> = .None
     pub seek_turn: u64 = 0
@@ -255,6 +257,8 @@ priv const SETTLE_MS: u64 = 700
 priv const AFTER_SONG_MS: u64 = 400
 priv const POLL_PLAYING_MS: u64 = 5_000
 priv const POLL_IDLE_MS: u64 = 15_000
+/// A look that fails is soon tried again without a word. This many in a row mean that something is wrong.
+priv const MISSES: u64 = 3
 /// Past this, Previous goes back to the start of the song. Spotify refuses it when no song came before.
 priv const RESTART_MS: u64 = 3_000
 /// A paired player shows up among the devices well before this.
@@ -977,14 +981,14 @@ priv fn explain(f: systol.session.Fault) -> str {
 priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, mut cmds: ui.Cmds<Msg>) {
     // Jobs queued behind a sign-out fail this way, and the window already shows it.
     if fault is .SignedOut && s.account is .Out { return }
-    if poll { s.polling = false }
+    if poll { s.polling = false; s.misses += 1 }
     if visit is .Some(n) {
         if n == s.visit { s.loading = false; s.broken = true }
         s.lists.lost(n)
         s.albums.lost(n)
     }
     if unliked is .Some(was) && s.track() is .Some(t) && t.uri == was.0 { s.liked = .Some(was.1) }
-    s.poll_at_ms = s.now_ms + POLL_IDLE_MS
+    s.poll_at_ms = s.now_ms + if s.misses < MISSES { POLL_PLAYING_MS } else { POLL_IDLE_MS }
     match fault {
         .SignedOut => signed_out(mut s, mut cmds)
         .RateLimited { secs } => {
@@ -998,9 +1002,15 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
         .NoDevice => { show(mut s, .Devices); s.player = .None; s.volume = .None; nothing_plays(mut s) }
         // Another look undoes whatever was shown ahead of the refusal, unless looking is what failed.
         .NeedsPremium | .Refused { .. } => if !poll { s.poll_at_ms = s.now_ms + SETTLE_MS }
-        .Offline { .. } => s.speaker_look_ms = s.poll_at_ms
+        .Offline { .. } => {
+            s.speaker_look_ms = s.now_ms + POLL_IDLE_MS
+            // Spotify may have obeyed a command before the connection broke. It is not sent twice: a look tells.
+            if !poll && visit.is_none() { s.poll_at_ms = s.now_ms + SETTLE_MS }
+        }
     }
     if s.account is .Waiting { s.account = .Out }
+    // Nobody pressed anything.
+    if poll && s.misses != MISSES && !(fault is .SignedOut) { return }
     say(mut s, explain(fault), mut cmds)
 }
 
@@ -1126,6 +1136,7 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
         .Keep { client_id, refresh } => s.errands.push(.Keep { client_id, refresh })
         .Player { turn, player } => {
             s.polling = false
+            s.misses = 0
             if turn == s.turn { see_player(mut s, player); adopt(mut s) }
         }
         .Queue { tracks } => {
