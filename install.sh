@@ -5,7 +5,8 @@ set -eu
 cd "$(dirname "$0")"
 PATH="$HOME/.blood/bin:$PATH"
 made=$(mktemp -d)
-trap 'rm -rf "$made"' EXIT
+here=/Applications/Systol.app
+trap 'rm -rf "$made" "$here.new"' EXIT
 app="$made/Systol.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 blood build --release -o "$app/Contents/MacOS/systol"
@@ -26,6 +27,10 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign --force --sign - "$app"
-rm -rf /Applications/Systol.app
-mv "$app" /Applications/
+# The old app leaves only once the new one is beside it, so a failure on the way keeps one of them whole.
+rm -rf "$here.new" "$here.old"
+mv "$app" "$here.new"
+if [ -e "$here" ]; then mv "$here" "$here.old"; fi
+mv "$here.new" "$here"
+rm -rf "$here.old"
 echo "Systol is in /Applications."
