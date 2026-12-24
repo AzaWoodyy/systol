@@ -37,7 +37,8 @@ pub enum Msg {
     SeekTo { ms: u64 }
     SeekSettled { turn: u64 }
     VolumeTo { percent: u64 }
-    VolumeSettled { turn: u64 }
+    /// The device can take the next step of a volume drag.
+    VolumeRested
     Shuffle
     Repeat
     Like
@@ -109,6 +110,9 @@ priv fn Wall.more(mut w: Wall, visit: u64) -> Option<u64> {
 
 priv fn Wall.lost(mut w: Wall, visit: u64) { if visit == w.visit { w.loading = false; w.broken = true } }
 
+/// The songs of a list that was open before, so that it shows at once the next time.
+pub struct Shelf { pub source: systol.worker.Source, pub tracks: Vec<systol.api.Track>, pub next: Option<u64> }
+
 /// The hand on the island: its height when taken, how far up it was pulled, and how fast it moves.
 @derive(Copy)
 pub struct Hold { pub from: f32, pub up: f32 = 0.0, pub at_ms: u64, pub speed: f32 = 0.0 }
@@ -135,6 +139,8 @@ pub struct State {
     pub tracks: Vec<systol.api.Track> = []
     pub next: Option<u64> = .None
     pub loading: bool = false
+    /// The lists seen last, the latest at the end.
+    pub shelves: Vec<Shelf> = []
     /// The playlist or album whose cover travels between its wall and its page.
     pub flying: Option<str> = .None
     /// The open list did not load, so an empty shelf says nothing about it.
@@ -153,7 +159,9 @@ pub struct State {
     pub seek: Option<u64> = .None
     pub seek_turn: u64 = 0
     pub volume: Option<u64> = .None
-    pub volume_turn: u64 = 0
+    /// What the device was last told, and whether to wait before telling it more.
+    pub volume_told: Option<u64> = .None
+    pub volume_rests: bool = false
 
     /// The panel the island shows, also while it closes over it.
     pub panel: Panel = .Lyrics
@@ -219,6 +227,12 @@ priv const GLIDE_S: f32 = 0.12
 pub const ISLE_H: f32 = 76.0
 /// A cover takes this long to get from the wall to its page.
 priv const FLIGHT_MS: i64 = 420
+priv const SHELVES: u64 = 20
+/// Visits of the lists asked for before anyone opens them. No other visit counts this far.
+priv const AHEAD_ALBUMS: u64 = 1 << 40
+priv const AHEAD_LIKED: u64 = AHEAD_ALBUMS + 1
+/// Spotify limits how often an app may ask, so a volume drag speaks five times a second at most.
+priv const VOLUME_REST_MS: i64 = 200
 priv const PICK_FIRST: str = "Pick a song to start."
 
 pub fn State.start(demo: bool, client_id: str, refresh: str) -> State {
@@ -359,11 +373,28 @@ priv fn say(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
     cmds.after(std.time.seconds(6), .Dismiss { turn: s.notice_turn })
 }
 
+priv fn shelve(mut s: State, move shelf: Shelf) {
+    if shelf.tracks.is_empty() || shelf.source is .Search { .. } { return }
+    s.shelves = s.shelves.filter { old => old.source != shelf.source }
+    s.shelves.push(shelf)
+    if s.shelves.len() > SHELVES { let _ = try s.shelves.remove(0) }
+}
+
+/// Leaves the open list and keeps its songs.
+priv fn put_back(mut s: State) {
+    let tracks = std.mem.take(mut s.tracks)
+    if !(s.source is .Playlists || s.source is .Albums) { shelve(mut s, Shelf { source: s.source.clone(), tracks, next: s.next }) }
+    s.next = .None
+}
+
 priv fn go(mut s: State, move source: systol.worker.Source) {
+    put_back(mut s)
     s.source = source
     s.visit += 1
-    s.tracks = []
-    s.next = .None
+    for old in s.shelves { if old.source == s.source { s.tracks = old.tracks.clone(); s.next = old.next } }
+    let small: Vec<str> = []
+    for t in s.tracks { small.push(t.art_small.clone()) }
+    for url in small { want_cover(mut s, url) }
     match s.source {
         // What a wall shows stays until its new page is here.
         .Playlists => { s.lists.visit = s.visit; s.lists.loading = true; s.lists.broken = false }
@@ -452,6 +483,19 @@ priv fn ask_liked(mut s: State) {
     if t.uri.starts_with("spotify:track:") { s.ask(.IsLiked { uri: t.uri }) }
 }
 
+/// Passes the volume on while the hand still moves it, a few times a second, and its last value always.
+priv fn tell_volume(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(percent) = s.volume else { return }
+    if s.volume_rests || s.volume_told == s.volume { return }
+    s.volume_rests = true
+    cmds.after(std.time.millis(VOLUME_REST_MS), .VolumeRested)
+    // Behind an answer that is late, steps would only pile up. No look at the player either: it would
+    // come back with the volume from before.
+    if s.open_jobs > 0 { s.poll_at_ms = s.now_ms + SETTLE_MS; return }
+    s.volume_told = s.volume
+    command(mut s, .Volume { percent })
+}
+
 priv fn play_row(mut s: State, at: u64) {
     let .Some(t) = s.tracks.get_cloned(at) else { return }
     let c: systol.worker.Command = match s.source {
@@ -513,9 +557,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let wall = if home is .Albums { s.albums } else { s.lists }
             if wall.items.is_empty() { go(mut s, home); return }
             take_off(mut s)
+            put_back(mut s)
             s.source = home
             s.visit += 1
-            s.tracks = []
             want_wall(mut s)
             cmds.after(std.time.millis(FLIGHT_MS), .Land { visit: s.visit })
         }
@@ -576,17 +620,15 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             command(mut s, .Seek { ms })
         }
         .VolumeTo { percent } => if s.volume_now().is_some() {
+            // Another device, or a hand on this one, may have changed it since the last drag.
+            if s.volume.is_none() { s.volume_told = .None }
             s.volume = .Some(percent)
-            s.volume_turn += 1
             // A snapshot asked for before the drag would put the slider back.
             s.turn += 1
             s.poll_at_ms = s.now_ms + SETTLE_MS
-            cmds.after(std.time.millis(180), .VolumeSettled { turn: s.volume_turn })
+            tell_volume(mut s, mut cmds)
         }
-        .VolumeSettled { turn } => {
-            if turn != s.volume_turn { return }
-            if s.volume is .Some(percent) { command(mut s, .Volume { percent }) }
-        }
+        .VolumeRested => { s.volume_rests = false; tell_volume(mut s, mut cmds) }
         .Shuffle => if s.player.take() is .Some(p) {
             p.shuffle = !p.shuffle
             let on = p.shuffle
@@ -721,6 +763,7 @@ priv fn signed_out(mut s: State) {
     s.lists = Wall {}
     s.albums = Wall {}
     s.tracks = []
+    s.shelves = []
     s.source = .Playlists
     s.open = false
     s.words = .Unasked
@@ -807,6 +850,9 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
             go(mut s, .Playlists)
             poll(mut s)
             s.ask(.Devices)
+            s.albums.visit = AHEAD_ALBUMS
+            s.ask(.Open { visit: AHEAD_ALBUMS, source: .Albums, offset: 0 })
+            s.ask(.Open { visit: AHEAD_LIKED, source: .Liked, offset: 0 })
             if !s.demo { s.errands.push(.Speaker { order: .Start }) }
         }
         .SignedOut { client_id } => {
@@ -827,16 +873,29 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
         }
         .Devices { all } => { s.devices = all; find_speaker(mut s) }
         .Speaker { news } => if s.account is .In { hear(mut s, news) }
-        .Tracks { visit, offset: _, page } => {
+        .Tracks { visit, offset, page } => {
+            if visit == AHEAD_LIKED {
+                for old in s.shelves { if old.source is .Liked { return } }
+                shelve(mut s, Shelf { source: .Liked, tracks: page.tracks, next: page.next })
+                return
+            }
             if visit != s.visit { return }
             s.loading = false
             s.broken = false
+            if offset == 0 {
+                // The list came off its shelf. The same start keeps the pages after it.
+                let same = s.tracks.len() >= page.tracks.len() && !page.tracks.is_empty()
+                if same { for i in 0..page.tracks.len() { if s.tracks[i] != page.tracks[i] { same = false; break } } }
+                if same { return }
+                s.tracks = []
+            }
             for t in page.tracks { want_cover(mut s, t.art_small) }
             for t in move page.tracks { s.tracks.push(t) }
             s.next = page.next
         }
         .Covers { visit, offset, page } => if s.lists.take(visit, offset, page) || s.albums.take(visit, offset, page) {
-            for c in page.items { want_cover(mut s, c.art) }
+            // Those of a wall nobody looks at yet wait for a visit.
+            if visit != AHEAD_ALBUMS || s.source is .Albums { for c in page.items { want_cover(mut s, c.art) } }
         }
         .Words { uri, sheet } => {
             s.asking = false

@@ -23,7 +23,36 @@ test "signing in loads the library, the player and the devices" {
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .SignedIn, mut cmds)
     assert s.account == .In && s.lists.loading
-    assert s.outbox == [.Restore { client_id: "id", refresh: "r" }, .Open { visit: 1, source: .Playlists, offset: 0 }, .Player { turn: 0 }, .Devices]
+    assert s.outbox == [.Restore { client_id: "id", refresh: "r" }, .Open { visit: 1, source: .Playlists, offset: 0 }, .Player { turn: 0 }, .Devices
+        .Open { visit: AHEAD_ALBUMS, source: .Albums, offset: 0 }, .Open { visit: AHEAD_LIKED, source: .Liked, offset: 0 }]
+}
+
+test "a list seen before, or loaded ahead, shows at once, and its first page is checked behind it" {
+    let s = State.start(false, "id", "r")
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .SignedIn, mut cmds)
+    s.covers = []
+    receive(mut s, .Covers { visit: AHEAD_ALBUMS, offset: 0, page: hung(["x"], .None) }, mut cmds)
+    receive(mut s, .Tracks { visit: AHEAD_LIKED, offset: 0, page: systol.api.TrackPage { tracks: [tune("a"), tune("b")], next: .Some(2) } }, mut cmds)
+    // Nobody looks at them yet, so their covers wait.
+    assert s.covers.is_empty() && s.tracks.is_empty() && s.albums.items.len() == 1
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    assert s.tracks.len() == 2 && s.next == .Some(2) && s.covers.len() == 2
+    receive(mut s, .Tracks { visit: s.visit, offset: 0, page: systol.api.TrackPage { tracks: [tune("a"), tune("b")], next: .Some(2) } }, mut cmds)
+    update(mut s, .More, mut cmds)
+    receive(mut s, .Tracks { visit: s.visit, offset: 2, page: systol.api.TrackPage { tracks: [tune("c")] } }, mut cmds)
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    assert s.tracks.is_empty()
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    assert s.tracks.len() == 3 && s.next.is_none()
+    receive(mut s, .Tracks { visit: s.visit, offset: 0, page: systol.api.TrackPage { tracks: [tune("a"), tune("b")], next: .Some(2) } }, mut cmds)
+    assert s.tracks.len() == 3 && !s.loading
+    // A newly liked song comes first, so the pages after it are out of date.
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    receive(mut s, .Tracks { visit: s.visit, offset: 0, page: systol.api.TrackPage { tracks: [tune("new"), tune("a")], next: .Some(2) } }, mut cmds)
+    assert s.tracks == [tune("new"), tune("a")] && s.next == .Some(2)
+    receive(mut s, .SignedOut { client_id: "" }, mut cmds)
+    assert s.shelves.is_empty() && s.tracks.is_empty()
 }
 
 test "the position moves with the clock and stops at the end of the song" {
@@ -293,13 +322,23 @@ test "a refused look at the player waits, and another failure leaves the look in
     assert !s.polling && s.poll_at_ms == 16_000
 }
 
-test "a snapshot asked for before a volume drag does not undo it" {
+test "the volume follows the hand a few times a second, ends on its last value, and no old snapshot undoes it" {
     let s = ready(systol.api.Player { device: .Some(systol.api.Device { id: "d", name: "D", volume: .Some(20) }), ..playing("a", 0) })
     let cmds = ui.Cmds.new<Msg>()
-    update(mut s, .VolumeTo { percent: 70 }, mut cmds)
+    update(mut s, .VolumeTo { percent: 30 }, mut cmds)
+    assert s.outbox == [.Do { command: .Volume { percent: 30 } }]
+    update(mut s, .VolumeTo { percent: 40 }, mut cmds)
+    update(mut s, .VolumeTo { percent: 50 }, mut cmds)
+    // The answer to the first step is late.
+    update(mut s, .VolumeRested, mut cmds)
+    assert s.outbox.len() == 1 && s.volume_now() == .Some(50) && s.poll_at_ms == 1700
     receive(mut s, .Player { turn: 0, player: .Some(playing("a", 0)) }, mut cmds)
-    update(mut s, .VolumeSettled { turn: 1 }, mut cmds)
-    assert s.outbox.contains(.Do { command: .Volume { percent: 70 } })
+    receive(mut s, .Finished, mut cmds)
+    update(mut s, .VolumeRested, mut cmds)
+    assert s.outbox.len() == 2 && s.outbox[1] == .Do { command: .Volume { percent: 50 } }
+    receive(mut s, .Finished, mut cmds)
+    update(mut s, .VolumeRested, mut cmds)
+    assert s.outbox.len() == 2
 }
 
 test "a drag ends when a shorter song starts" {

@@ -111,8 +111,13 @@ pub fn main() -> u8 {
         let code: u8 = scope {
             let serving = fork { serve(o.demo, jobs, replies) }
             let sound = fork { serve_speaker(o.demo, home, orders, replies) }
+            // They mostly wait for the network, and a wall shows some thirty covers at once.
             let art_one = fork { serve_art(o.demo, wanted, ready) }
             let art_two = fork { serve_art(o.demo, wanted, ready) }
+            let art_three = fork { serve_art(o.demo, wanted, ready) }
+            let art_four = fork { serve_art(o.demo, wanted, ready) }
+            let art_five = fork { serve_art(o.demo, wanted, ready) }
+            let art_six = fork { serve_art(o.demo, wanted, ready) }
             let words = fork { serve_lyrics(o.demo, unsung, replies) }
             let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
             if mac.MacSys.add_fonts() < look.FONTS.len().to_i32() { std.sys.Stdio.eprintln("systol: macOS refused one of the app's fonts") }
@@ -169,6 +174,10 @@ pub fn main() -> u8 {
             sound.join_ok()
             art_one.join_ok()
             art_two.join_ok()
+            art_three.join_ok()
+            art_four.join_ok()
+            art_five.join_ok()
+            art_six.join_ok()
             words.join_ok()
             for errand in std.mem.take(mut s.errands) { if errand is .Keep { .. } { run_errand(errand, o.demo, home, orders) } }
             // A token renewed during the last job replaces the saved one, which no longer works.
