@@ -1,4 +1,5 @@
 openmono-kinky-400-no-gap.woff2 was changed for this app: its line gap is folded into the ascent and descent.
+The three openmono files also got a "meta" table that names Latin as their script.
 The rest of this file is as published.
 
 The openmono-*.woff2 files in this folder are subsets of OpenMono 1.001, made by

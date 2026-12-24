@@ -80,7 +80,7 @@ Spotify hands out no lyrics to other apps. Systol can look for them on [LRCLIB](
 | `parts.blood` | Buttons, covers and text that both use |
 | `look.blood` | The colors, light and dark, and the fonts |
 | `ink.blood` | The dotted ink, the hatching and the record, drawn once |
-| `fonts/` | OpenMono and Anton, under the SIL Open Font License. They are built into the program. `openmono-kinky-400-no-gap.woff2` is the site's file with its line gap folded into the ascent and descent |
+| `fonts/` | OpenMono and Anton, under the SIL Open Font License. They are built into the program. `openmono-kinky-400-no-gap.woff2` is the site's file with its line gap folded into the ascent and descent. All four name Latin as their script in a `meta` table: without one, macOS loads 3 MB of language data to find out |
 | `mac.blood`, `mac.c` | What macOS tells the app: light or dark, window in view or not, full screen or not. Also the fonts, the pipe that wakes the window, moving it by its bar, and the pointer under see-through windows of other apps |
 | `demo.blood` | The invented catalogue and player |
 | `main.blood` | Threads, window, keychain |
