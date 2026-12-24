@@ -53,11 +53,12 @@ mv -f "$new/soloist" "$1/bin/soloist"
 priv const SAVE_KEY: str = r#"umask 077; mkdir -p "$1/soloist"; exec "$1/bin/soloist" setup-api-key --data-dir "$1/soloist""#
 
 /// Runs the player until it ends or until standard input closes, which also happens if Systol crashes.
+/// A player that does not stop when asked is killed three seconds later, as [[stop]] does.
 priv const PLAY: str = r#"umask 077
 exec 3<&0
 "$1/bin/soloist" --device-name "$2" --data-dir "$1/soloist" --cache-dir "$3" --cache-size 1024 </dev/null 3<&- &
 player=$!
-(cat <&3; kill $player) >/dev/null 2>&1 &
+(cat <&3; kill $player; sleep 3; kill -9 $player) >/dev/null 2>&1 &
 guard=$!
 exec 3<&-
 wait $player
