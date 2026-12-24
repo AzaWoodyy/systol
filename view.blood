@@ -14,6 +14,10 @@ priv const CARD_GAP: f32 = 18.0
 pub const CARD_FOOT: f32 = 72.0
 priv const HERO: f32 = 300.0
 pub const ROW_H: f32 = 54.0
+/// Only the songs on screen are described, and so many more on each side. The window is described
+/// again each time the list has moved by a step.
+priv const STEP: u64 = 10
+priv const SPARE: u64 = 5
 /// Wide enough for 59:59. A longer song takes the room it needs.
 priv const TIME_W: f32 = 48.0
 priv const LONG_TIME_W: f32 = 64.0
@@ -168,12 +172,25 @@ priv fn empty_text(s: systol.app.State) -> str {
     }
 }
 
+/// The song the open list is scrolled to, rounded down to a whole step.
+pub fn first_song(s: systol.app.State) -> u64 {
+    if s.source is .Playlists || s.source is .Albums { return 0 }
+    let row = (std.num.max(s.sight.y, 0.0) / ROW_H).to_u64()
+    row - row % STEP
+}
+
 priv fn rows(s: systol.app.State, width: f32, with_cover: bool, mut v: ui.View<systol.app.Msg>) {
     let now = if s.track() is .Some(t) { t.uri } else { "" }
     let pad = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: UNDER } })
+    let all = s.tracks.len()
+    let first = first_song(s)
+    let from = std.num.min(first.saturating_sub(SPARE), all)
+    let to = std.num.min(first + STEP + (v.height() / ROW_H).to_u64() + SPARE, all)
     // A new visit is a new list, so it opens at its top.
     v.scroll("rows${s.visit}", ui.Box { w: .Fixed(width), h: .Fill, style: pad }) { mut v =>
-        for i in 0..s.tracks.len() { track_row(s, i, width, now, with_cover, mut v) }
+        if from > 0 { v.spacer("above", .Fill, .Fixed(from.to_f32() * ROW_H)) }
+        for i in from..to { track_row(s, i, width, now, with_cover, mut v) }
+        if to < all { v.spacer("below", .Fill, .Fixed((all - to).to_f32() * ROW_H)) }
         v.col("end", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
             tail(s, s.tracks.is_empty(), s.loading, s.broken, s.next.is_some() && !s.tracks.is_empty(), mut v)
             foot(s, mut v)

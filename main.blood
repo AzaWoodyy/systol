@@ -149,7 +149,12 @@ pub fn main() -> u8 {
                     s.hang(art.url, id, if art.image is .Some(im) { im.pixels.len() } else { 0 }, art.gone)
                     r.invalidate(ui.app.MAIN)
                 }
-                if sight(mut r, systol.view.list_id(s)) is .Some(seen) { s.look(seen) }
+                // Between a turn of the wheel and the frame that shows it, so songs that come into view are there in time.
+                if sight(mut r, systol.view.list_id(s)) is .Some(seen) {
+                    let first = systol.view.first_song(s)
+                    s.look(seen)
+                    if systol.view.first_song(s) != first { r.invalidate(ui.app.MAIN) }
+                }
                 for url in s.take_covers() { let _ = wanted.send(url.clone()) }
                 for id in s.drop_covers(app.COVERS_WEIGH) { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(id) } }
                 let going = r.next(mut s, { s, mut sh => shell(s, wakes, o.shot, mut sh) }, { _, s, mut v =>
