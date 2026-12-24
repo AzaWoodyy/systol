@@ -47,6 +47,8 @@ pub enum Msg {
     /// A press on the island itself.
     Tap
     Close
+    /// Lyrics over the whole screen, or back.
+    Full
     /// The hand takes the island at the height it has, moves it, and lets go.
     Grab { height: f32 }
     Pull { up: f32 }
@@ -166,6 +168,11 @@ pub struct State {
     /// The panel the island shows, also while it closes over it.
     pub panel: Panel = .Lyrics
     pub open: bool = false
+    /// The lyrics take the place of the lists.
+    pub full: bool = false
+    /// The window fills the screen. `took` says that the lyrics asked for it, so they give it back.
+    pub whole: bool = false
+    pub took: bool = false
     pub hold: Option<Hold> = .None
     /// The listener agreed to ask LRCLIB.
     pub lyrics_on: bool = false
@@ -272,9 +279,12 @@ pub fn State.rest_ms(s: State) -> Option<u64> {
     if at is .Some(ms) { .Some(std.num.max(ms.saturating_sub(s.now_ms), 20)) } else { .None }
 }
 
+/// The lyrics are on screen.
+priv fn State.reads(s: State) -> bool { s.full || s.open && s.panel is .Lyrics }
+
 /// When the next line of the open lyrics starts.
 priv fn State.next_line_ms(s: State) -> Option<u64> {
-    if !(s.open && s.panel is .Lyrics && s.playing()) { return .None }
+    if !(s.reads() && s.playing()) { return .None }
     let .Here { sheet: .Timed { lines } } = s.words else { return .None }
     let at = s.progress()
     for l in lines { if l.at_ms > at { return .Some(s.now_ms + l.at_ms - at) } }
@@ -327,6 +337,12 @@ priv fn want_cover(mut s: State, url: str) {
     s.covers.push(url.clone())
 }
 
+/// The covers of the song that plays.
+priv fn want_playing(mut s: State, t: systol.api.Track) {
+    want_cover(mut s, t.art_large)
+    if s.full { want_cover(mut s, t.art_big) }
+}
+
 pub fn State.cover(s: State, url: str) -> ui.ImageId { s.art.lookup(url) ?? ui.ImageId.none() }
 
 priv fn want_wall(mut s: State) {
@@ -353,7 +369,7 @@ pub fn State.drop_covers(mut s: State, keep: u64) -> Vec<ui.ImageId> {
     let hung: Set<str> = Set.new()
     for c in s.lists.items { let _ = hung.insert(c.art.clone()) }
     for c in s.albums.items { let _ = hung.insert(c.art.clone()) }
-    if s.track() is .Some(t) { let _ = shown.insert(t.art_large.clone()) }
+    if s.track() is .Some(t) { let _ = shown.insert(t.art_large.clone()); if s.full { let _ = shown.insert(t.art_big.clone()) } }
     let stale: Vec<str> = []
     // A cover still loading keeps its place, or its pixels would arrive with no owner.
     for last in [false, true] {
@@ -407,7 +423,7 @@ priv fn go(mut s: State, move source: systol.worker.Source) {
 
 /// Asks for the words once they are on screen and the listener agreed.
 priv fn want_words(mut s: State) {
-    if !s.lyrics_on || !s.open || !(s.panel is .Lyrics) || !(s.words is .Unasked) { return }
+    if !s.lyrics_on || !s.reads() || !(s.words is .Unasked) { return }
     if s.asking { return }
     if s.track() is .Some(t) { s.words = .Loading; s.asking = true; s.unsung.push(t) }
 }
@@ -426,6 +442,28 @@ priv fn show(mut s: State, move panel: Panel) {
         .Queue => s.ask(.Queue)
         .Devices => s.ask(.Devices)
     }
+}
+
+/// Opens the lyrics over the whole screen, or closes them. A window that filled the screen before stays so.
+priv fn turn_full(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.full = !s.full
+    s.open = false
+    s.reading = .None
+    if s.full {
+        s.took = !s.whole
+        if s.took { cmds.fullscreen() }
+        if s.track() is .Some(t) { want_playing(mut s, t) }
+        want_words(mut s)
+    } else {
+        if s.took && s.whole { cmds.fullscreen() }
+        s.took = false
+    }
+}
+
+/// macOS says whether the window fills the screen. Leaving it by its own button or key ends the lyrics too.
+pub fn State.fills(mut s: State, whole: bool) {
+    if s.whole && !whole { s.full = false; s.took = false }
+    s.whole = whole
 }
 
 /// The cover of the open playlist or album leaves for its new place.
@@ -466,7 +504,7 @@ priv fn pin(mut s: State) {
 
 /// Shows `t` as playing from its start, ahead of Spotify's own answer.
 priv fn assume(mut s: State, move t: systol.api.Track) {
-    want_cover(mut s, t.art_large)
+    want_playing(mut s, t)
     let before = if s.track() is .Some(old) { old.uri } else { "" }
     let new = t.uri != before
     let was = s.player.take() ?? systol.api.Player {}
@@ -548,6 +586,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // failed search again keeps its words.
             if !(source is .Search { .. }) { s.search = "" }
             s.search_turn += 1
+            // The tabs are outside the island too.
+            s.open = false
             go(mut s, source)
             take_off(mut s)
             if s.flying.is_some() { cmds.after(std.time.millis(FLIGHT_MS), .Land { visit: s.visit }) }
@@ -646,10 +686,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.liked = .Some(!on)
             s.ask(.Like { uri: t.uri, on: !on })
         }
-        .Show { panel } => if s.open && s.panel == panel { s.open = false } else { show(mut s, panel) }
-        .Tap => if !s.open { show(mut s, .Lyrics) }
+        .Show { panel } => if s.full && panel is .Lyrics { turn_full(mut s, mut cmds) } else if s.open && s.panel == panel { s.open = false } else { show(mut s, panel) }
+        // The lyrics it would open are already there.
+        .Tap => if !s.open && !s.full { show(mut s, .Lyrics) }
         .Close => s.open = false
-        .Grab { height } => {
+        .Full => turn_full(mut s, mut cmds)
+        .Grab { height } => if s.open || !s.full {
             s.hold = .Some(Hold { from: height, at_ms: s.now_ms })
             if !s.open { show(mut s, .Lyrics) }
         }
@@ -766,6 +808,7 @@ priv fn signed_out(mut s: State) {
     s.shelves = []
     s.source = .Playlists
     s.open = false
+    s.full = false
     s.words = .Unasked
     s.queue = []
     s.devices = []
@@ -789,7 +832,7 @@ priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
     for d in mut s.devices { d.active = d.id == device }
     let wait = if s.playing() { POLL_PLAYING_MS } else { POLL_IDLE_MS }
     if s.track() is .Some(t) {
-        want_cover(mut s, t.art_large)
+        want_playing(mut s, t)
         // A drag along the last song means nothing in this one.
         if t.uri != before { s.seek = .None }
         // Look again just after the song ends, not up to five seconds later.

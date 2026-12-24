@@ -149,6 +149,7 @@ pub fn main() -> u8 {
                             mac.MacSys.woken()
                             s.dark = mac.MacSys.is_dark() != 0
                             s.hidden = mac.MacSys.is_hidden() != 0
+                            s.fills(mac.MacSys.is_whole() != 0)
                         }
                         while replies.try_recv() is .Ok(reply) { app.receive(mut s, reply, mut cmds) }
                         app.update(mut s, msg, mut cmds)

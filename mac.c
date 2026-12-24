@@ -51,6 +51,7 @@ int32_t systol_add_fonts(void) {
 
 static int ends[2] = {-1, -1};
 static atomic_int hidden;
+static int whole;
 
 int32_t systol_is_dark(void) {
     // Without this, a change made while the app runs would not show.
@@ -61,6 +62,8 @@ int32_t systol_is_dark(void) {
     CFRelease(style);
     return dark;
 }
+
+int32_t systol_is_whole(void) { return whole; }
 
 int32_t systol_is_hidden(void) { return atomic_load(&hidden); }
 
@@ -95,6 +98,18 @@ static void changed(CFNotificationCenterRef from, void *self, CFNotificationName
         atomic_store(&hidden, !(state & visible));
     }
     systol_ring();
+}
+
+// The empty toolbar is there to make room for the window buttons. A window that fills the screen has
+// none, and macOS would draw a grey strip over the app's own bar.
+static void resized(CFNotificationCenterRef from, void *self, CFNotificationName name, const void *window, CFDictionaryRef info) {
+    (void)from; (void)self; (void)info;
+    whole = CFEqual(name, CFSTR("NSWindowWillEnterFullScreenNotification")) || CFEqual(name, CFSTR("BloodUiWindowDidFailToExitFullScreenNotification"));
+    systol_ring();
+    // On the way out macOS still forgets the change, so the bar comes back at the end.
+    if (CFEqual(name, CFSTR("NSWindowWillExitFullScreenNotification"))) return;
+    id bar = ((id (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("toolbar"));
+    if (bar) ((void (*)(id, SEL, BOOL))objc_msgSend)(bar, sel_registerName("setVisible:"), !whole);
 }
 
 static id shared_app(void) { return ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("NSApplication"), sel_registerName("sharedApplication")); }
@@ -153,6 +168,12 @@ int32_t systol_watch(void) {
     for (int i = 0; i < 2; i++) { fcntl(ends[i], F_SETFL, O_NONBLOCK); fcntl(ends[i], F_SETFD, FD_CLOEXEC); }
     CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), &hidden, changed,
         CFSTR("NSWindowDidChangeOcclusionStateNotification"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    const CFStringRef turns[] = {
+        CFSTR("NSWindowWillEnterFullScreenNotification"), CFSTR("NSWindowWillExitFullScreenNotification"), CFSTR("NSWindowDidExitFullScreenNotification"),
+        CFSTR("BloodUiWindowDidFailToEnterFullScreenNotification"), CFSTR("BloodUiWindowDidFailToExitFullScreenNotification"),
+    };
+    for (size_t i = 0; i < sizeof turns / sizeof *turns; i++) CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), &whole, resized,
+        turns[i], NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), NULL, changed,
         CFSTR("AppleInterfaceThemeChangedNotification"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     ((id (*)(Class, SEL, unsigned long long, id (^)(id)))objc_msgSend)(objc_getClass("NSEvent"),

@@ -14,6 +14,8 @@ pub struct Track {
     pub album: str = ""
     pub art_small: str = ""
     pub art_large: str = ""
+    /// For the lyrics that fill the screen.
+    pub art_big: str = ""
     pub duration_ms: u64 = 0
 }
 
@@ -152,10 +154,12 @@ priv fn track_of(w: WireTrack) -> Option<Track> {
         t.album = a.name.clone() ?? ""
         t.art_small = pick_image(a.images, 64)
         t.art_large = pick_image(a.images, 300)
+        t.art_big = pick_image(a.images, 640)
     } else {
         if w.show is .Some(s) { t.artists = s.name.clone() ?? "" }
         t.art_small = pick_image(w.images, 64)
         t.art_large = pick_image(w.images, 300)
+        t.art_big = pick_image(w.images, 640)
     }
     .Some(t)
 }
@@ -201,6 +205,7 @@ pub fn album_tracks(json: str, album: Collection) -> TrackPage fails { std.json.
         t.album = album.title.clone()
         t.art_small = album.art.clone()
         t.art_large = album.art.clone()
+        t.art_big = album.art.clone()
     }
     page
 }

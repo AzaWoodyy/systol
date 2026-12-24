@@ -250,6 +250,31 @@ test "open lyrics follow the song, wake the window for each line, and wait while
     assert s.reading.is_none()
 }
 
+test "the full-screen lyrics ask for the whole screen, give it back, and count as open lyrics" {
+    let s = ready(systol.api.Player { track: .Some(systol.api.Track { art_big: "https://i/big", ..tune("a") }), playing: true })
+    s.lyrics_on = true
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Show { panel: .Queue }, mut cmds)
+    update(mut s, .Full, mut cmds)
+    assert s.full && s.took && !s.open && s.unsung.len() == 1 && s.covers.contains("https://i/big")
+    s.fills(true)
+    // The island has no second copy of them to open, but its other panels do.
+    update(mut s, .Tap, mut cmds)
+    update(mut s, .Grab { height: 76.0 }, mut cmds)
+    assert !s.open && s.hold.is_none()
+    update(mut s, .Show { panel: .Queue }, mut cmds)
+    assert s.open && s.full
+    update(mut s, .Show { panel: .Lyrics }, mut cmds)
+    assert !s.full && !s.open && !s.took
+    s.fills(false)
+    // A window that filled the screen before keeps doing so, and leaving it by the macOS button ends the lyrics.
+    s.fills(true)
+    update(mut s, .Full, mut cmds)
+    assert s.full && !s.took
+    s.fills(false)
+    assert !s.full
+}
+
 test "without a device the device list opens, and a rate limit pauses polling" {
     let s = ready(playing("a", 0))
     let cmds = ui.Cmds.new<Msg>()

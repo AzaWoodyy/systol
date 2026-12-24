@@ -24,7 +24,7 @@ fn song(i: u64) -> systol.api.Track {
     let a = i % 4
     systol.api.Track {
         uri: "spotify:track:$i", title: TITLES[n].clone(), artists: BANDS[a].clone(), album: RECORDS[a].clone()
-        art_small: "demo:$a", art_large: "demo:$a", duration_ms: 150_000 + n * 13_700
+        art_small: "demo:$a", art_large: "demo:$a", art_big: "demo:$a", duration_ms: 150_000 + n * 13_700
     }
 }
 

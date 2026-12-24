@@ -2,7 +2,7 @@
 
 An unofficial macOS client for Spotify, written in [Blood](https://github.com/anomalyco/blood).
 
-Your playlists and albums fill the window with their covers. What plays sits in an island at the bottom, which opens on the lyrics, the next songs or the devices: press its icons, or pull it up. It also searches songs and controls play, seek, volume, shuffle, repeat, queue and likes. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
+Your playlists and albums fill the window with their covers. What plays sits in an island at the bottom, which opens on the lyrics, the next songs or the devices: press its icons, or pull it up. A press beside it closes it. The lyrics can also fill the screen. It also searches songs and controls play, seek, volume, shuffle, repeat, queue and likes. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
 
 The look is that of [blood-lang.org](https://blood-lang.org): its red ink, its near-black, its dotted textures and its fonts. It follows the light or dark setting of macOS, also while Systol runs. The site is only dark, so the light version is ours.
 
@@ -39,7 +39,7 @@ Soloist runs only while Systol is open. A build works for 90 days, and Systol th
 
 ## Lyrics
 
-Spotify hands out no lyrics to other apps. Systol can look for them on [LRCLIB](https://lrclib.net), a free library, and asks you first. If you say yes, it sends LRCLIB the title, first artist, album and length of the song that plays, only while the lyrics are open, and nothing about your account. **stop asking it**, under the lyrics, takes that back.
+Spotify hands out no lyrics to other apps. Systol can look for them on [LRCLIB](https://lrclib.net), a free library, and asks you first. If you say yes, it sends LRCLIB the title, first artist, album and length of the song that plays, only while the lyrics are open, in the island or in full screen, and nothing about your account. **stop asking it**, under the lyrics, takes that back.
 
 ## Shortcuts
 
@@ -50,8 +50,9 @@ Spotify hands out no lyrics to other apps. Systol can look for them on [LRCLIB](
 | ⌘L | Like or unlike the song |
 | ⌘K | Search |
 | ⌘Y, ⌘U and ⌘D | Lyrics, next songs and devices |
+| ⇧⌘Y | Lyrics in full screen, and back |
 | ⌘↑ and ⌘↓ | Volume |
-| Escape | Close the island |
+| Escape | Close the island, then leave the full-screen lyrics |
 
 ## Work on it
 
@@ -67,12 +68,12 @@ Spotify hands out no lyrics to other apps. Systol can look for them on [LRCLIB](
 | `app.blood` | The state and how each message changes it, with no I/O |
 | `lyrics.blood` | LRCLIB: what is asked, and the lines that come back |
 | `view.blood` | The window: covers, lists, sign-in |
-| `isle.blood` | The island: what plays, lyrics, next songs, devices |
+| `isle.blood` | The island: what plays, volume, lyrics, next songs, devices. Also the full-screen lyrics |
 | `parts.blood` | Buttons, covers and text that both use |
 | `look.blood` | The colors, light and dark, and the fonts |
 | `ink.blood` | The dotted ink, the hatching and the record, drawn once |
 | `fonts/` | OpenMono and Anton, under the SIL Open Font License. They are built into the program. `openmono-kinky-400-no-gap.woff2` is the site's file with its line gap folded into the ascent and descent |
-| `mac.blood`, `mac.c` | What macOS tells the app: light or dark, window in view or not. Also the fonts, and the pipe that wakes the window |
+| `mac.blood`, `mac.c` | What macOS tells the app: light or dark, window in view or not, full screen or not. Also the fonts, the pipe that wakes the window, moving it by its bar, and the pointer under see-through windows of other apps |
 | `demo.blood` | The invented catalogue and player |
 | `main.blood` | Threads, window, keychain |
 

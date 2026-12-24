@@ -6,9 +6,11 @@ pub extern service MacSys {
     fn is_dark() -> i32 = "systol_is_dark"
     /// Whether nothing of the window can be seen: hidden, minimized, covered or on another desktop.
     fn is_hidden() -> i32 = "systol_is_hidden"
+    /// Whether the window fills the screen, or is on its way there.
+    fn is_whole() -> i32 = "systol_is_whole"
     /// Makes the app's own fonts known by name, and says how many macOS took.
     fn add_fonts() -> i32 = "systol_add_fonts"
-    /// Opens the pipe that wakes the window, and has macOS write to it when either answer above changes.
+    /// Opens the pipe that wakes the window, and has macOS write to it when one of the answers above changes.
     fn watch() -> i32 = "systol_watch"
     /// Moves the window with the pointer that just pressed on its bar, or zooms it after a second press.
     fn drag_window(twice: i32) = "systol_drag_window"

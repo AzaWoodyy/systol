@@ -35,7 +35,8 @@ priv fn tab(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, la
 
 priv fn header(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let look = systol.look.look(s.dark)
-    let pad = v.style(ui.Style { pad: ui.Insets { left: LIGHTS_W, top: 0.0, right: SIDE, bottom: 0.0 } })
+    // A window that fills the screen has no buttons.
+    let pad = v.style(ui.Style { pad: ui.Insets { left: if s.whole { SIDE } else { LIGHTS_W }, top: 0.0, right: SIDE, bottom: 0.0 } })
     let name = type_style(mut v, 26.0, systol.look.WORDMARK, systol.look.RED)
     v.stack("bar", ui.Box { w: .Fill, h: .Fixed(HEAD_H) }) { mut v =>
         v.row("bare", ui.Box { w: .Fill, h: .Fill }) { mut v => v.spacer("s", .Fill, .Fill) }
@@ -324,6 +325,12 @@ priv fn welcome(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     }
 }
 
+/// A press beside the open island closes it, and does nothing to what it lands on.
+priv fn away(mut v: ui.View<systol.app.Msg>) {
+    let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Sharp, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+    v.button_box("away", "Close", .Fill, .Fill, clear, .Close)
+}
+
 pub fn draw(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let look = systol.look.look(s.dark)
     let ground = v.style(ui.Style { bg: .Some(c(look.ground)) })
@@ -337,14 +344,15 @@ pub fn draw(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
             v.key(.Char { ch: 'l' }, cmd, .Like)
             v.key(.Char { ch: 'k' }, cmd, .FocusSearch)
             v.key(.Char { ch: 'y' }, cmd, .Show { panel: .Lyrics })
+            v.key(.Char { ch: 'y' }, ui.Mods { cmd: true, shift: true }, .Full)
             v.key(.Char { ch: 'u' }, cmd, .Show { panel: .Queue })
             v.key(.Char { ch: 'd' }, cmd, .Show { panel: .Devices })
             if s.volume_now() is .Some(vol) {
                 v.key(.Up, cmd, .VolumeTo { percent: std.num.min(vol + 5, 100) })
                 v.key(.Down, cmd, .VolumeTo { percent: vol.saturating_sub(5) })
             }
-            if s.open { v.key(.Escape, ui.Mods {}, .Close) }
-            v.col("body", ui.Box.fill()) { mut v =>
+            if s.open || s.full { v.key(.Escape, ui.Mods {}, if s.open { .Close } else { .Full }) }
+            if s.full { full(s, mut v) } else { v.col("body", ui.Box.fill()) { mut v =>
                 header(s, mut v)
                 v.stack("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     match s.source {
@@ -352,8 +360,10 @@ pub fn draw(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
                         .Search { .. } => results(s, mut v)
                         _ => page(s, mut v)
                     }
+                    if s.open { away(mut v) }
                 }
-            }
+            } }
+            if s.full && s.open { away(mut v) }
             isle(s, mut v)
         } else { welcome(s, mut v) }
         if !s.notice.is_empty() {
