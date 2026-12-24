@@ -8,6 +8,8 @@ pub const KEY_PAGE: str = "https://developer.spotify.com/dashboard/soloist"
 priv const DOWNLOAD: str = "https://soloist-builds.spotifycdn.com/soloist_release_osx_arm64.tar.gz"
 /// A build stops working 90 days after its date, and says so with this exit code.
 priv const EXPIRED: u8 = 10
+/// What `lockf` answers when another player holds the lock.
+priv const TAKEN: u8 = 75
 
 @derive(Eq, Show)
 pub enum Order {
@@ -54,11 +56,17 @@ priv const SAVE_KEY: str = r#"umask 077; mkdir -p "$1/soloist"; exec "$1/bin/sol
 
 /// Runs the player until it ends or until standard input closes, which also happens if Systol crashes.
 /// A player that does not stop when asked is killed three seconds later, as [[stop]] does.
+/// The player holds a lock on `player.lock` for as long as it lives, so a second Systol starts no second
+/// one on the same folders, and a Systol opened again waits for the last player to end. An older `lockf`
+/// that cannot lock an open file fails with another code, and the player then starts without the lock.
 priv const PLAY: str = r#"umask 077
+exec 9>"$1/player.lock"
+lockf -st 5 9
+[ $? -eq 75 ] && exit 75
 exec 3<&0
 "$1/bin/soloist" --device-name "$2" --data-dir "$1/soloist" --cache-dir "$3" --cache-size 1024 </dev/null 3<&- &
 player=$!
-(cat <&3; kill $player; sleep 3; kill -9 $player) >/dev/null 2>&1 &
+(cat <&3; kill $player; sleep 3; kill -9 $player) >/dev/null 2>&1 9>&- &
 guard=$!
 exec 3<&-
 wait $player
@@ -163,7 +171,8 @@ priv fn obey(base: str, cache: str, order: Order, orders: std.sync.Channel<Order
         .Closing => .None
         .Exit { code } => {
             if code == .Some(EXPIRED) && !fresh && (try std.sys.Fs.remove_tree(program)).is_ok() { return .Some(.Start) }
-            tell(replies, .Stopped { why: if code == .Some(EXPIRED) { "Spotify has no newer version of it yet" } else { "the player stopped" } })
+            let why = if code == .Some(EXPIRED) { "Spotify has no newer version of it yet" } else if code == .Some(TAKEN) { "another Systol already plays here" } else { "the player stopped" }
+            tell(replies, .Stopped { why })
             .None
         }
     }
