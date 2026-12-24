@@ -86,6 +86,7 @@ priv fn shell(s: app.State, wakes: i32, shot: Option<str>, mut sh: ui.app.Shell<
         kind: .Standard { initial_size: ui.app.Size { w: 1120.0, h: 760.0 }, min: .Some(ui.app.Size { w: 960.0, h: 620.0 }), toolbar: .Unified {} }
         capacity: 512
         theme: if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+        motion: if s.calm { ui.MotionPref.Reduced } else { ui.MotionPref.Full }
     })
     // Every message draws the window again, so nothing here repeats without a reason.
     sh.fd(wakes, .Drain)
@@ -134,6 +135,7 @@ pub fn main() -> u8 {
             let s = if o.demo { app.State.start(true, "", "") } else { app.State.start(false, recall("client_id"), recall("refresh_token")) }
             s.lyrics_on = !o.demo && (std.sys.Fs.exists(consent(home)) catch { _ => false })
             s.dark = mac.MacSys.is_dark() != 0
+            s.calm = mac.MacSys.is_calm() != 0
             let opened_ms = systol.session.now_ms()
             let code: u8 = 0
             loop {
@@ -158,6 +160,7 @@ pub fn main() -> u8 {
                         if msg is .Drain {
                             mac.MacSys.woken()
                             s.dark = mac.MacSys.is_dark() != 0
+                            s.calm = mac.MacSys.is_calm() != 0
                             s.hidden = mac.MacSys.is_hidden() != 0
                             s.fills(mac.MacSys.is_whole() != 0)
                         }

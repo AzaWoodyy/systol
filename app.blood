@@ -137,6 +137,8 @@ pub struct State {
     pub demo: bool = false
     /// macOS is in dark mode.
     pub dark: bool = false
+    /// macOS is asked to reduce motion: what would travel arrives at once, and only fades stay.
+    pub calm: bool = false
     /// Nothing of the window can be seen, so nothing needs to stay fresh.
     pub hidden: bool = false
     pub client_id: str = ""
@@ -617,7 +619,8 @@ pub fn State.fills(mut s: State, whole: bool) {
 /// The cover of the open playlist or album leaves for its new place. It lands by the clock alone:
 /// a visit that starts meanwhile, such as the next page of the wall, must not keep it in the air.
 priv fn take_off(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    s.flying = match s.source { .Playlist(c) | .Album(c) => .Some(c.id.clone()), _ => .None }
+    // A cover that does not travel has no way to be on.
+    s.flying = if s.calm { .None } else { match s.source { .Playlist(c) | .Album(c) => .Some(c.id.clone()), _ => .None } }
     s.flight += 1
     if s.flying.is_some() { cmds.after(std.time.millis(FLIGHT_MS), .Land { flight: s.flight }) }
 }

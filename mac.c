@@ -65,6 +65,14 @@ int32_t systol_is_dark(void) {
 
 int32_t systol_is_whole(void) { return whole; }
 
+static id workspace(void) { return ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("NSWorkspace"), sel_registerName("sharedWorkspace")); }
+
+// "Reduce motion", in the Accessibility settings. The toolkit knows how to move less, but does not ask macOS.
+int32_t systol_is_calm(void) {
+    id space = workspace();
+    return space && ((BOOL (*)(id, SEL))objc_msgSend)(space, sel_registerName("accessibilityDisplayShouldReduceMotion"));
+}
+
 int32_t systol_is_hidden(void) { return atomic_load(&hidden); }
 
 // A full pipe already wakes the window, so a write that fails loses nothing.
@@ -208,6 +216,9 @@ int32_t systol_watch(void) {
         turns[i], NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), NULL, changed,
         CFSTR("AppleInterfaceThemeChangedNotification"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    id center = workspace() ? ((id (*)(id, SEL))objc_msgSend)(workspace(), sel_registerName("notificationCenter")) : NULL;
+    if (center) ((id (*)(id, SEL, CFStringRef, id, id, void (^)(id)))objc_msgSend)(center, sel_registerName("addObserverForName:object:queue:usingBlock:"),
+        CFSTR("NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"), NULL, NULL, ^(id note) { (void)note; systol_ring(); });
     ((id (*)(Class, SEL, unsigned long long, id (^)(id)))objc_msgSend)(objc_getClass("NSEvent"),
         sel_registerName("addLocalMonitorForEventsMatchingMask:handler:"), 1ull << 5, ^id(id event) { return through_glass(event); });
     class_addMethod(objc_getClass("UiMetalView"), sel_registerName("mouseDownCanMoveWindow"), (IMP)no, "c@:");

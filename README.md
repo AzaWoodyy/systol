@@ -4,7 +4,7 @@ An unofficial macOS client for Spotify, written in [Blood](https://github.com/an
 
 Your playlists and albums fill the window with their covers. What plays sits in an island at the bottom, which opens on the lyrics, the next songs or the devices: press its icons, or pull it up. A press beside it closes it. The lyrics can also fill the screen. It also searches songs and controls play, seek, volume, shuffle, repeat, queue and likes. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
 
-The look is that of [blood-lang.org](https://blood-lang.org): its red ink, its near-black, its dotted textures and its fonts. It follows the light or dark setting of macOS, also while Systol runs. The site is only dark, so the light version is ours.
+The look is that of [blood-lang.org](https://blood-lang.org): its red ink, its near-black, its dotted textures and its fonts. It follows the light or dark setting of macOS, also while Systol runs, and its **Reduce motion** setting: the island, the covers and the lyrics then arrive at once, and only fades stay. The site is only dark, so the light version is ours.
 
 ## Try it without an account
 

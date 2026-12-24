@@ -773,3 +773,15 @@ test "a cover lands whatever is asked for during its flight, and only its last f
     later(mut s, mut cmds)
     assert s.flying.is_none()
 }
+
+test "with less motion asked for, no cover takes off" {
+    let s = ready(playing("a", 0))
+    s.calm = true
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Playlists }, mut cmds)
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: hung(["p"], .None) }, mut cmds)
+    update(mut s, .Go { source: .Playlist(s.lists.items[0].clone()) }, mut cmds)
+    assert s.flying.is_none()
+    update(mut s, .Back, mut cmds)
+    assert s.flying.is_none() && s.source == .Playlists
+}

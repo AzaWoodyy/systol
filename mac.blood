@@ -4,6 +4,8 @@ namespace systol.mac
 pub extern service MacSys {
     /// Whether macOS is in dark mode now.
     fn is_dark() -> i32 = "systol_is_dark"
+    /// Whether macOS is asked to reduce motion.
+    fn is_calm() -> i32 = "systol_is_calm"
     /// Whether nothing of the window can be seen: hidden, minimized, covered or on another desktop.
     fn is_hidden() -> i32 = "systol_is_hidden"
     /// Whether the window fills the screen, or is on its way there.
