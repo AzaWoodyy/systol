@@ -1,0 +1,324 @@
+/// The island: what plays, floating over the lists. It grows upwards into the lyrics, what comes
+/// next or the devices, from a press or under the hand.
+namespace systol.view
+
+priv const WIDE: f32 = 680.0
+priv const BAR_H: f32 = systol.app.ISLE_H
+priv const TALL: f32 = 560.0
+priv const TOP_H: f32 = 52.0
+priv const INNER: f32 = WIDE - 32.0
+/// Rows reach a little past the text, which lines up with their covers.
+priv const INSET: f32 = 10.0
+priv const VERSE_PT: f32 = 25.0
+priv const VERSE_H: f32 = 33.0
+priv const VERSE_GAP: f32 = 14.0
+/// Where the line being sung sits in the panel, from its top.
+priv const EYE: f32 = 0.36
+/// As good as at once: what the hand moves must not trail behind it.
+priv const HELD: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.01, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.01, bounce: 0.0 } }
+
+/// The height the hand asks for, with a rubber band past both ends.
+priv fn held(raw: f32, most: f32) -> f32 {
+    if raw > most { most + ui.engine.rubber(raw - most, 200.0) }
+    else if raw < BAR_H { BAR_H - ui.engine.rubber(BAR_H - raw, 40.0) }
+    else { raw }
+}
+
+priv fn isle(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.on_glass(s.dark)
+    let most = std.num.min(TALL, v.height() - 90.0)
+    let h = if s.hold is .Some(by) { v.spring("isle", held(by.from + by.up, most), HELD) }
+        else if s.open { v.spring("isle", most, ui.motion.MORPH) }
+        else { v.spring("isle", BAR_H, ui.motion.SETTLE) }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let glass = v.style(ui.Style {
+        overlay: true, frost: 1.0, radius: 20.0, clip_children: true
+        bg: .Some(c(look.glass).with_alpha(look.glass_a)), border_w: 1.0, border: .Some(c(look.ink).with_alpha(0.1))
+        shadow_blur: 44.0, shadow_dy: 16.0, shadow_alpha: 0.4
+    })
+    v.col("over", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 18.0 }, style: over }) { mut v =>
+        v.stack("isle", ui.Box { w: .Fixed(WIDE), h: .Fixed(h), style: glass }) { mut v =>
+            let grip = v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Sharp, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+            v.button_box("grip", "Open the lyrics", .Fill, .Fill, grip, .Tap)
+            v.on_drag({ ev =>
+                match ev.kind {
+                    .Start => Option.Some(systol.app.Msg.Grab { height: h })
+                    .Move => .Some(.Pull { up: ev.start_y - ev.y })
+                    .End | .Cancel => .Some(.Release { most })
+                }
+            })
+            if h > BAR_H + 1.0 {
+                // Only what lies above the bar shows, and it keeps its layout while the island grows.
+                let room = std.num.max(most, h) - BAR_H
+                let cut = v.style(ui.Style { clip_children: true, opacity: ui.clamp01((h - BAR_H - 40.0) / 160.0) })
+                v.stack("reveal", ui.Box { w: .Fill, h: .Fixed(h - BAR_H), style: cut }) { mut v =>
+                    let pad = v.style(ui.Style { pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 0.0 } })
+                    v.col("panel", ui.Box { w: .Fill, h: .Fixed(room), style: pad }) { mut v =>
+                        isle_top(s, mut v)
+                        let tall = room - 14.0 - TOP_H
+                        match s.panel { .Lyrics => v.col("lyrics", ui.Box { h: .Fixed(tall), pad: ui.Insets.xy(INSET, 0.0) }) { mut v => lyrics(s, tall, mut v) }, .Queue => queue(s, tall, mut v), .Devices => devices(s, tall, mut v) }
+                    }
+                }
+            }
+            v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => isle_bar(s, mut v) }
+            v.col("line", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End }) { mut v => edge(s, mut v) }
+            v.col("notch", ui.Box { w: .Fill, h: .Fixed(8.0), align: .Center, justify: .End }) { mut v =>
+                v.decorative()
+                let bar = v.style(ui.Style { radius: 2.0, bg: .Some(c(look.muted).with_alpha(0.5)) })
+                v.rect("bar", ui.Box { w: .Fixed(34.0), h: .Fixed(3.0), style: bar })
+            }
+        }
+    }
+}
+
+priv fn opener(mut v: ui.View<systol.app.Msg>, s: systol.app.State, look: systol.look.Look, key: str, icon: str, label: str, move panel: systol.app.Panel) {
+    let on = s.open && s.panel == panel
+    let back = v.style(ui.Style { radius: 8.0, bg: .Some(c(look.ink).with_alpha(if on { 0.1 } else { 0.0 })) })
+    v.stack(key, ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), style: back }) { mut v =>
+        symbol(mut v, look, "b", icon, label, 36.0, 15.0, if on { look.red_ink } else { look.muted }, .Show { panel })
+    }
+}
+
+priv fn isle_bar(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.on_glass(s.dark)
+    let t = s.track()
+    let on = s.playing()
+    // Every control keeps its place when it has nothing to show, so no button moves under the pointer.
+    v.row("bar", ui.Box { w: .Fill, h: .Fixed(BAR_H), align: .Center, gap: 12.0, pad: ui.Insets { left: 12.0, top: 2.0, right: 14.0, bottom: 0.0 } }) { mut v =>
+        cover(mut v, s, if t is .Some(x) { x.art_large.clone() } else { "" }, 52.0, 8.0)
+        let w: f32 = 286.0
+        v.col("names", ui.Box { w: .Fixed(w), gap: 2.0 }) { mut v =>
+            line(mut v, "title", if t is .Some(x) { x.title.clone() } else { "Nothing playing" }, w, 14.0, systol.look.TEXT, look.ink)
+            line(mut v, "by", if t is .Some(x) { x.artists.clone() } else { "Pick a song to start" }, w, 12.0, systol.look.TEXT, look.muted)
+        }
+        v.stack("like", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0) }) { mut v =>
+            if t.is_some() && s.liked is .Some(yes) {
+                symbol(mut v, look, "b", if yes { "heart.fill" } else { "heart" }, if yes { "Remove from liked songs" } else { "Add to liked songs" }, 36.0, 16.0, if yes { look.red_ink } else { look.muted }, .Like)
+            }
+        }
+        v.row("keys", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+            symbol(mut v, look, "prev", "backward.end.fill", "Previous song", 36.0, 15.0, look.ink, .Previous)
+            let hit = v.style(ui.Style {
+                font: ui.Font.sized(0.0, 0), corners: .Circle, bg: .Some(c(look.ink))
+                hover_bg: .Some(ui.Color.mix_srgb(c(look.ink), c(look.ground), 0.15)), pressed_bg: .Some(ui.Color.mix_srgb(c(look.ink), c(look.ground), 0.3))
+            })
+            v.stack("play", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0) }) { mut v =>
+                v.button_box("hit", if on { "Pause" } else { "Play" }, .Fill, .Fill, hit, .TogglePlay)
+                v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.decorative()
+                    v.system_symbol("s", if on { "pause.fill" } else { "play.fill" }, 28.0, 16.0, 2, .Color { color: c(look.ground) })
+                }
+            }
+            symbol(mut v, look, "next", "forward.end.fill", "Next song", 36.0, 15.0, look.ink, .Next)
+        }
+        v.row("open", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+            opener(mut v, s, look, "lyrics", "quote.bubble", "Lyrics", .Lyrics)
+            opener(mut v, s, look, "queue", "list.bullet", "Next up", .Queue)
+            opener(mut v, s, look, "devices", "hifispeaker", "Devices and volume", .Devices)
+        }
+    }
+}
+
+/// How much of the song has played, along the bottom edge. A press or a drag seeks.
+priv fn edge(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.on_glass(s.dark)
+    let total = if s.track() is .Some(x) { x.duration_ms } else { 0 }
+    let at = s.progress()
+    let w = WIDE - 40.0
+    let ratio = if total > 0 { ui.clamp01(at.to_f32() / total.to_f32()) } else { 0.0 }
+    let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+    v.stack("seek", ui.Box { w: .Fixed(w), h: .Fixed(12.0) }) { mut v =>
+        v.button_box("hit", "Position in the song", .Fill, .Fill, hit, .SeekTo { ms: at })
+        v.describe(0, systol.api.clock(at))
+        v.on_drag({ ev => if ev.kind is .Cancel || !(ev.rect.w > 0.0) { Option<systol.app.Msg>.None } else { Option.Some(systol.app.Msg.SeekTo { ms: (total.to_f64() * ev.ratio_x().to_f64()).to_u64() }) } })
+        v.on_key(.Left, ui.Mods {}, .SeekTo { ms: at.saturating_sub(5000) })
+        v.on_key(.Right, ui.Mods {}, .SeekTo { ms: std.num.min(at + 5000, total) })
+        v.col("paint", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            v.decorative()
+            v.stack("bar", ui.Box { w: .Fill, h: .Fixed(3.0) }) { mut v =>
+                let track = v.style(ui.Style { radius: 1.5, bg: .Some(c(look.ink).with_alpha(0.12)) })
+                let done = v.style(ui.Style { radius: 1.5, bg: .Some(c(look.red_ink)) })
+                v.rect("track", ui.Box { w: .Fixed(w), h: .Fixed(3.0), style: track })
+                if ratio > 0.0 { v.rect("done", ui.Box { w: .Fixed(std.num.max(w * ratio, 3.0)), h: .Fixed(3.0), style: done }) }
+            }
+        }
+    }
+}
+
+priv fn isle_top(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.on_glass(s.dark)
+    let title = type_style(mut v, 17.0, systol.look.HEAD, look.ink)
+    let time = type_style(mut v, 12.0, systol.look.TEXT, look.muted)
+    v.row("top", ui.Box { h: .Fixed(TOP_H), align: .Center, gap: 12.0, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+        v.text("t", match s.panel { .Lyrics => "LYRICS", .Queue => "NEXT UP", .Devices => "DEVICES" }, title)
+        v.spacer("far", .Fill, .Fixed(1.0))
+        if s.track() is .Some(t) {
+            if s.panel is .Queue {
+                let p = s.player.clone() ?? systol.api.Player {}
+                symbol(mut v, look, "shuffle", "shuffle", if p.shuffle { "Turn shuffle off" } else { "Turn shuffle on" }, 32.0, 14.0, if p.shuffle { look.red_ink } else { look.muted }, .Shuffle)
+                let (icon, say) = match p.repeat { .Off => ("repeat", "Repeat all"), .All => ("repeat", "Repeat this song"), .One => ("repeat.1", "Turn repeat off") }
+                symbol(mut v, look, "repeat", icon, say, 32.0, 14.0, if p.repeat is .Off { look.muted } else { look.red_ink }, .Repeat)
+            }
+            v.text("time", "${systol.api.clock(s.progress())} / ${systol.api.clock(t.duration_ms)}", time)
+            if !s.demo { side_link(mut v, look, "spotify", "open in Spotify ↗", .OpenInSpotify) }
+        }
+        symbol(mut v, look, "close", "chevron.down", "Close", 32.0, 14.0, look.muted, .Close)
+    }
+}
+
+priv fn lyrics(s: systol.app.State, tall: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.on_glass(s.dark)
+    let muted = type_style(mut v, 14.0, systol.look.TEXT, look.muted)
+    if !s.lyrics_on { ask(s, mut v); return }
+    if s.track().is_none() { v.text("idle", "Play a song to see its words.", muted); return }
+    match s.words {
+        .Unasked | .Loading => v.text("wait", "Looking for the words…", muted)
+        .Here { sheet } => match sheet {
+            .Missing => v.text("none", "LRCLIB has no words for this one.", muted)
+            .Unreachable => v.col("lost", ui.Box { gap: 14.0 }) { mut v =>
+                v.text("t", "LRCLIB cannot be reached.", muted)
+                pill(mut v, look, "again", "Try again", false, .AllowLyrics)
+            }
+            .Timed { lines } => verses(s, lines, true, tall - 40.0, mut v)
+            .Plain { lines } => verses(s, lines, false, tall - 40.0, mut v)
+        }
+    }
+    v.spacer("push", .Fill, .Fill)
+    v.row("credit", ui.Box { h: .Fixed(36.0), align: .Center, gap: 12.0 }) { mut v =>
+        let small = type_style(mut v, 11.0, systol.look.TEXT, look.muted)
+        v.text("t", "lyrics from LRCLIB", small)
+        side_link(mut v, look, "off", "stop asking it", .ForbidLyrics)
+    }
+}
+
+/// Nothing goes to LRCLIB before this is answered.
+priv fn ask(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.on_glass(s.dark)
+    v.col("ask", ui.Box { w: .Fixed(500.0), gap: 18.0, pad: ui.Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        para(mut v, "why", "Spotify does not hand out lyrics to other apps. LRCLIB, a free library, has them for many songs.", 500.0, 16.0, look.ink)
+        pill(mut v, look, "yes", "Look on LRCLIB", true, .AllowLyrics)
+        para(mut v, "what", "While the lyrics are open, this sends the title, artist, album and length of the song that plays to ${systol.lyrics.SITE}. Nothing about your account.", 500.0, 13.0, look.muted)
+    }
+}
+
+/// How dark line `j` is when the eye rests at `at`, counted in lines.
+priv fn shade(j: u64, at: f32, timed: bool, reading: bool) -> f32 {
+    if !timed { return 0.9 }
+    let off = j.to_f32() - at
+    let rest = if reading { 0.62 } else if off < 0.0 { 0.24 } else { 0.38 }
+    rest + (1.0 - rest) * ui.clamp01(1.0 - std.f32.abs(off))
+}
+
+priv fn verse(mut v: ui.View<systol.app.Msg>, lines: Vec<systol.lyrics.Line>, i: u64) -> Vec<str> {
+    // A pause between two verses.
+    wrap(mut v, if lines[i].text.is_empty() { "♪" } else { lines[i].text.clone() }, INNER - INSET * 2.0, ui.Font.sized(VERSE_PT, systol.look.BOLD))
+}
+
+priv fn verse_tall(words: Vec<str>) -> f32 { words.len().to_f32() * VERSE_H + VERSE_GAP }
+
+/// The lines, moving so that the one being sung rests at EYE. Positions are counted in lines, so
+/// only those on screen are ever measured.
+priv fn verses(s: systol.app.State, lines: Vec<systol.lyrics.Line>, timed: bool, tall: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.on_glass(s.dark)
+    let n = lines.len()
+    let last = (n - 1).to_f32()
+    let song = if s.track() is .Some(t) { t.uri } else { "" }
+    let goal = if s.reading is .Some(to) { to } else if s.line() is .Some(i) { i.to_f32() } else { 0.0 }
+    // Named after the song, so the next one starts at its top.
+    let at = std.num.clamp(v.spring("verse:$song", goal, if s.reading.is_some() { HELD } else { ui.motion.REFLOW }), 0.0, last)
+    let font = ui.Font.sized(VERSE_PT, systol.look.BOLD)
+    let words: Vec<(u64, Vec<str>)> = []
+    let eye = std.num.min(at.to_u64(), n - 1)
+    let here = verse(mut v, lines, eye)
+    let step = verse_tall(here)
+    let top = tall * EYE - (at - eye.to_f32()) * step
+    // From the line at the eye, back to the top edge and on to the bottom one.
+    let first = eye
+    let y = top
+    let above: Vec<Vec<str>> = []
+    while first > 0 && y > 0.0 { first -= 1; let w = verse(mut v, lines, first); y -= verse_tall(w); above.push(w) }
+    let start = y
+    for i in 0..above.len() { words.push((first + i, above[above.len() - 1 - i].clone())) }
+    words.push((eye, here))
+    y = top + step
+    let end = eye + 1
+    while end < n && y < tall { let w = verse(mut v, lines, end); y += verse_tall(w); words.push((end, w)); end += 1 }
+    v.stack("verses", ui.Box { w: .Fill, h: .Fixed(tall) }) { mut v =>
+        v.list("lines", ui.Box { w: .Fill, h: .Fill }, ui.ListAt { first, end, anchor: eye, top, sticky: .None, count: n }) { mut v =>
+            let y = start
+            let now = s.line()
+            for (i, w) in words {
+                let h = verse_tall(w)
+                // Lines fade towards both edges, in steps that keep the number of styles small.
+                let fade = ui.clamp01(std.num.min(y + h * 0.5, tall - y - h * 0.3) / 56.0)
+                let alpha = std.f32.round(shade(i, at, timed, s.reading.is_some()) * fade * 40.0) / 40.0
+                let st = v.style(ui.Style { opacity: alpha, hover_opacity: if timed { .Some(std.num.max(alpha, 0.85 * fade)) } else { .None } })
+                let ink = v.style(ui.Style { font, color: .Some(c(look.ink)) })
+                v.col_ix(i, ui.Box { h: .Fixed(h), style: st }) { mut v =>
+                    if timed { v.on_click(.SeekTo { ms: lines[i].at_ms }) }
+                    for k in 0..w.len() { v.row_ix(k, ui.Box { h: .Fixed(VERSE_H) }) { mut v => v.text("t", w[k], ink) } }
+                }
+                y += h
+            }
+        }
+    }
+    v.on_input({ move ev => if ev.kind is .Wheel { dy, .. } { ui.Reply.Send(systol.app.Msg.ReadAt { to: std.num.clamp((s.reading ?? at) + dy / step, 0.0, last) }) } else { ui.Reply<systol.app.Msg>.Pass } })
+}
+
+priv fn queue(s: systol.app.State, tall: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.on_glass(s.dark)
+    let muted = type_style(mut v, 14.0, systol.look.TEXT, look.muted)
+    let row = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(10.0, 6.0), hover_bg: .Some(c(look.ink).with_alpha(0.07)) })
+    let time = v.style(ui.Style { font: ui.Font.aligned(12.0, systol.look.TEXT, .Right), color: .Some(c(look.muted)) })
+    if s.queue.is_empty() { v.row("none", ui.Box { pad: ui.Insets.xy(INSET, 0.0) }) { mut v => v.text("t", "The queue is empty.", muted) }; return }
+    v.row("queue", ui.Box { w: .Fill, h: .Fixed(tall) }) { mut v =>
+        v.scroll("rows", ui.Box { w: .Fixed(INNER), h: .Fill, gap: 2.0 }) { mut v =>
+            for i in 0..s.queue.len() {
+                let t = s.queue[i]
+                v.row_ix(i, ui.Box { h: .Fixed(48.0), align: .Center, gap: 12.0, style: row }) { mut v =>
+                    v.on_click(.PlayQueued { at: i })
+                    cover(mut v, s, t.art_small, 36.0, 4.0)
+                    let w = INNER - 20.0 - 36.0 - 24.0 - 48.0
+                    v.col("what", ui.Box { w: .Fixed(w), gap: 1.0 }) { mut v =>
+                        line(mut v, "title", t.title, w, 13.0, systol.look.TEXT, look.ink)
+                        line(mut v, "by", t.artists, w, 12.0, systol.look.TEXT, look.muted)
+                    }
+                    v.text_box("time", systol.api.clock(t.duration_ms), .Fixed(48.0), .Hug, time)
+                }
+            }
+            v.spacer("end", .Fill, .Fixed(12.0))
+        }
+    }
+}
+
+priv fn devices(s: systol.app.State, tall: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.on_glass(s.dark)
+    let muted = type_style(mut v, 13.0, systol.look.TEXT, look.muted)
+    let row = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(10.0, 6.0), hover_bg: .Some(c(look.ink).with_alpha(0.07)) })
+    v.col("volume", ui.Box { h: .Fixed(44.0), pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+        if s.volume_now() is .Some(vol) {
+            v.row("on", ui.Box { h: .Fixed(28.0), align: .Center, gap: 12.0 }) { mut v =>
+                v.system_symbol("icon", if vol == 0 { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, 24.0, 14.0, 0, .Color { color: c(look.muted) })
+                slider(mut v, s, "bar", "Volume", "$vol%", vol.to_f32() / 100.0, systol.ink.BAR_W.to_f32(), 12.0,
+                    .Some(.VolumeTo { percent: vol.saturating_sub(5) }), .Some(.VolumeTo { percent: std.num.min(vol + 5, 100) }),
+                    { r => .VolumeTo { percent: (r * 100.0 + 0.5).to_u64() } })
+                v.text("n", "$vol%", muted)
+            }
+        } else { v.text("none", if s.track().is_some() { "Set the volume on the device itself." } else { "No device is playing." }, muted) }
+    }
+    v.scroll("rows", ui.Box { w: .Fixed(INNER), h: .Fixed(tall - 44.0), gap: 2.0 }) { mut v =>
+        if s.devices.is_empty() { v.text("none", "Open Spotify on a computer or phone and it shows up here.", muted) }
+        if !(s.speaker is .Off || s.speaker is .Ready { .. }) { pill(mut v, look, "here", "Play on this Mac", false, .SetUp) }
+        for i in 0..s.devices.len() {
+            let d = s.devices[i]
+            let here = if s.speaker is .Ready { device } { device == d.id } else { false }
+            v.row_ix(i, ui.Box { h: .Fixed(44.0), align: .Center, gap: 12.0, style: row }) { mut v =>
+                v.on_click(.MoveTo { at: i })
+                let icon = match d.kind { "Smartphone" => "iphone", "Speaker" => "hifispeaker", "TV" => "tv", _ => "laptopcomputer" }
+                v.system_symbol("icon", icon, 24.0, 15.0, 1, .Color { color: c(if d.active { look.red_ink } else { look.muted }) })
+                line(mut v, "name", if here { "This Mac" } else { d.name.clone() }, INNER - 60.0, 14.0, systol.look.TEXT, if d.active { look.red_ink } else { look.ink })
+            }
+        }
+        v.spacer("end", .Fill, .Fixed(12.0))
+    }
+}

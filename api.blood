@@ -164,7 +164,7 @@ priv fn collection_of(w: WireCollection) -> Option<Collection> {
     let .Some(id) = w.id.clone() else { return .None }
     let by = if w.owner is .Some(o) { o.display_name.clone() ?? "" } else { names(w.artists) }
     .Some(Collection {
-        id, uri: w.uri.clone() ?? "", title: w.name.clone() ?? "Untitled", by, art: pick_image(w.images, 64)
+        id, uri: w.uri.clone() ?? "", title: w.name.clone() ?? "Untitled", by, art: pick_image(w.images, 300)
     })
 }
 
@@ -200,6 +200,7 @@ pub fn album_tracks(json: str, album: Collection) -> TrackPage fails { std.json.
     for t in mut page.tracks {
         t.album = album.title.clone()
         t.art_small = album.art.clone()
+        t.art_large = album.art.clone()
     }
     page
 }

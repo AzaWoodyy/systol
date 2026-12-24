@@ -24,6 +24,10 @@ pub struct Look {
     pub muted: u32
     /// Red as text on `ground` or `raised`.
     pub red_ink: u32
+    /// The tint of the island, over a blur of what lies under it.
+    pub glass: u32
+    /// How much of it: colors mix in linear light, where a dark tint needs more.
+    pub glass_a: f32
 }
 
 /// Red for shapes.
@@ -33,11 +37,14 @@ pub const STAMP: u32 = 0xe8324c
 pub const BLACK: u32 = 0x0a0a0a
 
 priv const LIGHT: Look = Look {
-    ground: 0xf6f3ee, raised: 0xebe6de, line: 0xddd7cd, track: 0x8a8378, ink: 0x141210, muted: 0x625d56, red_ink: 0xbd1730
+    ground: 0xf6f3ee, raised: 0xebe6de, line: 0xddd7cd, track: 0x8a8378, ink: 0x141210, muted: 0x625d56, red_ink: 0xbd1730, glass: 0xf6f3ee, glass_a: 0.82
 }
 
 priv const DARK: Look = Look {
-    ground: 0x0a0a0a, raised: 0x181614, line: 0x262626, track: 0x666666, ink: 0xf2f2f2, muted: 0xa2a2a2, red_ink: 0xf4475f
+    ground: 0x0a0a0a, raised: 0x181614, line: 0x262626, track: 0x666666, ink: 0xf2f2f2, muted: 0xa2a2a2, red_ink: 0xf4475f, glass: 0x1a1817, glass_a: 0.94
 }
 
 pub fn look(dark: bool) -> Look { if dark { DARK } else { LIGHT } }
+
+/// The same on the island, where a light cover can shine through behind the text.
+pub fn on_glass(dark: bool) -> Look { if dark { Look { muted: 0xbab6b0, ..DARK } } else { LIGHT } }

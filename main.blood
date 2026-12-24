@@ -32,6 +32,22 @@ priv fn serve_speaker(demo: bool, home: str, orders: std.sync.Channel<speaker.Or
     if !demo && !home.is_empty() { systol.speaker.run(home, orders, replies) }
 }
 
+priv fn serve_lyrics(demo: bool, wanted: std.sync.Channel<api.Track>, replies: std.sync.Channel<worker.Reply>) needs { mac.Bell, http.Client } {
+    if demo { systol.demo.run_lyrics(wanted, replies) } else { systol.lyrics.run(wanted, replies) }
+}
+
+/// This file is there while the listener allows LRCLIB. The demo asks each time, and nothing leaves it.
+priv fn consent(home: str) -> str { "$home/Library/Application Support/Systol/lyrics-from-lrclib" }
+
+priv fn allow_lyrics(home: str, on: bool) needs { std.sys.Fs, std.sys.Stdio } {
+    let path = consent(home)
+    let done = if on {
+        let _ = try std.sys.Fs.make_dir_all("$home/Library/Application Support/Systol")
+        (try std.sys.write_text(path, "")).is_ok()
+    } else { (try std.sys.Fs.remove(path)).is_ok() }
+    if !done { std.sys.Stdio.eprintln("systol: the choice about lyrics was not saved, so the next start will ask again") }
+}
+
 priv const KEYCHAIN: str = "systol"
 
 priv fn recall(account: str) -> str needs { ui.desktop.CredentialHost, std.sys.Stdio } {
@@ -54,7 +70,7 @@ priv fn keep(client_id: str, refresh: str) needs { ui.desktop.CredentialHost } f
     ui.desktop.CredentialHost.set(KEYCHAIN, "refresh_token", refresh)?
 }
 
-priv fn run_errand(e: app.Errand, orders: std.sync.Channel<speaker.Order>) needs { ui.desktop.Host, ui.desktop.CredentialHost, std.sys.Stdio } {
+priv fn run_errand(e: app.Errand, demo: bool, home: str, orders: std.sync.Channel<speaker.Order>) needs { std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost, std.sys.Stdio } {
     match e {
         .Browse { url } => if (try ui.desktop.Host.open_url(url)).is_err() {
             std.sys.Stdio.eprintln("systol: no browser opened for the sign-in")
@@ -63,6 +79,7 @@ priv fn run_errand(e: app.Errand, orders: std.sync.Channel<speaker.Order>) needs
             std.sys.Stdio.eprintln("systol: the keychain did not save the sign-in, so the next start will ask again")
         }
         .Speaker { order } => { let _ = orders.send(order.clone()) }
+        .AllowLyrics { on } => if !demo { allow_lyrics(home, on) }
     }
 }
 
@@ -87,6 +104,7 @@ pub fn main() -> u8 {
         let ready = std.sync.Channel.new<worker.Art>(0)
         let home = std.os.env("HOME") ?? ""
         let orders = std.sync.Channel.new<speaker.Order>(0)
+        let unsung = std.sync.Channel.new<api.Track>(0)
         // Before the threads, which write to it.
         let wakes = mac.MacSys.watch()
         let code: u8 = scope {
@@ -94,18 +112,21 @@ pub fn main() -> u8 {
             let sound = fork { serve_speaker(o.demo, home, orders, replies) }
             let art_one = fork { serve_art(o.demo, wanted, ready) }
             let art_two = fork { serve_art(o.demo, wanted, ready) }
+            let words = fork { serve_lyrics(o.demo, unsung, replies) }
             let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
             if mac.MacSys.add_fonts() < look.FONTS.len().to_i32() { std.sys.Stdio.eprintln("systol: macOS refused one of the app's fonts") }
             for (face, name) in look.FONTS { r.font(face, name) }
             // The keychain answers on this thread only, so its values travel with the messages.
             let s = if o.demo { app.State.start(true, "", "") } else { app.State.start(false, recall("client_id"), recall("refresh_token")) }
+            s.lyrics_on = !o.demo && (std.sys.Fs.exists(consent(home)) catch { _ => false })
             s.dark = mac.MacSys.is_dark() != 0
             let opened_ms = systol.session.now_ms()
             let code: u8 = 0
             loop {
                 for job in std.mem.take(mut s.outbox) { let _ = jobs.send(job.clone()) }
                 for url in std.mem.take(mut s.covers) { let _ = wanted.send(url.clone()) }
-                for errand in std.mem.take(mut s.errands) { run_errand(errand, orders) }
+                for t in std.mem.take(mut s.unsung) { let _ = unsung.send(t.clone()) }
+                for errand in std.mem.take(mut s.errands) { run_errand(errand, o.demo, home, orders) }
                 while ready.try_recv() is .Ok(art) {
                     if art.image is .Some(im) {
                         let _ = r.with_window(ui.app.MAIN) { mut w =>
@@ -139,17 +160,19 @@ pub fn main() -> u8 {
             // A sign-out pressed just before quitting still has to delete the saved token.
             for job in std.mem.take(mut s.outbox) { if job is .SignOut { let _ = jobs.send(job.clone()) } }
             std.sync.Channel.close(jobs)
-            for errand in s.errands { if errand is .Speaker { .. } { run_errand(errand, orders) } }
+            for errand in s.errands { if errand is .Speaker { .. } || errand is .AllowLyrics { .. } { run_errand(errand, o.demo, home, orders) } }
             std.sync.Channel.close(orders)
             std.sync.Channel.close(wanted)
+            std.sync.Channel.close(unsung)
             serving.join_ok()
             sound.join_ok()
             art_one.join_ok()
             art_two.join_ok()
-            for errand in std.mem.take(mut s.errands) { if errand is .Keep { .. } { run_errand(errand, orders) } }
+            words.join_ok()
+            for errand in std.mem.take(mut s.errands) { if errand is .Keep { .. } { run_errand(errand, o.demo, home, orders) } }
             // A token renewed during the last job replaces the saved one, which no longer works.
             while replies.try_recv() is .Ok(reply) {
-                if reply is .Keep { client_id, refresh } { run_errand(.Keep { client_id: client_id.clone(), refresh: refresh.clone() }, orders) }
+                if reply is .Keep { client_id, refresh } { run_errand(.Keep { client_id: client_id.clone(), refresh: refresh.clone() }, o.demo, home, orders) }
             }
             code
         }
@@ -158,6 +181,7 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move replies)
         std.sync.Channel.release(move wanted)
         std.sync.Channel.release(move ready)
+        std.sync.Channel.release(move unsung)
         code
     }
 }

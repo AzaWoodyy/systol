@@ -1,0 +1,105 @@
+/// Lyrics from LRCLIB, a free library anyone may read. Spotify hands out none. Nothing here runs
+/// before the listener has said yes in the window.
+namespace systol.lyrics
+
+pub const SITE: str = "lrclib.net"
+
+/// A line, and when it starts. Lines without a clock all start at zero.
+@derive(Eq, Show)
+pub struct Line { pub at_ms: u64, pub text: str }
+
+@derive(Eq, Show)
+pub enum Sheet {
+    /// Follows the song.
+    Timed { lines: Vec<Line> }
+    /// Words only.
+    Plain { lines: Vec<Line> }
+    Missing
+    Unreachable
+}
+
+@derive(std.Json)
+priv struct WireSheet {
+    @std.Json(rename: "syncedLyrics")
+    synced: Option<str>
+    @std.Json(rename: "plainLyrics")
+    plain: Option<str>
+}
+
+priv fn encoded(s: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, s)
+    out
+}
+
+/// What is sent: the title, the first artist, the album and the length, and nothing about the account.
+pub fn address(t: systol.api.Track) -> str {
+    // LRCLIB files a song under its first artist.
+    let artist = t.artists.split(", ")[0]
+    "https://$SITE/api/get?track_name=${encoded(t.title)}&artist_name=${encoded(artist)}&album_name=${encoded(t.album)}&duration=${(t.duration_ms + 500) / 1000}"
+}
+
+/// `mm:ss.xx` in milliseconds. Some files leave the fraction out or give it three digits.
+priv fn moment(s: str) -> Option<u64> {
+    let parts = s.split(":")
+    if parts.len() != 2 { return .None }
+    let secs = parts[1].split(".")
+    if secs.len() > 2 { return .None }
+    let m = std.num.parse_u64(parts[0]) catch { _ => return .None }
+    let whole = std.num.parse_u64(secs[0]) catch { _ => return .None }
+    let part: u64 = 0
+    if secs.len() == 2 {
+        let n = std.num.parse_u64(secs[1]) catch { _ => return .None }
+        part = match secs[1].len() { 1 => n * 100, 2 => n * 10, 3 => n, _ => return .None }
+    }
+    if m > 600 || whole > 59 { return .None }
+    .Some((m * 60 + whole) * 1000 + part)
+}
+
+/// The lines of an LRC file in the order they are sung. A line sung twice has two clocks.
+pub fn timed(lrc: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for raw in lrc.split("\n") {
+        let rest = raw.trim()
+        let starts: Vec<u64> = []
+        while rest.starts_with("[") {
+            let end = rest.find("]") catch { _ => break }
+            let .Some(ms) = moment(rest[1..end]) else { break }
+            starts.push(ms)
+            rest = rest[end + 1..rest.len()].trim()
+        }
+        for ms in starts { out.push(Line { at_ms: ms, text: rest.clone() }) }
+    }
+    out.sort_by { a, b => a.at_ms.cmp(b.at_ms) }
+    out
+}
+
+pub fn read(json: str) -> Sheet fails { std.json.Bad } {
+    let w = std.json.decode<WireSheet>(json)?
+    if w.synced is .Some(lrc) {
+        let lines = timed(lrc)
+        if !lines.is_empty() { return .Timed { lines } }
+    }
+    let lines: Vec<Line> = []
+    if w.plain is .Some(text) { for l in text.trim().split("\n") { lines.push(Line { at_ms: 0, text: l.trim() }) } }
+    if lines.is_empty() || lines.len() == 1 && lines[0].text.is_empty() { .Missing } else { .Plain { lines } }
+}
+
+pub fn fetch(t: systol.api.Track) -> Sheet needs { http.Client } {
+    let resp = http.Client.execute(http.ClientRequest.get(address(t)).with_max_response_bytes(512 * 1024)) catch { _ => return .Unreachable }
+    if resp.status == 404 { return .Missing }
+    if !resp.is_ok() { return .Unreachable }
+    read(resp.text() ?? "") catch { _ => .Unreachable }
+}
+
+/// Lyrics load apart from the player's requests: LRCLIB can take seconds, and Pause must not wait.
+pub fn run(wanted: std.sync.Channel<systol.api.Track>, replies: std.sync.Channel<systol.worker.Reply>) needs { systol.mac.Bell, http.Client } {
+    loop {
+        let t = wanted.recv() catch { _ => break }
+        if wanted.is_closed() { break }
+        // A song skipped meanwhile needs no words, and LRCLIB need not hear of it.
+        if wanted.len() > 0 { continue }
+        let _ = replies.send(.Words { uri: t.uri.clone(), sheet: fetch(t) })
+        systol.mac.Bell.ring()
+    }
+}

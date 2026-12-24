@@ -1,0 +1,20 @@
+namespace systol.lyrics
+
+test "timed lines come out in the order they are sung, whatever the clock's precision" {
+    let lines = timed("[ar: Someone]\n[00:12.50] First\n[01:02.345]Third\n[00:20][00:30.1] Twice\n\n[00:15.00]\nno clock")
+    assert lines == [
+        Line { at_ms: 12_500, text: "First" }, Line { at_ms: 15_000, text: "" }, Line { at_ms: 20_000, text: "Twice" },
+        Line { at_ms: 30_100, text: "Twice" }, Line { at_ms: 62_345, text: "Third" },
+    ]
+}
+
+test "a sheet is timed, plain or missing" {
+    assert read(r#"{"syncedLyrics":"[00:01.00] a","plainLyrics":"a"}"#)? is .Timed { .. }
+    assert read(r#"{"syncedLyrics":null,"plainLyrics":"a\nb"}"#)? == .Plain { lines: [Line { at_ms: 0, text: "a" }, Line { at_ms: 0, text: "b" }] }
+    assert read(r#"{"syncedLyrics":null,"plainLyrics":null,"instrumental":true}"#)? == .Missing
+}
+
+test "LRCLIB hears the song's title, first artist, album and length, and nothing else" {
+    let t = systol.api.Track { uri: "spotify:track:secret", title: "A & B", artists: "One, Two", album: "C", duration_ms: 200_600 }
+    assert address(t) == "https://lrclib.net/api/get?track_name=A%20%26%20B&artist_name=One&album_name=C&duration=201"
+}

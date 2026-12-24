@@ -7,6 +7,16 @@ priv const TITLES: [str; 12] = [
 ]
 priv const BANDS: [str; 4] = ["Marrow & Pine", "Odile Vance", "The Tin Harbour", "Kestrel Avenue"]
 priv const RECORDS: [str; 4] = ["Small Hours", "Harbour Lights", "Weathervane", "Blue Ledger"]
+priv const LISTS: [str; 13] = [
+    "Sunday kitchen", "Long drives", "Concentration", "Rain on the window", "First coffee", "Loud and early", "Ironing",
+    "Songs my neighbour plays through the wall every single evening", "Night shift", "Été à la mer", "Slow Sundays", "Before the storm", "Basement tapes",
+]
+/// Sung over any song of the demo, a line every four seconds.
+priv const VERSE: [str; 12] = [
+    "Paper lanterns on the water", "Nobody told the river to wait", "I left the kitchen light on for you", "",
+    "Every window is a little late", "Carry the evening home in your coat", "And let the long road do the talking while the engine cools",
+    "Low tide", "Low tide", "We were never any good at goodbye", "", "So hum it, the way the wires do",
+]
 priv const INKS: [u32; 8] = [0xe4572e, 0xf3e9d2, 0x2e86ab, 0xf6c85f, 0x6b4e71, 0xf4a698, 0x3d8b6e, 0xf9f3dc]
 
 fn song(i: u64) -> systol.api.Track {
@@ -26,9 +36,9 @@ fn songs(from: u64, n: u64) -> Vec<systol.api.Track> {
 
 fn lists() -> Vec<systol.api.Collection> {
     let out: Vec<systol.api.Collection> = []
-    for name in ["Sunday kitchen", "Long drives", "Concentration", "Rain on the window", "First coffee"] {
-        out.push(systol.api.Collection { id: name.clone(), uri: "demo:list:$name", title: name.clone(), by: "You" })
-    }
+    for i in 0..LISTS.len { out.push(systol.api.Collection { id: LISTS[i].clone(), uri: "demo:list:${LISTS[i]}", title: LISTS[i].clone(), by: "You", art: "demo:${i + 4}" }) }
+    // One without a cover, as Spotify has too.
+    out.push(systol.api.Collection { id: "empty", uri: "demo:list:empty", title: "Untitled no. 4", by: "You" })
     out
 }
 
@@ -113,9 +123,9 @@ fn Stage.answer(mut g: Stage, job: systol.worker.Job) -> systol.worker.Reply {
             phone.active = g.phone
             .Devices { all: [mac, phone] }
         }
-        .Playlists { offset } => .Playlists { offset, page: systol.api.CollectionPage { items: lists() } }
         .Open { visit, source, offset } => match source {
-            .Albums => .Albums { visit, offset, page: systol.api.CollectionPage { items: records() } }
+            .Playlists => .Covers { visit, offset, page: systol.api.CollectionPage { items: lists() } }
+            .Albums => .Covers { visit, offset, page: systol.api.CollectionPage { items: records() } }
             .Search { text } => {
                 let hits: Vec<systol.api.Track> = []
                 for t in songs(0, 12) { if holds(t.title, text) || holds(t.artists, text) { hits.push(t.clone()) } }
@@ -183,6 +193,17 @@ pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<systol.wor
         let url = wanted.recv() catch { _ => break }
         let got = if systol.ink.draw(url) is .Some(im) { im } else { draw_cover(std.num.parse_u64(url.replace("demo:", "")) ?? 0) }
         let _ = ready.send(systol.worker.Art { url, image: .Some(got) })
+        systol.mac.Bell.ring()
+    }
+}
+
+pub fn run_lyrics(wanted: std.sync.Channel<systol.api.Track>, replies: std.sync.Channel<systol.worker.Reply>) needs { systol.mac.Bell } {
+    loop {
+        let t = wanted.recv() catch { _ => break }
+        let lines: Vec<systol.lyrics.Line> = []
+        // The salt song has no words, to show what that looks like.
+        if t.title != "Salt" { for i in 0..t.duration_ms / 4000 { lines.push(systol.lyrics.Line { at_ms: i * 4000 + 2000, text: VERSE[i % 12].clone() }) } }
+        let _ = replies.send(.Words { uri: t.uri, sheet: if lines.is_empty() { .Missing } else { .Timed { lines } } })
         systol.mac.Bell.ring()
     }
 }

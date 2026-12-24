@@ -1,0 +1,205 @@
+/// The printed parts every screen is made of: type, ink, buttons, covers and sliders.
+namespace systol.view
+
+priv fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+priv fn type_style(mut v: ui.View<systol.app.Msg>, size: f32, face: u8, rgb: u32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(c(rgb)) })
+}
+
+/// How many bytes of `text` fit in `width` points with `tail` behind them.
+priv fn reach(mut v: ui.View<systol.app.Msg>, text: str, tail: str, width: f32, font: ui.Font) -> u64 {
+    let lo: u64 = 0
+    let hi = text.len()
+    while lo < hi {
+        let mid = text.floor_char_boundary((lo + hi + 1) / 2)
+        if mid <= lo { break }
+        if v.measure_text("${text[0..mid]}$tail", font) <= width { lo = mid } else { hi = mid - 1 }
+    }
+    text.floor_char_boundary(lo)
+}
+
+/// `text` cut to one line of `width` points, with an ellipsis when it had to be cut.
+priv fn fit(mut v: ui.View<systol.app.Msg>, text: str, width: f32, font: ui.Font) -> str {
+    if v.measure_text(text, font) <= width { return text.clone() }
+    "${text[0..reach(mut v, text, "…", width, font)].trim()}…"
+}
+
+/// `text` in lines of `width` points. The app breaks lines itself, so it knows how tall they are.
+priv fn wrap(mut v: ui.View<systol.app.Msg>, text: str, width: f32, font: ui.Font) -> Vec<str> {
+    let out: Vec<str> = []
+    let run = ""
+    for word in text.split(" ") {
+        let next = if run.is_empty() { word.clone() } else { "$run $word" }
+        if v.measure_text(next, font) <= width { run = next; continue }
+        if !run.is_empty() { out.push(run) }
+        run = word.clone()
+        // A word wider than the line, or a language that writes without spaces.
+        while v.measure_text(run, font) > width {
+            let cut = reach(mut v, run, "", width, font)
+            if cut == 0 { break }
+            out.push(run[0..cut].clone())
+            run = run[cut..run.len()].clone()
+        }
+    }
+    out.push(run)
+    out
+}
+
+priv fn line(mut v: ui.View<systol.app.Msg>, key: str, text: str, width: f32, size: f32, face: u8, rgb: u32) {
+    let shown = fit(mut v, text, width, ui.Font.sized(size, face))
+    let st = type_style(mut v, size, face, rgb)
+    v.text(key, shown, st)
+}
+
+priv fn hash(n: u64) -> f32 {
+    let x = std.f32.sin(n.to_f32() * 12.9898) * 43758.547
+    x - std.f32.floor(x)
+}
+
+/// A patch of ink with torn top and bottom edges, as from a rubber stamp. `seed` picks the tear.
+priv fn torn(mut k: ui.canvas.Ctx, w: f32, y: f32, h: f32, tear: f32, seed: u64, rgb: u32) {
+    // Two triangles a step, and a canvas holds 128.
+    let steps = std.num.clamp((w / 6.0).to_u64(), 3, 60)
+    let ink = c(rgb)
+    let from = seed * 131
+    for i in 0..steps {
+        let (x, next_x) = (w * i.to_f32() / steps.to_f32(), w * (i + 1).to_f32() / steps.to_f32())
+        let top = ui.canvas.Pt.new(x, y + tear * hash(from + i))
+        let next_top = ui.canvas.Pt.new(next_x, y + tear * hash(from + i + 1))
+        let foot = ui.canvas.Pt.new(x, y + h - tear * hash(from + i + 71))
+        let next_foot = ui.canvas.Pt.new(next_x, y + h - tear * hash(from + i + 72))
+        // Edges shared by two triangles are sharp, or the ground would show between them.
+        k.tri_solid(top, next_top, foot, ink, ui.engine.TRI_SHARP_BC | (if i > 0 { ui.engine.TRI_SHARP_CA } else { 0 }))
+        k.tri_solid(next_top, next_foot, foot, ink, ui.engine.TRI_SHARP_CA | (if i + 1 < steps { ui.engine.TRI_SHARP_AB } else { 0 }))
+    }
+}
+
+/// A button that is only a symbol. `label` is what a screen reader says.
+priv fn symbol(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, name: str, label: str, box: f32, pt: f32, ink: u32, move msg: systol.app.Msg) {
+    let hit = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0), radius: 8.0
+        bg: .Some(c(look.ink).with_alpha(0.0)), hover_bg: .Some(c(look.ink).with_alpha(0.08)), pressed_bg: .Some(c(look.ink).with_alpha(0.16))
+    })
+    v.stack(key, ui.Box { w: .Fixed(box), h: .Fixed(box) }) { mut v =>
+        v.button_box("hit", label, .Fill, .Fill, hit, move msg)
+        v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.system_symbol("s", name, box * 0.7, pt, 2, .Color { color: c(ink) })
+        }
+    }
+}
+
+/// The two buttons that matter most are stamps. `mark` draws what is on them.
+priv fn stamp_button(mut v: ui.View<systol.app.Msg>, key: str, label: str, w: f32, h: f32, move msg: systol.app.Msg, mark: |mut ui.View<systol.app.Msg>| -> ()) {
+    // Lighter, not darker: the black words on it must stay readable.
+    let shade = c(0xffffff)
+    let hit = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0), corners: .Sharp
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(shade.with_alpha(0.16)), pressed_bg: .Some(shade.with_alpha(0.3))
+    })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.canvas_static("ink", ui.Size { w, h }) { mut k => torn(mut k, w, 0.0, h, 2.6, 5, systol.look.STAMP) }
+        v.row("press", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, 2.0) }) { mut v => v.button_box("hit", label, .Fill, .Fill, hit, move msg) }
+        v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            mark(mut v)
+        }
+    }
+}
+
+priv fn pill(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, label: str, strong: bool, move msg: systol.app.Msg) {
+    if strong {
+        let ink = type_style(mut v, 13.0, systol.look.BOLD, systol.look.BLACK)
+        let w = std.f32.ceil(v.measure_text(label, ui.Font.sized(13.0, systol.look.BOLD))) + 32.0
+        stamp_button(mut v, key, label, w, 34.0, move msg) { mut v => v.text("t", label, ink) }
+        return
+    }
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(13.0, systol.look.TEXT), radius: 8.0, pad: ui.Insets.xy(14.0, 9.0)
+        color: .Some(c(look.ink)), bg: .Some(c(look.raised)), hover_bg: .Some(ui.Color.mix_srgb(c(look.raised), c(look.ink), 0.12))
+    })
+    v.button_styled(key, label, st, move msg)
+}
+
+/// `of` is the playlist or album whose cover this is. Between its wall and its page it travels.
+priv fn cover(mut v: ui.View<systol.app.Msg>, s: systol.app.State, url: str, side: f32, radius: f32, of: Option<str> = .None) {
+    let look = systol.look.look(s.dark)
+    let id = s.cover(url)
+    // The toolkit cuts at the place of arrival, so a cover on its way has square corners, and it
+    // flies over the rest.
+    let flies = of.is_some() && of == s.flying
+    let round = if of is .Some(name) { v.spring("round:$name", if flies { 0.0 } else { radius }, ui.motion.SNAP) } else { radius }
+    let box = v.style(ui.Style {
+        radius: if flies { 0.0 } else { round }, clip_children: !flies, overlay: flies, blocks_input: false
+        bg: if id.is_none() { .Some(c(look.raised)) } else { .None }
+    })
+    v.stack("cover", ui.Box { w: .Fixed(side), h: .Fixed(side), style: box }) { mut v =>
+        v.decorative()
+        if !id.is_none() {
+            let art = v.style(ui.Style { transition: .Curve(ui.motion.REFLOW.enter), overlay: flies, blocks_input: false })
+            v.image_styled("art", ui.Size { w: side, h: side }, id, art)
+            if of is .Some(name) { v.shared("cover:$name") }
+        }
+        // Spotify has no cover for the liked songs, nor for an empty playlist.
+        if id.is_none() && url.is_empty() && side >= 100.0 {
+            let disc = s.cover(systol.ink.DISC)
+            let d = std.f32.round(side * 0.66)
+            v.row("mid", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                if !disc.is_none() { v.image("disc", ui.Size { w: d, h: d }, disc) }
+            }
+        }
+    }
+}
+
+/// A paragraph `width` points wide.
+priv fn para(mut v: ui.View<systol.app.Msg>, key: str, text: str, width: f32, size: f32, rgb: u32) {
+    let lines = wrap(mut v, text, width, ui.Font.sized(size, systol.look.TEXT))
+    let st = type_style(mut v, size, systol.look.TEXT, rgb)
+    v.col(key, ui.Box { w: .Fixed(width) }) { mut v =>
+        for i in 0..lines.len() { v.row_ix(i, ui.Box { h: .Fixed(std.f32.round(size * 1.45)) }) { mut v => v.text("t", lines[i], st) } }
+    }
+}
+
+/// A slider that fills a hatched bar `tall` points high with red ink. `pick` gets 0.0 to 1.0.
+priv fn slider(mut v: ui.View<systol.app.Msg>, s: systol.app.State, key: str, label: str, value: str, ratio: f32, width: f32, tall: f32, back: Option<systol.app.Msg>, ahead: Option<systol.app.Msg>, pick: f32 -> systol.app.Msg) {
+    let r = ui.clamp01(ratio)
+    let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()) })
+    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(20.0) }) { mut v =>
+        v.button_box("hit", label, .Fill, .Fill, hit, pick(r))
+        v.describe(0, value)
+        v.on_drag({ ev =>
+            if ev.kind is .Cancel || !(ev.rect.w > 0.0) { Option<systol.app.Msg>.None } else { Option.Some(pick(ui.clamp01((ev.x - ev.rect.x) / ev.rect.w))) }
+        })
+        if back is .Some(m) { v.on_key(.Left, ui.Mods {}, m.clone()) }
+        if ahead is .Some(m) { v.on_key(.Right, ui.Mods {}, m.clone()) }
+        v.stack("paint", ui.Box { w: .Fixed(width), h: .Fixed(20.0), pad: ui.Insets.xy(0.0, (20.0 - tall) / 2.0) }) { mut v =>
+            v.decorative()
+            texture(mut v, s, "hatch", systol.ink.HATCH, width, tall)
+            if r > 0.0 { texture(mut v, s, "ink", systol.ink.BLOOD, std.f32.round(width * r), tall) }
+        }
+        v.canvas_static("handle", ui.Size { w: width, h: 20.0 }) { mut k =>
+            let x = std.f32.round((width - 2.0) * r) + 1.0
+            k.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, 20.0), ui.canvas.StrokeStyle { width: 2.0, ink: c(systol.look.look(s.dark).ink) })
+        }
+    }
+}
+
+/// The left `w` by `h` points of one of the bar textures.
+priv fn texture(mut v: ui.View<systol.app.Msg>, s: systol.app.State, key: str, name: str, w: f32, h: f32) {
+    let cut = v.style(ui.Style { clip_children: true })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: cut }) { mut v =>
+        let id = s.cover(name)
+        if !id.is_none() { v.image("t", ui.Size { w: systol.ink.BAR_W.to_f32(), h: systol.ink.BAR_H.to_f32() }, id) }
+    }
+}
+
+/// A link out of the app.
+priv fn side_link(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, label: str, move msg: systol.app.Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 4.0)
+        color: .Some(c(look.red_ink)), hover_color: .Some(c(look.ink)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear())
+    })
+    v.button_styled(key, label, st, move msg)
+}
+

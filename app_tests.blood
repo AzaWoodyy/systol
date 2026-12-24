@@ -22,8 +22,8 @@ test "signing in loads the library, the player and the devices" {
     let s = State.start(false, "id", "r")
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .SignedIn, mut cmds)
-    assert s.account == .In && s.loading
-    assert s.outbox == [.Restore { client_id: "id", refresh: "r" }, .Playlists { offset: 0 }, .Open { visit: 1, source: .Liked, offset: 0 }, .Player { turn: 0 }, .Devices]
+    assert s.account == .In && s.lists.loading
+    assert s.outbox == [.Restore { client_id: "id", refresh: "r" }, .Open { visit: 1, source: .Playlists, offset: 0 }, .Player { turn: 0 }, .Devices]
 }
 
 test "the position moves with the clock and stops at the end of the song" {
@@ -92,27 +92,137 @@ test "a refused like goes back to what it was" {
     assert s.liked == .Some(false)
 }
 
-test "a list that did not load can be asked for again, and so can the playlists" {
+fn hung(ids: Vec<str>, next: Option<u64>) -> systol.api.CollectionPage {
+    let items: Vec<systol.api.Collection> = []
+    for id in ids { items.push(systol.api.Collection { id: id.clone(), uri: "", title: id.clone(), art: "https://i/$id" }) }
+    systol.api.CollectionPage { items, next }
+}
+
+test "a wall that did not load can be asked for again, and so can its next page" {
     let s = State.start(false, "id", "r")
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .SignedIn, mut cmds)
     receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .Some(1), unliked: .None, poll: false }, mut cmds)
-    assert s.broken && !s.loading
+    assert s.lists.broken && !s.lists.loading
     s.outbox = []
-    update(mut s, .Go { source: .Liked }, mut cmds)
-    update(mut s, .MorePlaylists, mut cmds)
-    assert !s.broken && s.outbox == [.Open { visit: 2, source: .Liked, offset: 0 }, .Playlists { offset: 0 }]
-    let page = systol.api.CollectionPage { items: [systol.api.Collection { id: "p", uri: "", title: "P" }] }
-    receive(mut s, .Playlists { offset: 0, page: page.clone() }, mut cmds)
-    receive(mut s, .Playlists { offset: 0, page }, mut cmds)
-    assert s.playlists.len() == 1
+    update(mut s, .Go { source: .Playlists }, mut cmds)
+    receive(mut s, .Covers { visit: 2, offset: 0, page: hung(["p"], .Some(50)) }, mut cmds)
+    update(mut s, .More, mut cmds)
+    update(mut s, .More, mut cmds)
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .Some(3), unliked: .None, poll: false }, mut cmds)
+    assert s.lists.broken && s.lists.items.len() == 1
+    update(mut s, .More, mut cmds)
+    assert s.outbox == [.Open { visit: 2, source: .Playlists, offset: 0 }, .Open { visit: 3, source: .Playlists, offset: 50 }, .Open { visit: 4, source: .Playlists, offset: 50 }]
+    receive(mut s, .Covers { visit: 4, offset: 50, page: hung(["q"], .None) }, mut cmds)
+    receive(mut s, .Covers { visit: 4, offset: 50, page: hung(["q"], .None) }, mut cmds)
+    assert !s.lists.broken && s.lists.items.len() == 3
+}
+
+test "going back shows the wall as it was, without a request" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    receive(mut s, .Covers { visit: 1, offset: 0, page: hung(["x", "y"], .Some(2)) }, mut cmds)
+    update(mut s, .More, mut cmds)
+    receive(mut s, .Covers { visit: 2, offset: 2, page: hung(["z"], .None) }, mut cmds)
+    update(mut s, .Go { source: .Album(s.albums.items[1].clone()) }, mut cmds)
+    s.outbox = []
+    let _ = s.art.remove("https://i/x")
+    s.covers = []
+    update(mut s, .Back, mut cmds)
+    assert s.source == .Albums && s.albums.items.len() == 3 && s.outbox.is_empty() && s.covers == ["https://i/x"]
+    // A tab asks again. The same start keeps the pages behind it, another one replaces them.
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: hung(["x", "y"], .Some(2)) }, mut cmds)
+    assert s.albums.items.len() == 3 && s.albums.next.is_none()
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: hung(["new", "x"], .Some(2)) }, mut cmds)
+    assert s.albums.items.len() == 2 && s.albums.next == .Some(2)
+}
+
+test "the island opens or closes on where the hand sends it, not on where it let go" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Grab { height: 76.0 }, mut cmds)
+    assert s.open && s.panel is .Lyrics
+    // A short but quick flick up.
+    s.now_ms = 1010
+    update(mut s, .Pull { up: 30.0 }, mut cmds)
+    s.now_ms = 1020
+    update(mut s, .Pull { up: 80.0 }, mut cmds)
+    update(mut s, .Release { most: 560.0 }, mut cmds)
+    assert s.open && s.hold.is_none()
+    // Far down, but at rest above the middle.
+    update(mut s, .Grab { height: 560.0 }, mut cmds)
+    s.now_ms = 1040
+    update(mut s, .Pull { up: 0.0 - 200.0 }, mut cmds)
+    s.now_ms = 1500
+    update(mut s, .Release { most: 560.0 }, mut cmds)
+    assert s.open
+    update(mut s, .Grab { height: 560.0 }, mut cmds)
+    s.now_ms = 1510
+    update(mut s, .Pull { up: 0.0 - 60.0 }, mut cmds)
+    update(mut s, .Release { most: 560.0 }, mut cmds)
+    assert !s.open
+}
+
+test "a panel's button opens it, moves to it and closes it" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Show { panel: .Queue }, mut cmds)
+    update(mut s, .Show { panel: .Devices }, mut cmds)
+    assert s.open && s.panel is .Devices && s.outbox == [.Queue, .Devices]
+    update(mut s, .Show { panel: .Devices }, mut cmds)
+    // The panel stays drawn while the island closes over it.
+    assert !s.open && s.panel is .Devices
+}
+
+test "no song goes to LRCLIB before the listener agrees, nor while the lyrics are closed" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Tap, mut cmds)
+    assert s.open && s.unsung.is_empty() && s.words is .Unasked
+    update(mut s, .AllowLyrics, mut cmds)
+    assert s.unsung == [tune("a")] && s.errands == [.AllowLyrics { on: true }]
+    update(mut s, .Close, mut cmds)
+    s.queue = [tune("b"), tune("c")]
+    update(mut s, .Next, mut cmds)
+    assert s.unsung.len() == 1
+    update(mut s, .Show { panel: .Lyrics }, mut cmds)
+    assert s.unsung.len() == 2 && s.unsung[1].title == "b"
+    // The answer for the song before is late.
+    receive(mut s, .Words { uri: "spotify:track:a", sheet: .Missing }, mut cmds)
+    assert s.words is .Loading
+    update(mut s, .ForbidLyrics, mut cmds)
+    receive(mut s, .Words { uri: "spotify:track:b", sheet: .Missing }, mut cmds)
+    update(mut s, .Next, mut cmds)
+    assert s.words is .Unasked && s.unsung.len() == 2
+}
+
+test "open lyrics follow the song, wake the window for each line, and wait while the listener reads" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.lyrics_on = true
+    update(mut s, .Tap, mut cmds)
+    receive(mut s, .Words { uri: "spotify:track:a", sheet: .Timed { lines: [systol.lyrics.Line { at_ms: 400, text: "one" }, systol.lyrics.Line { at_ms: 900, text: "two" }] } }, mut cmds)
+    assert s.line().is_none() && s.rest_ms() == .Some(400)
+    s.now_ms += 400
+    assert s.line() == .Some(0) && s.rest_ms() == .Some(500)
+    s.now_ms += 500
+    assert s.line() == .Some(1) && s.rest_ms() == .Some(1000)
+    update(mut s, .ReadAt { to: 0.0 }, mut cmds)
+    update(mut s, .ReadAt { to: 0.5 }, mut cmds)
+    update(mut s, .Follow { turn: 1 }, mut cmds)
+    assert s.reading == .Some(0.5)
+    update(mut s, .Follow { turn: 2 }, mut cmds)
+    assert s.reading.is_none()
 }
 
 test "without a device the device list opens, and a rate limit pauses polling" {
     let s = ready(playing("a", 0))
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .Failed { fault: .NoDevice, visit: .None, unliked: .None, poll: false }, mut cmds)
-    assert s.panel == .Devices && s.outbox == [.Devices]
+    assert s.open && s.panel == .Devices && s.outbox == [.Devices]
     receive(mut s, .Failed { fault: .RateLimited { secs: 30 }, visit: .None, unliked: .None, poll: false }, mut cmds)
     s.outbox = []
     s.now_ms = 30_000

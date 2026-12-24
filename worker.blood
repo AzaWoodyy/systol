@@ -4,8 +4,9 @@ namespace systol.worker
 
 @derive(Eq, Show)
 pub enum Source {
-    Liked
+    Playlists
     Albums
+    Liked
     Playlist(systol.api.Collection)
     Album(systol.api.Collection)
     Search { text: str }
@@ -39,7 +40,6 @@ pub enum Job {
     Player { turn: u64 }
     Queue
     Devices
-    Playlists { offset: u64 }
     Open { visit: u64, source: Source, offset: u64 }
     Do { command: Command }
     /// The device that plays from now on when Spotify says that none is active.
@@ -57,14 +57,16 @@ pub enum Reply {
     Player { turn: u64, player: Option<systol.api.Player> }
     Queue { tracks: Vec<systol.api.Track> }
     Devices { all: Vec<systol.api.Device> }
-    Playlists { offset: u64, page: systol.api.CollectionPage }
     Tracks { visit: u64, offset: u64, page: systol.api.TrackPage }
-    Albums { visit: u64, offset: u64, page: systol.api.CollectionPage }
+    /// Playlists or albums.
+    Covers { visit: u64, offset: u64, page: systol.api.CollectionPage }
     Done
     Liked { uri: str, on: bool }
     Failed { fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool }
     /// Sent by [[systol.speaker.run]], so no `.Finished` follows it.
     Speaker { news: systol.speaker.News }
+    /// Sent by [[systol.lyrics.run]], so no `.Finished` follows it either.
+    Words { uri: str, sheet: systol.lyrics.Sheet }
     Finished
 }
 
@@ -107,6 +109,7 @@ pub fn aimed(path: str, device: str) -> str { "$path${if path.contains("?") { "&
 pub fn Source.path(s: Source, offset: u64) -> str {
     let window = "limit=${systol.api.PAGE}&offset=$offset"
     match s {
+        .Playlists => "/me/playlists?$window"
         .Liked => "/me/tracks?$window"
         .Albums => "/me/albums?$window"
         .Playlist(c) => "/playlists/${encoded(c.id)}/items?$window&additional_types=track,episode"
@@ -119,9 +122,8 @@ priv fn open(mut s: systol.session.Session, visit: u64, source: Source, offset: 
     needs { http.Client, std.sys.Clock } fails { systol.session.Fault }
 {
     let text = s.call(.Get, source.path(offset))?
-    if source is .Albums {
-        return .Albums { visit, offset, page: systol.api.saved_albums(text) catch { _ => fail garbled() } }
-    }
+    if source is .Playlists { return .Covers { visit, offset, page: systol.api.playlists(text) catch { _ => fail garbled() } } }
+    if source is .Albums { return .Covers { visit, offset, page: systol.api.saved_albums(text) catch { _ => fail garbled() } } }
     let page = match source {
         .Album(c) => systol.api.album_tracks(text, c) catch { _ => fail garbled() }
         .Search { .. } => systol.api.search_tracks(text) catch { _ => fail garbled() }
@@ -176,10 +178,6 @@ priv fn answer(mut s: systol.session.Session, mut fallback: str, job: Job, jobs:
         .Devices => {
             let text = s.call(.Get, "/me/player/devices")?
             .Devices { all: systol.api.devices(text) catch { _ => fail garbled() } }
-        }
-        .Playlists { offset } => {
-            let text = s.call(.Get, "/me/playlists?limit=${systol.api.PAGE}&offset=$offset")?
-            .Playlists { offset, page: systol.api.playlists(text) catch { _ => fail garbled() } }
         }
         .Open { visit, source, offset } => open(mut s, visit, source, offset)?
         .Do { command } => {
