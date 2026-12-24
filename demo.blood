@@ -181,8 +181,8 @@ pub fn draw_cover(n: u64) -> image.Image {
 pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<sillon.worker.Art>) needs { sillon.mac.Bell } {
     loop {
         let url = wanted.recv() catch { _ => break }
-        let n = std.num.parse_u64(url.replace("demo:", "")) ?? 0
-        let _ = ready.send(sillon.worker.Art { url, image: .Some(draw_cover(n)) })
+        let got = if sillon.ink.draw(url) is .Some(im) { im } else { draw_cover(std.num.parse_u64(url.replace("demo:", "")) ?? 0) }
+        let _ = ready.send(sillon.worker.Art { url, image: .Some(got) })
         sillon.mac.Bell.ring()
     }
 }

@@ -6,6 +6,8 @@ pub extern service MacSys {
     fn is_dark() -> i32 = "sillon_is_dark"
     /// Whether nothing of the window can be seen: hidden, minimized, covered or on another desktop.
     fn is_hidden() -> i32 = "sillon_is_hidden"
+    /// Makes the app's own fonts known by name, and says how many macOS took.
+    fn add_fonts() -> i32 = "sillon_add_fonts"
     /// Opens the pipe that wakes the window, and has macOS write to it when either answer above changes.
     fn watch() -> i32 = "sillon_watch"
     /// Empties the pipe. Call it before reading the messages.

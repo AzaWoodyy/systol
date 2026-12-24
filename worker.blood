@@ -240,7 +240,7 @@ pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<Art>) need
         let url = wanted.recv() catch { _ => break }
         // The window is gone, and what is left in the channel would only delay the exit.
         if wanted.is_closed() { break }
-        let got = fetch_art(url)
+        let got = if sillon.ink.draw(url) is .Some(im) { Option.Some(im) } else { fetch_art(url) }
         let _ = ready.send(Art { url, image: move got })
         sillon.mac.Bell.ring()
     }

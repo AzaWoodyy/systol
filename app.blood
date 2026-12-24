@@ -139,6 +139,7 @@ priv const PICK_FIRST: str = "Pick a song to start."
 pub fn State.start(demo: bool, client_id: str, refresh: str) -> State {
     let s = State { demo, client_id: client_id.clone() }
     s.ask(.Restore { client_id: client_id.clone(), refresh: refresh.clone() })
+    for name in sillon.ink.ALL { want_cover(mut s, name) }
     s
 }
 
@@ -214,6 +215,7 @@ pub fn State.drop_covers(mut s: State, keep: u64) -> Vec<ui.ImageId> {
     let out: Vec<ui.ImageId> = []
     if s.art.len() <= keep { return out }
     let shown: Set<str> = Set.new()
+    for name in sillon.ink.ALL { let _ = shown.insert(name.clone()) }
     for t in s.tracks { let _ = shown.insert(t.art_small.clone()) }
     for t in s.queue { let _ = shown.insert(t.art_small.clone()) }
     for c in s.albums { let _ = shown.insert(c.art.clone()) }

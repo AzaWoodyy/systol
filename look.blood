@@ -1,41 +1,43 @@
-/// The colors: T3 Code's stock theme, light and dark, resolved from its stylesheet.
+/// The look of blood-lang.org: its red ink, its near-black, and its fonts. The site has no light
+/// version, so LIGHT prints the same ink on paper.
 namespace sillon.look
+
+/// The four fonts in `fonts/`. Only TEXT and BOLD have accented letters: names from Spotify use those.
+pub const TEXT: u8 = ui.FACE_USER
+pub const BOLD: u8 = ui.FACE_USER + 1
+/// Capitals only, for the app's own headings.
+pub const HEAD: u8 = ui.FACE_USER + 2
+pub const WORDMARK: u8 = ui.FACE_USER + 3
+pub const FONTS: [(u8, str); 4] = [
+    (TEXT, "OpenMonoKinky-Regular"), (BOLD, "OpenMono-Bold"), (HEAD, "OpenMono-CondensedMedium"), (WORDMARK, "Anton-Regular"),
+]
 
 @derive(Copy)
 pub struct Look {
     pub ground: u32
-    pub pane: u32
-    /// Buttons, the row under the pointer and the row that plays.
+    /// Buttons, fields and the row under the pointer.
     pub raised: u32
-    /// The open list in the library.
-    pub active: u32
     pub line: u32
-    /// Slider tracks and field borders, which need more contrast than a plain line.
+    /// Field borders and the rule under a closed tab, which need more contrast than a plain line.
     pub track: u32
     pub ink: u32
     pub muted: u32
-    pub accent: u32
-    pub on_accent: u32
-    /// The accent as text on `ground` or `pane`.
-    pub accent_ink: u32
-    pub like: u32
-    /// The record is dark in both.
-    pub wax: u32
-    pub groove: u32
-    pub lit: u32
+    /// Red as text on `ground` or `raised`.
+    pub red_ink: u32
 }
 
-/// `muted` is two steps darker than T3 Code's #71717b, to stay readable (4.5:1) on `raised`.
+/// Red for shapes.
+pub const RED: u32 = 0xdc1f3a
+/// Red behind BLACK text. RED itself is too dark for that (4.1:1).
+pub const STAMP: u32 = 0xe8324c
+pub const BLACK: u32 = 0x0a0a0a
+
 priv const LIGHT: Look = Look {
-    ground: 0xfcfcfc, pane: 0xfafafa, raised: 0xf4f4f5, active: 0xffffff, line: 0xe4e4e7, track: 0xd4d4d8
-    ink: 0x18181b, muted: 0x6f6f79, accent: 0x1b4ed8, on_accent: 0xffffff, accent_ink: 0x1b4ed8, like: 0xfb414a
-    wax: 0x18181b, groove: 0x3f3f46, lit: 0x50a2ff
+    ground: 0xf6f3ee, raised: 0xebe6de, line: 0xddd7cd, track: 0x8a8378, ink: 0x141210, muted: 0x625d56, red_ink: 0xbd1730
 }
 
 priv const DARK: Look = Look {
-    ground: 0x000000, pane: 0x000000, raised: 0x1b1b1b, active: 0x1b1b1b, line: 0x141414, track: 0x2e2e2e
-    ink: 0xf1f3f7, muted: 0xa3a3a3, accent: 0x346bf1, on_accent: 0xffffff, accent_ink: 0x50a2ff, like: 0xfb414a
-    wax: 0x111111, groove: 0x2e2e2e, lit: 0x50a2ff
+    ground: 0x0a0a0a, raised: 0x181614, line: 0x262626, track: 0x666666, ink: 0xf2f2f2, muted: 0xa2a2a2, red_ink: 0xf4475f
 }
 
 pub fn look(dark: bool) -> Look { if dark { DARK } else { LIGHT } }

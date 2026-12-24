@@ -1,12 +1,52 @@
 // What the toolkit does not offer on macOS: the light or dark setting, whether the window can be seen,
-// how many images it keeps, and a pipe that any thread writes to when the window has something to do.
+// how many images it keeps, fonts that travel inside the program, and a pipe that any thread writes to
+// when the window has something to do.
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreText/CoreText.h>
 #include <fcntl.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <unistd.h>
+
+static const uint8_t font_wordmark[] = {
+#embed "fonts/anton.woff2"
+};
+// Its line gap is folded into the ascent and descent. The toolkit counts a gap once and CoreText twice,
+// which loses the last line of a paragraph.
+static const uint8_t font_text[] = {
+#embed "fonts/openmono-kinky-400-no-gap.woff2"
+};
+static const uint8_t font_bold[] = {
+#embed "fonts/openmono-brand-700.woff2"
+};
+static const uint8_t font_head[] = {
+#embed "fonts/openmono-cond-500.woff2"
+};
+
+// Makes the fonts known by name to this process only. Returns how many macOS took.
+int32_t sillon_add_fonts(void) {
+    const struct { const uint8_t *bytes; CFIndex len; } fonts[] = {
+        {font_wordmark, sizeof font_wordmark}, {font_text, sizeof font_text},
+        {font_bold, sizeof font_bold}, {font_head, sizeof font_head},
+    };
+    int32_t taken = 0;
+    for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++) {
+        CFDataRef data = CFDataCreateWithBytesNoCopy(NULL, fonts[i].bytes, fonts[i].len, kCFAllocatorNull);
+        CGDataProviderRef from = data ? CGDataProviderCreateWithCFData(data) : NULL;
+        CGFontRef font = from ? CGFontCreateWithDataProvider(from) : NULL;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        // Its replacement takes descriptors, and those made from memory cannot be registered.
+        if (font && CTFontManagerRegisterGraphicsFont(font, NULL)) taken++;
+#pragma clang diagnostic pop
+        if (font) CFRelease(font);
+        if (from) CFRelease(from);
+        if (data) CFRelease(data);
+    }
+    return taken;
+}
 
 static int ends[2] = {-1, -1};
 static atomic_int hidden;

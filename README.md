@@ -4,7 +4,7 @@ An unofficial macOS client for Spotify, written in [Blood](https://github.com/an
 
 It shows your liked songs, saved albums and playlists, searches songs, and controls playback: play, seek, volume, shuffle, repeat, queue, likes and the device that plays. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
 
-The colors are those of T3 Code's stock theme. They follow the light or dark setting of macOS, also while Sillon runs.
+The look is that of [blood-lang.org](https://blood-lang.org): its red ink, its near-black, its dotted textures and its fonts. It follows the light or dark setting of macOS, also while Sillon runs. The site is only dark, so the light version is ours.
 
 ## Try it without an account
 
@@ -59,8 +59,10 @@ Soloist runs only while Sillon is open. A build works for 90 days, and Sillon th
 | `speaker.blood` | Soloist: its download, its key, and its start and stop |
 | `app.blood` | The state and how each message changes it, with no I/O |
 | `view.blood` | The window |
-| `look.blood` | The light and dark colors |
-| `mac.blood`, `mac.c` | What macOS tells the app: light or dark, window in view or not. Also the pipe that wakes the window |
+| `look.blood` | The colors, light and dark, and the fonts |
+| `ink.blood` | The dotted ink, the hatching and the record, drawn once |
+| `fonts/` | OpenMono and Anton, under the SIL Open Font License. They are built into the program. `openmono-kinky-400-no-gap.woff2` is the site's file with its line gap folded into the ascent and descent |
+| `mac.blood`, `mac.c` | What macOS tells the app: light or dark, window in view or not. Also the fonts, and the pipe that wakes the window |
 | `demo.blood` | The invented catalogue and player |
 | `main.blood` | Threads, window, keychain |
 

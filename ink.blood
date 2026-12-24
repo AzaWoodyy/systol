@@ -1,0 +1,95 @@
+/// The printed textures of blood-lang.org, held still: dotted red ink, the hatching under it and a
+/// record in halftone. Each is drawn once, off the window's thread, and then shown like a cover.
+namespace sillon.ink
+
+pub const BLOOD: str = "ink:blood"
+pub const HATCH: str = "ink:hatch"
+pub const DISC: str = "ink:disc"
+pub const ALL: [str; 3] = [BLOOD, HATCH, DISC]
+
+/// In points. The images have two pixels a point, and each dot is a point wide.
+pub const BAR_W: u64 = 284
+pub const BAR_H: u64 = 16
+pub const DISC_W: u64 = 196
+
+priv fn fract(x: f32) -> f32 { x - std.f32.floor(x) }
+
+priv fn hash(x: f32, y: f32) -> f32 {
+    let a = fract(x * 123.34)
+    let b = fract(y * 456.21)
+    let d = a * (a + 45.32) + b * (b + 45.32)
+    fract((a + d) * (b + d))
+}
+
+priv fn noise(x: f32, y: f32) -> f32 {
+    let (a, b) = (std.f32.floor(x), std.f32.floor(y))
+    let (f, g) = (x - a, y - b)
+    let u = f * f * (3.0 - 2.0 * f)
+    let v = g * g * (3.0 - 2.0 * g)
+    let top = hash(a, b) + (hash(a + 1.0, b) - hash(a, b)) * u
+    let low = hash(a, b + 1.0) + (hash(a + 1.0, b + 1.0) - hash(a, b + 1.0)) * u
+    top + (low - top) * v
+}
+
+priv fn cloud(x: f32, y: f32) -> f32 {
+    let sum: f32 = 0.0
+    let at_x = x
+    let at_y = y
+    let weight: f32 = 0.5
+    for _ in 0..4u64 {
+        sum += weight * noise(at_x, at_y)
+        let turned = (0.8 * at_x - 0.6 * at_y) * 2.03 + 11.7
+        at_y = (0.6 * at_x + 0.8 * at_y) * 2.03 + 11.7
+        at_x = turned
+        weight *= 0.5
+    }
+    sum
+}
+
+/// How much ink lies at a point: slow pools, like light through water.
+priv fn pool(x: f32, y: f32) -> f32 {
+    let (a, b) = (x / 30.0 + 18.6, y / 14.0 + 10.2)
+    let w = std.f32.sin(a * 2.1 + cloud(a, b) * 3.6) * std.f32.sin(b * 2.8 + cloud(a * 1.2, b * 1.2) * 3.0)
+    0.5 + 0.5 * w
+}
+
+/// The level a dot must pass to be printed, spread evenly so that no pattern shows.
+priv fn level(x: u64, y: u64) -> f32 { fract(52.982918 * fract(0.06711056 * x.to_f32() + 0.00583715 * y.to_f32())) }
+
+/// `None` for a name that is not one of `ALL`.
+pub fn draw(name: str) -> Option<image.Image> {
+    let (w, h) = if name == DISC { (DISC_W, DISC_W) } else if name == BLOOD || name == HATCH { (BAR_W, BAR_H) } else { return .None }
+    let pixels: Vec<u8> = Vec.with_capacity(w * h * 16)
+    for y in 0..h * 2 {
+        for x in 0..w * 2 {
+            let (rgb, alpha): (u32, u64) = if name == DISC { record(x, y) }
+                else if name == BLOOD { (sillon.look.RED, if 0.5 + 0.6 * pool((x / 2).to_f32(), (y / 2).to_f32()) >= level(x / 2, y / 2) { 255 } else { 0 }) }
+                // Grey at half strength reads on near-black and on paper.
+                else { (0x808080, if (x + y) % 12 < 2 { 120 } else { 0 }) }
+            pixels.push((rgb >> 16 & 255).to_u8())
+            pixels.push((rgb >> 8 & 255).to_u8())
+            pixels.push((rgb & 255).to_u8())
+            pixels.push(alpha.to_u8())
+        }
+    }
+    .Some(image.Image { w: (w * 2).to_u32(), h: (h * 2).to_u32(), pixels })
+}
+
+/// A black record with two sheens of light, its grooves and a red label.
+priv fn record(x: u64, y: u64) -> (u32, u64) {
+    let edge = DISC_W.to_f32() / 2.0
+    let fine_x = (x.to_f32() + 0.5) / 2.0 - edge
+    let fine_y = (y.to_f32() + 0.5) / 2.0 - edge
+    let far = std.f32.sqrt(fine_x * fine_x + fine_y * fine_y)
+    if far > edge { return (0, 0) }
+    // The outermost ring stays clear: the song's progress is drawn on it.
+    if far > edge - 9.0 { return (0x161616, 255) }
+    let (dx, dy) = ((x / 2).to_f32() + 0.5 - edge, (y / 2).to_f32() + 0.5 - edge)
+    let r = std.f32.sqrt(dx * dx + dy * dy)
+    if r < 34.0 { return (if r < 32.0 && 0.62 + 0.4 * pool(dx + 98.0, dy + 98.0) >= level(x / 2, y / 2) { sillon.look.RED } else { 0x161616 }, 255) }
+    let turn = (dx * 0.5 - dy * 0.86) / r
+    let sheen = turn * turn * turn * turn
+    let groove = 0.55 + 0.45 * std.f32.sin(r * 1.55)
+    let lit = 0.05 + 0.85 * sheen * groove
+    (if lit >= level(x / 2, y / 2) { 0xd8d8d8 } else { 0x161616 }, 255)
+}

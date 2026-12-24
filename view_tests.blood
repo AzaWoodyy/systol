@@ -1,0 +1,37 @@
+namespace sillon.view_tests
+
+fn on(mut s: sillon.app.State, move msg: sillon.app.Msg, move cmds: ui.Cmds<sillon.app.Msg>) -> ui.Cmds<sillon.app.Msg> {
+    sillon.app.update(mut s, msg, mut cmds)
+    cmds
+}
+
+fn press(mut w: ui.Scene<sillon.app.Msg>, mut s: sillon.app.State, id: ui.Id, across: f32) {
+    let r = w.rect_of(id) ?? ui.Rect.zero()
+    assert r.w > 0.0
+    let (x, y) = (r.x + r.w * across, r.y + r.h / 2.0)
+    w.input_with(mut s, .Down { x, y }, sillon.view.draw, on)
+    w.input_with(mut s, .Up { x, y }, sillon.view.draw, on)
+}
+
+test "the ink painted over a control leaves it clickable" {
+    let song = sillon.api.Track { uri: "spotify:track:a", title: "A", duration_ms: 200_000 }
+    let device = sillon.api.Device { id: "d", name: "D", active: true, volume: .Some(20) }
+    let s = sillon.app.State { account: .In, now_ms: 1000, player_at_ms: 1000, player: .Some(sillon.api.Player { track: .Some(song), playing: true, device: .Some(device) }) }
+    for name in sillon.ink.ALL { s.art.insert(name.clone(), ui.ImageId { raw: 1 }) }
+    let w = ui.Scene.open<sillon.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, sillon.view.draw)
+    let deck = ui.key("root").child("body").child("deck")
+    press(mut w, mut s, deck.child("keys").child("play").child("press").child("hit"), 0.5)
+    assert !s.playing()
+    press(mut w, mut s, deck.child("seek").child("bar").child("hit"), 0.5)
+    assert s.progress() == 100_000
+    press(mut w, mut s, deck.child("volume").child("bar").child("hit"), 0.5)
+    assert s.volume_now() == .Some(50)
+    press(mut w, mut s, deck.child("tabs").child("devices").child("hit"), 0.5)
+    assert s.panel is .Devices
+}
+
+test "a cover's address is not taken for a texture" {
+    assert sillon.ink.draw(sillon.ink.DISC).is_some() && sillon.ink.draw("https://i/x").is_none()
+}

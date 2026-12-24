@@ -145,9 +145,10 @@ test "covers off screen are let go, and those still loading are kept" {
     s.art.insert("https://i/x", ui.ImageId { raw: 1 })
     s.art.insert("https://i/gone", ui.ImageId { raw: 2 })
     s.art.insert("https://i/loading", ui.ImageId.none())
+    s.art.insert(sillon.ink.DISC.clone(), ui.ImageId { raw: 3 })
     assert s.drop_covers(10).is_empty()
     assert s.drop_covers(1) == [ui.ImageId { raw: 2 }]
-    assert s.art.contains("https://i/x") && s.art.contains("https://i/loading") && !s.art.contains("https://i/gone")
+    assert s.art.contains("https://i/x") && s.art.contains("https://i/loading") && !s.art.contains("https://i/gone") && s.art.contains(sillon.ink.DISC)
 }
 
 test "client ids and links are checked before they are used" {

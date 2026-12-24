@@ -108,7 +108,7 @@ priv fn read_head(fd: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
 }
 
 priv fn answer(fd: std.os.Fd, status: str, text: str) needs { std.sys.Net } {
-    let page = "<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'><title>Sillon</title><body style='font:18px system-ui;background:light-dark(#fcfcfc,#000);color:light-dark(#18181b,#f1f3f7);display:grid;place-items:center;height:100vh;margin:0'><p>$text"
+    let page = "<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'><title>Sillon</title><body style='font:16px ui-monospace,monospace;background:light-dark(#f6f3ee,#0a0a0a);color:light-dark(#141210,#f2f2f2);display:grid;place-items:center;height:100vh;margin:0'><p>$text"
     let _ = try std.sys.Net.send(fd, "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nConnection: close\r\n\r\n$page")
 }
 

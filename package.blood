@@ -13,8 +13,8 @@ Package {
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     ffi: Ffi {
-        symbols: ["sillon_is_dark", "sillon_is_hidden", "sillon_watch", "sillon_ring", "sillon_woken"]
-        macos: Link { c_sources: ["mac.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"], frameworks: ["CoreFoundation"] }
+        symbols: ["sillon_add_fonts", "sillon_is_dark", "sillon_is_hidden", "sillon_watch", "sillon_ring", "sillon_woken"]
+        macos: Link { c_sources: ["mac.c"], c_flags: ["-std=c23", "-Wall", "-Wextra"], frameworks: ["CoreFoundation", "CoreGraphics", "CoreText"] }
     }
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

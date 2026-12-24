@@ -95,7 +95,8 @@ pub fn main() -> u8 {
             let art_one = fork { serve_art(o.demo, wanted, ready) }
             let art_two = fork { serve_art(o.demo, wanted, ready) }
             let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
-            r.font(sillon.view.DISPLAY, "Futura")
+            if mac.MacSys.add_fonts() < look.FONTS.len().to_i32() { std.sys.Stdio.eprintln("sillon: macOS refused one of the app's fonts") }
+            for (face, name) in look.FONTS { r.font(face, name) }
             // The keychain answers on this thread only, so its values travel with the messages.
             let s = if o.demo { app.State.start(true, "", "") } else { app.State.start(false, recall("client_id"), recall("refresh_token")) }
             s.dark = mac.MacSys.is_dark() != 0
