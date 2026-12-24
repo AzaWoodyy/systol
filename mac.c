@@ -32,21 +32,26 @@ void sillon_woken(void) {
 }
 
 // Two window-sized images instead of the toolkit's three. The third only helps a window that draws without pause.
-static void keep_two_images(id view) {
+// Returns whether the view holds such images: menus and other windows that macOS adds do not.
+static int keep_two_images(id view) {
+    int ours = 0;
     id layer = ((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("layer"));
-    if (layer && ((BOOL (*)(id, SEL, Class))objc_msgSend)(layer, sel_registerName("isKindOfClass:"), objc_getClass("CAMetalLayer")))
+    if (layer && ((BOOL (*)(id, SEL, Class))objc_msgSend)(layer, sel_registerName("isKindOfClass:"), objc_getClass("CAMetalLayer"))) {
         ((void (*)(id, SEL, unsigned long))objc_msgSend)(layer, sel_registerName("setMaximumDrawableCount:"), 2);
+        ours = 1;
+    }
     CFArrayRef inside = (CFArrayRef)((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("subviews"));
-    for (CFIndex i = 0; inside && i < CFArrayGetCount(inside); i++) keep_two_images((id)CFArrayGetValueAtIndex(inside, i));
+    for (CFIndex i = 0; inside && i < CFArrayGetCount(inside); i++) ours |= keep_two_images((id)CFArrayGetValueAtIndex(inside, i));
+    return ours;
 }
 
 static void changed(CFNotificationCenterRef from, void *self, CFNotificationName name, const void *window, CFDictionaryRef info) {
     (void)from; (void)name; (void)info;
     if (self) {
+        if (!keep_two_images(((id (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("contentView")))) return;
         const unsigned long visible = 1ul << 1; // NSWindowOcclusionStateVisible
         unsigned long state = ((unsigned long (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("occlusionState"));
         atomic_store(&hidden, !(state & visible));
-        keep_two_images(((id (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("contentView")));
     }
     sillon_ring();
 }

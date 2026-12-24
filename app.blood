@@ -151,9 +151,11 @@ pub fn State.ask(mut s: State, move job: sillon.worker.Job) {
 priv fn State.poll_due_ms(s: State) -> Option<u64> {
     if s.polling { return .None }
     if !s.hidden { return .Some(s.poll_at_ms) }
-    if !s.playing() { return .None }
-    let left = if s.track() is .Some(t) { t.duration_ms.saturating_sub(s.progress()) } else { 0 }
-    .Some(std.num.max(s.poll_at_ms, s.now_ms + left + AFTER_SONG_MS))
+    let .Some(p) = s.player else { return .None }
+    if !p.playing { return .None }
+    let left = if p.track is .Some(t) { t.duration_ms.saturating_sub(p.progress_ms) } else { 0 }
+    // Counted from the last news of the player: counted from now, a song that is over would never be due.
+    .Some(std.num.max(s.poll_at_ms, s.player_at_ms + left + AFTER_SONG_MS))
 }
 
 /// After “Not now”, only the list of devices looks for the player.
