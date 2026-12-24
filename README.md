@@ -16,13 +16,21 @@ blood build --dev -o ./systol
 
 The demo has invented songs and a pretend player. It uses no network.
 
+## Install it
+
+```sh
+./install.sh
+```
+
+It builds Systol and puts it in the Applications folder, where Spotlight and Raycast find it. Run it again after a change, then quit and reopen Systol.
+
 ## Connect your account
 
 You need Spotify Premium, and an app of your own in Spotify's dashboard:
 
 1. Create an app at https://developer.spotify.com/dashboard.
 2. Add the redirect address `http://127.0.0.1:43117/callback`.
-3. Run `./systol`, paste the app's client ID and choose **Connect to Spotify**.
+3. Open Systol, paste the app's client ID and choose **Connect to Spotify**.
 
 There is no client secret to copy: the sign-in uses PKCE. The client ID and the refresh token go to the macOS keychain, under `systol`. **Sign out** deletes the token from this Mac. To withdraw access altogether, remove the app on your Spotify account page.
 
@@ -76,5 +84,6 @@ Spotify hands out no lyrics to other apps. Systol can look for them on [LRCLIB](
 | `mac.blood`, `mac.c` | What macOS tells the app: light or dark, window in view or not, full screen or not. Also the fonts, the pipe that wakes the window, moving it by its bar, and the pointer under see-through windows of other apps |
 | `demo.blood` | The invented catalogue and player |
 | `main.blood` | Threads, window, keychain |
+| `install.sh`, `systol.icns` | The app in the Applications folder, and its icon |
 
 Systol is not made or endorsed by Spotify.
