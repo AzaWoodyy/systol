@@ -39,9 +39,11 @@ pub enum Speaker {
 priv const FETCH: str = r#"set -eu
 umask 077
 mkdir -p "$1/bin"
+# A download killed half way leaves its folder behind. One that still runs is younger than this.
+find "$1/bin" -maxdepth 1 -name 'new.*' -mmin +10 -exec rm -rf {} + || :
 new=$(mktemp -d "$1/bin/new.XXXXXX")
 trap 'rm -rf "$new"' EXIT
-curl -fsSL --proto '=https' --max-time 180 -o "$new/soloist.tgz" "$2"
+curl -fsSL --proto '=https' --proto-redir '=https' --max-time 180 -o "$new/soloist.tgz" "$2"
 tar -xzf "$new/soloist.tgz" -C "$new" soloist
 codesign --verify --strict -R '=anchor apple generic and certificate leaf[subject.OU] = "2FNC3A47ZF"' "$new/soloist"
 mv -f "$new/soloist" "$1/bin/soloist"
