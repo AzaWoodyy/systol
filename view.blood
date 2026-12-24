@@ -11,7 +11,7 @@ priv const UNDER: f32 = 130.0
 priv const CARD_W: f32 = 190.0
 priv const CARD_GAP: f32 = 18.0
 /// From one row of covers to the next, without the cover: its two lines of text and the gaps.
-pub const CARD_FOOT: f32 = 74.0
+pub const CARD_FOOT: f32 = 72.0
 priv const HERO: f32 = 300.0
 pub const ROW_H: f32 = 54.0
 /// Wide enough for 59:59. A longer song takes the room it needs.
