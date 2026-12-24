@@ -1,8 +1,8 @@
 /// Systol, an unofficial desktop client for Spotify. This file wires the window to its workers.
 namespace systol
 
-/// How long a quit waits for the request to Spotify that is in flight, in case it renews the sign-in.
-priv const LAST_WORDS_NS: u64 = 1_000_000_000
+/// How long what was pressed just before quitting may take.
+priv const LEAVE_MS: u64 = 3_000
 
 priv struct Options { demo: bool = false, shot: Option<str> = .None }
 
@@ -132,13 +132,12 @@ pub fn main() -> u8 {
         let home = std.os.env("HOME") ?? ""
         let orders = std.sync.Channel.new<speaker.Order>(0)
         let unsung = std.sync.Channel.new<api.Track>(0)
-        let served = std.sync.Channel.new<bool>(0)
         // Before the threads, which write to it.
         let wakes = mac.MacSys.watch()
         let code: u8 = scope {
-            let serving = fork { serve(o.demo, session, jobs, replies); let _ = served.send(true) }
-            let looking = fork { serve(o.demo, session, looks, replies); let _ = served.send(true) }
-            let pressing = fork { serve(o.demo, session, presses, replies); let _ = served.send(true) }
+            let serving = fork { serve(o.demo, session, jobs, replies) }
+            let looking = fork { serve(o.demo, session, looks, replies) }
+            let pressing = fork { serve(o.demo, session, presses, replies) }
             let sound = fork { serve_speaker(o.demo, home, orders, replies) }
             // They mostly wait for the network, and a wall shows some thirty covers at once.
             let art_one = fork { serve_art(o.demo, wanted, ready) }
@@ -207,31 +206,38 @@ pub fn main() -> u8 {
                 }
             }
             r.close()
-            // A sign-out pressed just before quitting still has to delete the saved token.
-            for job in std.mem.take(mut s.outbox) { if job is .SignOut { let _ = jobs.send(job.clone()) } }
+            // What was pressed just before quitting still counts, and a sign-out has to delete the saved token.
+            for job in std.mem.take(mut s.outbox) { if job.lane() is .Presses { let _ = if o.demo { jobs.send(job.clone()) } else { presses.send(job.clone()) } } }
             std.sync.Channel.close(jobs)
             std.sync.Channel.close(looks)
             std.sync.Channel.close(presses)
-            for errand in s.errands { if errand is .Speaker { .. } || errand is .AllowLyrics { .. } { run_errand(errand, o.demo, home, orders) } }
+            for errand in std.mem.take(mut s.errands) { if errand is .Speaker { .. } || errand is .AllowLyrics { .. } || errand is .Keep { .. } { run_errand(errand, o.demo, home, orders) } }
             std.sync.Channel.close(orders)
             std.sync.Channel.close(wanted)
             std.sync.Channel.close(unsung)
-            // The window is gone, so nothing may hold the quit for long. The player gets its three seconds to
-            // leave the account's devices, and a request to Spotify one second, since it may hold a renewed
-            // sign-in. Then what still waits on the network is cut: covers, lyrics, a request that stalls.
-            for _ in 0..3u64 { let _ = served.recv_timeout(LAST_WORDS_NS) }
+            let until = systol.session.now_ms() + LEAVE_MS
+            while s.open_presses > 0 {
+                let left = until.saturating_sub(systol.session.now_ms())
+                if left == 0 { break }
+                let reply = replies.recv_timeout(left * 1_000_000)
+                if reply is .Ok(.Keep { client_id, refresh }) { run_errand(.Keep { client_id: client_id.clone(), refresh: refresh.clone() }, o.demo, home, orders) }
+                if reply is .Ok(.Finished { lane: .Presses }) { s.open_presses -= 1 }
+            }
             sound.join_ok()
-            std.tasks.Task.cancel(move art_one)
+            // Nobody waits for the rest: covers, lyrics, a request that stalls. The lock is free only when no
+            // token is being renewed: one that Spotify has replaced must not get lost.
+            let rest = std.tasks.scope_token()
+            session.with { mut _s => rest.cancel() }
             serving.join_ok()
             looking.join_ok()
             pressing.join_ok()
+            art_one.join_ok()
             art_two.join_ok()
             art_three.join_ok()
             art_four.join_ok()
             art_five.join_ok()
             art_six.join_ok()
             words.join_ok()
-            for errand in std.mem.take(mut s.errands) { if errand is .Keep { .. } { run_errand(errand, o.demo, home, orders) } }
             // A token renewed during the last job replaces the saved one, which no longer works.
             while replies.try_recv() is .Ok(reply) {
                 if reply is .Keep { client_id, refresh } { run_errand(.Keep { client_id: client_id.clone(), refresh: refresh.clone() }, o.demo, home, orders) }
@@ -247,7 +253,6 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move wanted)
         std.sync.Channel.release(move ready)
         std.sync.Channel.release(move unsung)
-        std.sync.Channel.release(move served)
         code
     }
 }

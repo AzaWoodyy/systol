@@ -2,6 +2,8 @@
 namespace systol.session
 
 priv const EARLY_MS: u64 = 60_000
+/// Spotify answers well before this, or not at all. The jobs behind wait as long.
+priv const PATIENCE_MS: u64 = 8_000
 
 @derive(Eq, Show)
 pub enum Fault {
@@ -62,6 +64,8 @@ pub fn Session.forget(mut s: Session) {
     s.unsaved = true
 }
 
+priv fn patience() -> http.ClientTimeout { http.ClientTimeout { total_ms: PATIENCE_MS } }
+
 priv fn offline(e: http.ClientError) -> Fault {
     match e {
         .Request { kind, .. } => .Offline { why: "$kind" }
@@ -73,7 +77,7 @@ priv fn request_token(mut s: Session, fields: Vec<(str, str)>) needs { http.Clie
     let req = http.ClientRequest.post(systol.auth.TOKEN)
         .with_text_body(systol.auth.form(fields))
         .with_header("Content-Type", "application/x-www-form-urlencoded") catch { _ => fail .Refused { why: "bad token request" } }
-    let resp = http.Client.execute(req) catch { e => fail offline(e) }
+    let resp = http.Client.execute(req.with_timeout(patience())) catch { e => fail offline(e) }
     let text = resp.text() ?? ""
     if !resp.is_ok() {
         let code = (std.json.decode<WireTokenError>(text) ?? WireTokenError { error: .None }).error ?? ""
@@ -117,7 +121,7 @@ pub fn Session.token(mut s: Session, refused: str = "") -> str needs { http.Clie
 priv fn send(access: str, method: http.Method, path: str, body: str) -> http.ClientResponse needs { http.Client } fails { Fault } {
     let req = http.ClientRequest.new(method, "${systol.api.ROOT}$path").with_bearer(access) catch { _ => fail .SignedOut }
     if !body.is_empty() { req = req.with_json_body(body) }
-    http.Client.execute(req) catch { e => fail offline(e) }
+    http.Client.execute(req.with_timeout(patience())) catch { e => fail offline(e) }
 }
 
 priv fn fault_of(resp: http.ClientResponse) -> Fault {

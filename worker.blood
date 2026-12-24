@@ -54,7 +54,7 @@ pub const AHEAD: u64 = 1 << 40
 /// Jobs of one lane are served in order, and no lane waits for another.
 @derive(Copy, Eq, Show)
 pub enum Lane {
-    /// What the listener does to the player and to a song.
+    /// What the listener does to the player, to a song and to the sign-in it ends. Quitting waits for these only.
     Presses
     /// What plays, and where. Also the lists nobody waits for.
     Player
@@ -64,7 +64,7 @@ pub enum Lane {
 
 pub fn Job.lane(j: Job) -> Lane {
     match j {
-        .Do { .. } | .Fallback { .. } | .Like { .. } => .Presses
+        .Do { .. } | .Fallback { .. } | .Like { .. } | .SignOut => .Presses
         .Player { .. } | .Queue | .Devices | .IsLiked { .. } => .Player
         .Open { visit, .. } if visit >= AHEAD => .Player
         _ => .Library

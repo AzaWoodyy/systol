@@ -18,6 +18,8 @@ test "an old sign-in is renewed first, and the new refresh token is kept" {
         let sent = http.ClientStubCtrl.requests()
         assert sent.len() == 2 && s.take_unsaved() == .Some("second") && s.take_unsaved() == .None
         assert (if sent[0].body is .Text { data } { data.clone() } else { "" }) == "grant_type=refresh_token&refresh_token=first&client_id=id"
+        // One that stalls holds up its lane, or with the token every lane.
+        assert sent[0].timeout.total_ms == 8_000 && sent[1].timeout.total_ms == 8_000
         // The access token goes to the API only.
         assert sent[0].headers.get("Authorization") == .None && sent[1].headers.get("Authorization") == .Some("Bearer fresh")
     }
@@ -142,7 +144,9 @@ test "a press, a look at the player and a list do not wait for one another" {
     // A list loaded before anyone opens it does not hold up the one that is opened.
     assert Job.Open { visit: AHEAD, source: .Albums, offset: 0 }.lane() is .Player
     // A sign-in that waits for the browser stops when its own lane has another job.
-    assert Job.SignIn { client_id: "" }.lane() is .Library && Job.Interrupt.lane() is .Library && Job.SignOut.lane() is .Library
+    assert Job.SignIn { client_id: "" }.lane() is .Library && Job.Interrupt.lane() is .Library
+    // Quitting waits for the presses only, and a sign-out still has to delete the saved token.
+    assert Job.SignOut.lane() is .Presses
 }
 
 test "an answer that crosses a sign-out is dropped, and a new token is kept before its answer" {
