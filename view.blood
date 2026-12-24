@@ -2,16 +2,16 @@
 namespace systol.view
 
 priv const NAME: str = "SYSTOL"
-/// The buttons of the macOS window lie over the top left corner, and its title bar takes the
-/// presses down to 28 points, so everything to press starts below.
-priv const HEAD_H: f32 = 74.0
+/// The bar at the top is as tall as a macOS toolbar, whose window buttons sit in its middle, before the name.
+priv const HEAD_H: f32 = 52.0
+priv const LIGHTS_W: f32 = 98.0
 priv const SIDE: f32 = 20.0
 /// Room under each list, so that the island never hides its end.
 priv const UNDER: f32 = 130.0
 priv const CARD_W: f32 = 190.0
 priv const CARD_GAP: f32 = 18.0
 priv const HERO: f32 = 300.0
-priv const ROW_H: f32 = 52.0
+priv const ROW_H: f32 = 54.0
 priv const TIME_W: f32 = 48.0
 
 /// A tab of the header. Its rule of torn ink grows when it opens.
@@ -35,20 +35,24 @@ priv fn tab(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, la
 
 priv fn header(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let look = systol.look.look(s.dark)
-    let pad = v.style(ui.Style { pad: ui.Insets { left: SIDE, top: 28.0, right: SIDE, bottom: 6.0 } })
-    let name = type_style(mut v, 30.0, systol.look.WORDMARK, systol.look.RED)
-    v.row("head", ui.Box { h: .Fixed(HEAD_H), align: .Center, gap: 22.0, style: pad }) { mut v =>
-        v.text("name", NAME, name)
-        tab(mut v, look, "lists", "Playlists", s.source is .Playlists, .Go { source: .Playlists })
-        tab(mut v, look, "albums", "Albums", s.source is .Albums, .Go { source: .Albums })
-        tab(mut v, look, "liked", "Liked songs", s.source is .Liked, .Go { source: .Liked })
-        v.spacer("far", .Fill, .Fixed(1.0))
-        let field = v.style(ui.Style {
-            // An empty field shows its label, which must not pass for something typed.
-            font: ui.Font.sized(13.0, systol.look.TEXT), radius: 8.0, pad: ui.Insets.xy(10.0, 7.0), color: .Some(c(if s.search.is_empty() { look.muted } else { look.ink }))
-            caret_ink: .Some(c(look.ink)), bg: .Some(c(look.raised))
-        })
-        v.field("search", "Search songs", s.search, ui.FieldSpec { w: .Fixed(210.0), style: field }) { move text => .SearchText { text } }
+    let pad = v.style(ui.Style { pad: ui.Insets { left: LIGHTS_W, top: 0.0, right: SIDE, bottom: 0.0 } })
+    let name = type_style(mut v, 26.0, systol.look.WORDMARK, systol.look.RED)
+    v.stack("bar", ui.Box { w: .Fill, h: .Fixed(HEAD_H) }) { mut v =>
+        v.row("bare", ui.Box { w: .Fill, h: .Fill }) { mut v => v.spacer("s", .Fill, .Fill) }
+        v.on_input({ move ev => if ev.kind is .Down { clicks, .. } { ui.Reply.Send(systol.app.Msg.MoveWindow { twice: clicks == 2 }) } else { ui.Reply<systol.app.Msg>.Pass } })
+        v.row("head", ui.Box { h: .Fixed(HEAD_H), align: .Center, gap: 22.0, style: pad }) { mut v =>
+            v.text("name", NAME, name)
+            tab(mut v, look, "lists", "Playlists", s.source is .Playlists, .Go { source: .Playlists })
+            tab(mut v, look, "albums", "Albums", s.source is .Albums, .Go { source: .Albums })
+            tab(mut v, look, "liked", "Liked songs", s.source is .Liked, .Go { source: .Liked })
+            v.spacer("far", .Fill, .Fixed(1.0))
+            let field = v.style(ui.Style {
+                // An empty field shows its label, which must not pass for something typed.
+                font: ui.Font.sized(13.0, systol.look.TEXT), radius: 8.0, pad: ui.Insets.xy(10.0, 7.0), color: .Some(c(if s.search.is_empty() { look.muted } else { look.ink }))
+                caret_ink: .Some(c(look.ink)), bg: .Some(c(look.raised))
+            })
+            v.field("search", "Search songs", s.search, ui.FieldSpec { w: .Fixed(210.0), style: field }) { move text => .SearchText { text } }
+        }
     }
 }
 
@@ -116,21 +120,26 @@ priv fn wall(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
 priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover: bool, mut v: ui.View<systol.app.Msg>) {
     let look = systol.look.look(s.dark)
     let t = s.tracks[i]
-    let row = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(8.0, 6.0), hover_bg: .Some(c(look.raised)) })
+    let row = v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0) })
+    // Lit from the row, so it stays while the pointer is on the button inside.
+    let lit = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c(look.raised)), inherit_hover: true })
     let time = v.style(ui.Style { font: ui.Font.aligned(12.0, systol.look.TEXT, .Right), color: .Some(c(look.muted)) })
     let text_w = width - 16.0 - 32.0 - TIME_W - 24.0 - if with_cover { 52.0 } else { 0.0 }
-    v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .Center, gap: 12.0, style: row }) { mut v =>
+    v.stack_ix(i, ui.Box { w: .Fixed(width), h: .Fixed(ROW_H) }) { mut v =>
         v.on_click(.PlayRow { at: i })
-        if with_cover { cover(mut v, s, t.art_small, 40.0, 4.0) }
-        v.col("what", ui.Box { w: .Fixed(text_w), gap: 2.0 }) { mut v =>
-            line(mut v, "title", t.title, text_w, 13.0, systol.look.TEXT, if t.uri == now { look.red_ink } else { look.ink })
-            line(mut v, "by", t.artists, text_w, 12.0, systol.look.TEXT, look.muted)
+        v.rect("lit", ui.Box { w: .Fill, h: .Fill, style: lit })
+        v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 12.0, style: row }) { mut v =>
+            if with_cover { cover(mut v, s, t.art_small, 40.0, 4.0) }
+            v.col("what", ui.Box { w: .Fixed(text_w), gap: 2.0 }) { mut v =>
+                line(mut v, "title", t.title, text_w, 13.0, systol.look.TEXT, if t.uri == now { look.red_ink } else { look.ink })
+                line(mut v, "by", t.artists, text_w, 12.0, systol.look.TEXT, look.muted)
+            }
+            let shy = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true })
+            v.stack("shy", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), style: shy }) { mut v =>
+                symbol(mut v, look, "add", "text.badge.plus", "Add ${t.title} to the queue", 32.0, 14.0, look.ink, .Enqueue { at: i })
+            }
+            v.text_box("time", systol.api.clock(t.duration_ms), .Fixed(TIME_W), .Hug, time)
         }
-        let shy = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true })
-        v.stack("shy", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), style: shy }) { mut v =>
-            symbol(mut v, look, "add", "text.badge.plus", "Add ${t.title} to the queue", 32.0, 14.0, look.ink, .Enqueue { at: i })
-        }
-        v.text_box("time", systol.api.clock(t.duration_ms), .Fixed(TIME_W), .Hug, time)
     }
 }
 
@@ -148,7 +157,7 @@ priv fn rows(s: systol.app.State, width: f32, with_cover: bool, mut v: ui.View<s
     let now = if s.track() is .Some(t) { t.uri } else { "" }
     let pad = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: UNDER } })
     // A new visit is a new list, so it opens at its top.
-    v.scroll("rows${s.visit}", ui.Box { w: .Fixed(width), h: .Fill, gap: 2.0, style: pad }) { mut v =>
+    v.scroll("rows${s.visit}", ui.Box { w: .Fixed(width), h: .Fill, style: pad }) { mut v =>
         for i in 0..s.tracks.len() { track_row(s, i, width, now, with_cover, mut v) }
         v.col("end", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
             tail(s, s.tracks.is_empty(), s.loading, s.broken, s.next.is_some() && !s.tracks.is_empty(), mut v)
@@ -350,7 +359,7 @@ pub fn draw(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
         if !s.notice.is_empty() {
             // Over the header for a few seconds: there it covers neither the island nor a list. Presses go through.
             let above = v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true, fade_exit: true, enter_dy: -12.0 })
-            v.col("notice", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 20.0, top: 28.0, right: 20.0, bottom: 0.0 }, style: above }) { mut v =>
+            v.col("notice", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 20.0, top: 7.0, right: 20.0, bottom: 0.0 }, style: above }) { mut v =>
                 let card = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(16.0, 11.0), bg: .Some(c(systol.look.STAMP)) })
                 let ink = type_style(mut v, 13.0, systol.look.TEXT, systol.look.BLACK)
                 v.row("card", ui.Box { w: .Hug, style: card }) { mut v => v.text("text", s.notice, ink) }

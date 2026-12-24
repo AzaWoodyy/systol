@@ -1,7 +1,8 @@
 // What the toolkit does not offer on macOS: the light or dark setting, whether the window can be seen,
-// how many images it keeps, fonts that travel inside the program, and a pipe that any thread writes to
-// when the window has something to do.
+// how many images it keeps, fonts that travel inside the program, a pipe that any thread writes to
+// when the window has something to do, and the pointer under the see-through windows of other apps.
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
 #include <fcntl.h>
 #include <objc/message.h>
@@ -96,6 +97,56 @@ static void changed(CFNotificationCenterRef from, void *self, CFNotificationName
     systol_ring();
 }
 
+static id shared_app(void) { return ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("NSApplication"), sel_registerName("sharedApplication")); }
+
+// Like `from`, but of another type and in one of our windows.
+static id pointer_event(id from, unsigned long type, CGPoint at, long window) {
+    double when = ((double (*)(id, SEL))objc_msgSend)(from, sel_registerName("timestamp"));
+    return ((id (*)(Class, SEL, unsigned long, CGPoint, unsigned long, double, long, id, long, long, float))objc_msgSend)(objc_getClass("NSEvent"),
+        sel_registerName("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
+        type, at, 0, when, window, NULL, 0, 0, 0.0f);
+}
+
+static void post(id event, BOOL first) { ((void (*)(id, SEL, id, BOOL))objc_msgSend)(shared_app(), sel_registerName("postEvent:atStart:"), event, first); }
+
+static long number_of(id window) { return ((long (*)(id, SEL))objc_msgSend)(window, sel_registerName("windowNumber")); }
+
+// Another app can keep a see-through window over this one. Presses go through it, but macOS then sends
+// pointer moves without a window, and nothing lights up under the pointer. Such a move goes to our
+// window whenever a press there would.
+static id through_glass(id event) {
+    static int lent;
+    if (((id (*)(id, SEL))objc_msgSend)(event, sel_registerName("window"))) return event;
+    id window = ((id (*)(id, SEL))objc_msgSend)(shared_app(), sel_registerName("keyWindow"));
+    if (!window) return event;
+    CGPoint at = ((CGPoint (*)(id, SEL))objc_msgSend)(event, sel_registerName("locationInWindow"));
+    long under = ((long (*)(Class, SEL, CGPoint, long))objc_msgSend)(objc_getClass("NSWindow"),
+        sel_registerName("windowNumberAtPoint:belowWindowWithWindowNumber:"), at, 0);
+    int ours = under == number_of(window);
+    if (!ours && !lent) return event;
+    lent = ours;
+    CGPoint outside = {-1, -1};
+    CGPoint inside = ours ? ((CGPoint (*)(id, SEL, CGPoint))objc_msgSend)(window, sel_registerName("convertPointFromScreen:"), at) : outside;
+    post(pointer_event(event, 5, inside, number_of(window)), 1); // NSEventTypeMouseMoved
+    return NULL;
+}
+
+static BOOL no(id self, SEL name) { (void)self; (void)name; return 0; }
+
+// The bar at the top holds tabs and a field. macOS would take every press on it to move the window,
+// so the view refuses that, and the bar asks for the move where it is empty.
+void systol_drag_window(int32_t twice) {
+    id event = ((id (*)(id, SEL))objc_msgSend)(shared_app(), sel_registerName("currentEvent"));
+    id window = ((id (*)(id, SEL))objc_msgSend)(shared_app(), sel_registerName("keyWindow"));
+    if (!event || !window) return;
+    if (twice) { ((void (*)(id, SEL, id))objc_msgSend)(window, sel_registerName("performZoom:"), NULL); return; }
+    unsigned long type = ((unsigned long (*)(id, SEL))objc_msgSend)(event, sel_registerName("type"));
+    if (type != 1 && type != 6) return; // NSEventTypeLeftMouseDown, NSEventTypeLeftMouseDragged
+    ((void (*)(id, SEL, id))objc_msgSend)(window, sel_registerName("performWindowDragWithEvent:"), event);
+    // The release goes to macOS, and the toolkit would wait for it.
+    post(pointer_event(event, 2, ((CGPoint (*)(id, SEL))objc_msgSend)(event, sel_registerName("locationInWindow")), number_of(window)), 0); // NSEventTypeLeftMouseUp
+}
+
 // Returns the end of the pipe to watch, or -1.
 int32_t systol_watch(void) {
     if (pipe(ends)) return -1;
@@ -104,5 +155,8 @@ int32_t systol_watch(void) {
         CFSTR("NSWindowDidChangeOcclusionStateNotification"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), NULL, changed,
         CFSTR("AppleInterfaceThemeChangedNotification"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    ((id (*)(Class, SEL, unsigned long long, id (^)(id)))objc_msgSend)(objc_getClass("NSEvent"),
+        sel_registerName("addLocalMonitorForEventsMatchingMask:handler:"), 1ull << 5, ^id(id event) { return through_glass(event); });
+    class_addMethod(objc_getClass("UiMetalView"), sel_registerName("mouseDownCanMoveWindow"), (IMP)no, "c@:");
     return ends[0];
 }

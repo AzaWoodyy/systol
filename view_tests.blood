@@ -124,3 +124,37 @@ test "the lyrics turn under the wheel, and a press on a line plays from there" {
 test "a cover's address is not taken for a texture" {
     assert systol.ink.draw(systol.ink.DISC).is_some() && systol.ink.draw("https://i/x").is_none()
 }
+
+test "the empty part of the bar moves the window, and the tabs in it still answer" {
+    let s = house()
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, systol.view.draw)
+    let head = ui.key("root").child("body").child("bar").child("head")
+    press(mut w, mut s, head.child("albums").child("hit"), 0.5)
+    assert s.source is .Albums && s.errands.is_empty()
+    press(mut w, mut s, head.child("search"), 0.5)
+    assert s.errands.is_empty()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, systol.view.draw)
+    press(mut w, mut s, head, 0.6)
+    assert s.errands == [.MoveWindow { twice: false }]
+}
+
+test "a song stays lit while the pointer is on the button in its row" {
+    let s = house()
+    s.source = .Liked
+    s.tracks = [systol.api.Track { uri: "spotify:track:a", title: "A" }]
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    let song = stage().child("songs0").child("rows0").index(0)
+    let r = w.rect_of(song) ?? ui.Rect.zero()
+    w.input_with(mut s, .Move { x: r.x + 200.0, y: r.y + 20.0 }, systol.view.draw, on)
+    assert r.w > 0.0
+    assert w.hovered() == song
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, systol.view.draw)
+    let add = w.rect_of(song.child("row").child("shy").child("add").child("hit")) ?? ui.Rect.zero()
+    w.input_with(mut s, .Move { x: add.x + 16.0, y: add.y + 16.0 }, systol.view.draw, on)
+    assert w.hovered() == song.child("row").child("shy").child("add").child("hit")
+}

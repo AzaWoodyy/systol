@@ -10,6 +10,8 @@ pub extern service MacSys {
     fn add_fonts() -> i32 = "systol_add_fonts"
     /// Opens the pipe that wakes the window, and has macOS write to it when either answer above changes.
     fn watch() -> i32 = "systol_watch"
+    /// Moves the window with the pointer that just pressed on its bar, or zooms it after a second press.
+    fn drag_window(twice: i32) = "systol_drag_window"
     /// Empties the pipe. Call it before reading the messages.
     fn woken() = "systol_woken"
 }

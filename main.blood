@@ -70,7 +70,7 @@ priv fn keep(client_id: str, refresh: str) needs { ui.desktop.CredentialHost } f
     ui.desktop.CredentialHost.set(KEYCHAIN, "refresh_token", refresh)?
 }
 
-priv fn run_errand(e: app.Errand, demo: bool, home: str, orders: std.sync.Channel<speaker.Order>) needs { std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost, std.sys.Stdio } {
+priv fn run_errand(e: app.Errand, demo: bool, home: str, orders: std.sync.Channel<speaker.Order>) needs { mac.MacSys, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost, std.sys.Stdio } {
     match e {
         .Browse { url } => if (try ui.desktop.Host.open_url(url)).is_err() {
             std.sys.Stdio.eprintln("systol: no browser opened for the sign-in")
@@ -79,13 +79,14 @@ priv fn run_errand(e: app.Errand, demo: bool, home: str, orders: std.sync.Channe
             std.sys.Stdio.eprintln("systol: the keychain did not save the sign-in, so the next start will ask again")
         }
         .Speaker { order } => { let _ = orders.send(order.clone()) }
+        .MoveWindow { twice } => mac.MacSys.drag_window(if twice { 1 } else { 0 })
         .AllowLyrics { on } => if !demo { allow_lyrics(home, on) }
     }
 }
 
 priv fn shell(s: app.State, wakes: i32, shot: Option<str>, mut sh: ui.app.Shell<ui.app.Main, app.Msg>) {
     sh.window_with(ui.app.MAIN, "Systol", ui.app.WindowSpec {
-        kind: .Standard { initial_size: ui.app.Size { w: 1120.0, h: 760.0 }, min: .Some(ui.app.Size { w: 960.0, h: 620.0 }) }
+        kind: .Standard { initial_size: ui.app.Size { w: 1120.0, h: 760.0 }, min: .Some(ui.app.Size { w: 960.0, h: 620.0 }), toolbar: .Unified {} }
         capacity: 512
         theme: if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     })

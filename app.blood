@@ -20,6 +20,8 @@ pub enum Msg {
     SearchText { text: str }
     SearchSettled { turn: u64 }
     FocusSearch
+    /// A press on the empty part of the bar at the top.
+    MoveWindow { twice: bool }
     Go { source: systol.worker.Source }
     /// The cover that travelled between a wall and a page is there.
     Land { visit: u64 }
@@ -68,7 +70,7 @@ pub enum Msg {
 
 /// What `main` must do on the window's own thread.
 @derive(Eq, Show)
-pub enum Errand { Browse { url: str }, Keep { client_id: str, refresh: str }, Speaker { order: systol.speaker.Order }, AllowLyrics { on: bool } }
+pub enum Errand { Browse { url: str }, Keep { client_id: str, refresh: str }, Speaker { order: systol.speaker.Order }, AllowLyrics { on: bool }, MoveWindow { twice: bool } }
 
 /// A wall of covers. It stays while one of them is open, so going back needs no request.
 pub struct Wall {
@@ -495,7 +497,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let text = s.search.trim()
             if turn == s.search_turn && !text.is_empty() { go(mut s, .Search { text }) }
         }
-        .FocusSearch => cmds.focus(ui.key("root").child("body").child("head").child("search"))
+        .FocusSearch => cmds.focus(ui.key("root").child("body").child("bar").child("head").child("search"))
+        .MoveWindow { twice } => s.errands.push(.MoveWindow { twice })
         .Go { source } => {
             // Leaves the search, or its last keystroke would come back over the new list. Trying a
             // failed search again keeps its words.
