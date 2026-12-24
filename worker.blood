@@ -1,5 +1,5 @@
 /// The background side: the window sends a [[Job]], this sends back [[Reply]] values and then
-/// exactly one `.Finished`, so the window knows when to stop listening.
+/// exactly one `.Finished`, so the window knows when to stop listening. Each [[Lane]] has a thread.
 namespace systol.worker
 
 @derive(Eq, Show)
@@ -48,6 +48,29 @@ pub enum Job {
     Like { uri: str, on: bool }
 }
 
+/// Visits from here on are of lists nobody has opened yet. No other visit counts this far.
+pub const AHEAD: u64 = 1 << 40
+
+/// Jobs of one lane are served in order, and no lane waits for another.
+@derive(Copy, Eq, Show)
+pub enum Lane {
+    /// What the listener does to the player and to a song.
+    Presses
+    /// What plays, and where. Also the lists nobody waits for.
+    Player
+    /// Lists, and the sign-in.
+    Library
+}
+
+pub fn Job.lane(j: Job) -> Lane {
+    match j {
+        .Do { .. } | .Fallback { .. } | .Like { .. } => .Presses
+        .Player { .. } | .Queue | .Devices | .IsLiked { .. } => .Player
+        .Open { visit, .. } if visit >= AHEAD => .Player
+        _ => .Library
+    }
+}
+
 pub enum Reply {
     SignedIn
     SignedOut { client_id: str }
@@ -67,7 +90,7 @@ pub enum Reply {
     Speaker { news: systol.speaker.News }
     /// Sent by [[systol.lyrics.run]], so no `.Finished` follows it either.
     Words { uri: str, sheet: systol.lyrics.Sheet }
-    Finished
+    Finished { lane: Lane }
 }
 
 /// A cover to fetch, and its pixels when it could be read.
@@ -119,10 +142,10 @@ pub fn Source.path(s: Source, offset: u64) -> str {
     }
 }
 
-priv fn open(mut s: systol.session.Session, visit: u64, source: Source, offset: u64) -> Reply
+priv fn open(session: std.sync.Mutex<systol.session.Session>, visit: u64, source: Source, offset: u64) -> Reply
     needs { http.Client, std.sys.Clock } fails { systol.session.Fault }
 {
-    let text = s.call(.Get, source.path(offset))?
+    let text = systol.session.call(session, .Get, source.path(offset))?
     if source is .Playlists { return .Covers { visit, offset, page: systol.api.playlists(text) catch { _ => fail garbled() } } }
     if source is .Albums { return .Covers { visit, offset, page: systol.api.saved_albums(text) catch { _ => fail garbled() } } }
     let page = match source {
@@ -133,10 +156,10 @@ priv fn open(mut s: systol.session.Session, visit: u64, source: Source, offset: 
     .Tracks { visit, offset, page }
 }
 
-priv fn sign_in(mut s: systol.session.Session, client_id: str, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
+priv fn sign_in(session: std.sync.Mutex<systol.session.Session>, client_id: str, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
     needs { systol.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { systol.session.Fault }
 {
-    s.client_id = client_id.clone()
+    session.with { mut s => s.client_id = client_id.clone() }
     let pkce = systol.auth.Pkce.new() catch { _ => fail .Refused { why: "this Mac gave no random bytes" } }
     let listener = systol.auth.open_listener() catch { _ => fail .Refused { why: "no local port is free for the sign-in" } }
     defer std.sys.Net.close_quiet(move listener)
@@ -145,26 +168,26 @@ priv fn sign_in(mut s: systol.session.Session, client_id: str, jobs: std.sync.Ch
     systol.mac.Bell.ring()
     let outcome = systol.auth.await_code(listener, pkce.state) { => jobs.len() > 0 || jobs.is_closed() }
     match outcome {
-        .Code(code) => { s.redeem(code, pkce.verifier, systol.auth.redirect_uri(port))?; .SignedIn }
+        .Code(code) => { session.with { mut s => s.redeem(code, pkce.verifier, systol.auth.redirect_uri(port))? }; .SignedIn }
         .Denied(_) => fail .Refused { why: "Spotify did not grant access" }
         .TimedOut => fail .Refused { why: "the sign-in took too long" }
         .Cancelled => .SignedOut { client_id: client_id.clone() }
     }
 }
 
-priv fn answer(mut s: systol.session.Session, mut fallback: str, job: Job, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
+priv fn answer(session: std.sync.Mutex<systol.session.Session>, job: Job, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
     needs { systol.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { systol.session.Fault }
 {
     match job {
         .Restore { client_id, refresh } => {
-            s = systol.session.Session.resume(client_id, refresh)
-            if s.can_resume() { .SignedIn } else { .SignedOut { client_id: s.client_id.clone() } }
+            session.with { mut s => s.restore(client_id, refresh) }
+            if client_id.is_empty() || refresh.is_empty() { .SignedOut { client_id: client_id.clone() } } else { .SignedIn }
         }
-        .SignIn { client_id } => sign_in(mut s, client_id, jobs, replies)?
-        .SignOut => { s.forget(); fallback = ""; .SignedOut { client_id: s.client_id.clone() } }
+        .SignIn { client_id } => sign_in(session, client_id, jobs, replies)?
+        .SignOut => .SignedOut { client_id: session.with { mut s => { s.forget(); s.ends += 1; s.client_id.clone() } } }
         .Interrupt => .Done
         .Player { turn } => {
-            let text = s.call(.Get, "/me/player?additional_types=track,episode")?
+            let text = systol.session.call(session, .Get, "/me/player?additional_types=track,episode")?
             // An empty body is Spotify's way of saying that nothing is playing anywhere.
             let player: Option<systol.api.Player> = if text.is_empty() { .None } else {
                 .Some(systol.api.player(text) catch { _ => fail garbled() })
@@ -173,44 +196,70 @@ priv fn answer(mut s: systol.session.Session, mut fallback: str, job: Job, jobs:
         }
         // The call stays outside the `catch`, which would also take its failure for a garbled answer.
         .Queue => {
-            let text = s.call(.Get, "/me/player/queue")?
+            let text = systol.session.call(session, .Get, "/me/player/queue")?
             .Queue { tracks: systol.api.queue(text) catch { _ => fail garbled() } }
         }
         .Devices => {
-            let text = s.call(.Get, "/me/player/devices")?
+            let text = systol.session.call(session, .Get, "/me/player/devices")?
             .Devices { all: systol.api.devices(text) catch { _ => fail garbled() } }
         }
-        .Open { visit, source, offset } => open(mut s, visit, source, offset)?
+        .Open { visit, source, offset } => open(session, visit, source, offset)?
         .Do { command } => {
             let (method, path, body) = command.request()
-            let _ = s.call(method, path, body) catch {
-                systol.session.Fault.NoDevice if !fallback.is_empty() => s.call(method, aimed(path, fallback), body)?
+            let fallback = session.with { mut s => s.fallback.clone() }
+            let _ = systol.session.call(session, method, path, body) catch {
+                systol.session.Fault.NoDevice if !fallback.is_empty() => systol.session.call(session, method, aimed(path, fallback), body)?
                 e => fail e
             }
             .Done
         }
-        .Fallback { device } => { fallback = device.clone(); .Done }
+        .Fallback { device } => { session.with { mut s => s.fallback = device.clone() }; .Done }
         .IsLiked { uri } => {
-            let text = s.call(.Get, "/me/library/contains?uris=${encoded(uri)}")?
+            let text = systol.session.call(session, .Get, "/me/library/contains?uris=${encoded(uri)}")?
             let found = std.json.decode<Vec<bool>>(text) catch { _ => fail garbled() }
             .Liked { uri: uri.clone(), on: !found.is_empty() && found[0] }
         }
         .Like { uri, on } => {
-            let _ = s.call(if on { .Put } else { .Delete }, "/me/library?uris=${encoded(uri)}")?
+            let _ = systol.session.call(session, if on { .Put } else { .Delete }, "/me/library?uris=${encoded(uri)}")?
             .Liked { uri: uri.clone(), on }
         }
     }
 }
 
-/// Serves jobs one at a time, in order, until the channel closes.
-pub fn run(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
+/// Passes on a refresh token that has not been saved. Called with the lock held, so that it never
+/// reaches the keychain after a newer one.
+priv fn keep(mut s: systol.session.Session, replies: std.sync.Channel<Reply>) {
+    if s.take_unsaved() is .Some(refresh) { let _ = replies.send(.Keep { client_id: s.client_id.clone(), refresh }) }
+}
+
+/// Hands over `reply` to a job taken when the listener had signed out `ends` times.
+priv fn post(session: std.sync.Mutex<systol.session.Session>, ends: u64, lane: Lane, move reply: Reply, replies: std.sync.Channel<Reply>) {
+    session.with { mut s =>
+        keep(mut s, replies)
+        // What was asked for before a sign-out must not fill the window after it.
+        let _ = replies.send(if s.ends == ends || reply is .SignedOut { .. } { reply } else { .Done })
+        let _ = replies.send(.Finished { lane })
+    }
+}
+
+/// Gets the token while the window still opens, so that its first list need not wait for it.
+priv fn warm(session: std.sync.Mutex<systol.session.Session>, replies: std.sync.Channel<Reply>) needs { systol.mac.Bell, http.Client, std.sys.Clock } {
+    session.with { mut s =>
+        // The list that needs the token asks again after a failure, and says what is wrong.
+        let _ = s.token() catch { _ => "" }
+        keep(mut s, replies)
+    }
+    systol.mac.Bell.ring()
+}
+
+/// Serves the jobs of one lane one at a time, in order, until the channel closes.
+pub fn run(session: std.sync.Mutex<systol.session.Session>, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
     needs { systol.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
 {
-    let s = systol.session.Session.new()
-    let fallback = ""
     loop {
         let job = jobs.recv() catch { _ => break }
-        let reply = answer(mut s, mut fallback, job, jobs, replies) catch {
+        let ends = session.with { mut s => s.ends }
+        let reply = answer(session, job, jobs, replies) catch {
             fault => Reply.Failed {
                 fault
                 visit: if job is .Open { visit, .. } { .Some(visit) } else { .None }
@@ -218,10 +267,10 @@ pub fn run(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
                 poll: job is .Player { .. }
             }
         }
-        if s.take_unsaved() is .Some(refresh) { let _ = replies.send(.Keep { client_id: s.client_id.clone(), refresh }) }
-        let _ = replies.send(move reply)
-        let _ = replies.send(.Finished)
+        let back = job is .Restore { .. } && reply is .SignedIn
+        post(session, ends, job.lane(), move reply, replies)
         systol.mac.Bell.ring()
+        if back { warm(session, replies) }
     }
 }
 

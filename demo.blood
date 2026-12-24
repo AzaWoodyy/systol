@@ -155,7 +155,7 @@ pub fn run(jobs: std.sync.Channel<systol.worker.Job>, replies: std.sync.Channel<
         std.sys.Clock.sleep(std.time.millis(60))
         g.advance(systol.session.now_ms())
         let _ = replies.send(g.answer(job))
-        let _ = replies.send(.Finished)
+        let _ = replies.send(.Finished { lane: job.lane() })
         systol.mac.Bell.ring()
     }
 }

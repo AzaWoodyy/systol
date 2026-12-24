@@ -16,10 +16,10 @@ priv fn options(args: Vec<str>) -> Options {
     o
 }
 
-priv fn serve(demo: bool, jobs: std.sync.Channel<worker.Job>, replies: std.sync.Channel<worker.Reply>)
+priv fn serve(demo: bool, session: std.sync.Mutex<session.Session>, jobs: std.sync.Channel<worker.Job>, replies: std.sync.Channel<worker.Reply>)
     needs { mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
 {
-    if demo { systol.demo.run(jobs, replies) } else { systol.worker.run(jobs, replies) }
+    if demo { systol.demo.run(jobs, replies) } else { systol.worker.run(session, jobs, replies) }
 }
 
 priv fn serve_art(demo: bool, wanted: std.sync.Channel<str>, ready: std.sync.Channel<worker.Art>) needs { mac.Bell, http.Client } {
@@ -112,7 +112,10 @@ pub fn main() -> u8 {
     provide { mac.MacSys, mac.Bell, http.Client.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live } {
         mac.MacSys.warm_up()
         let o = options(std.os.args())
+        let session = std.sync.Mutex.new(systol.session.Session.new())
         let jobs = std.sync.Channel.new<worker.Job>(0)
+        let looks = std.sync.Channel.new<worker.Job>(0)
+        let presses = std.sync.Channel.new<worker.Job>(0)
         let replies = std.sync.Channel.new<worker.Reply>(0)
         let wanted = std.sync.Channel.new<str>(0)
         let ready = std.sync.Channel.new<worker.Art>(0)
@@ -123,10 +126,9 @@ pub fn main() -> u8 {
         // Before the threads, which write to it.
         let wakes = mac.MacSys.watch()
         let code: u8 = scope {
-            let serving = fork {
-                serve(o.demo, jobs, replies)
-                let _ = served.send(true)
-            }
+            let serving = fork { serve(o.demo, session, jobs, replies); let _ = served.send(true) }
+            let looking = fork { serve(o.demo, session, looks, replies); let _ = served.send(true) }
+            let pressing = fork { serve(o.demo, session, presses, replies); let _ = served.send(true) }
             let sound = fork { serve_speaker(o.demo, home, orders, replies) }
             // They mostly wait for the network, and a wall shows some thirty covers at once.
             let art_one = fork { serve_art(o.demo, wanted, ready) }
@@ -147,7 +149,11 @@ pub fn main() -> u8 {
             let opened_ms = systol.session.now_ms()
             let code: u8 = 0
             loop {
-                for job in std.mem.take(mut s.outbox) { let _ = jobs.send(job.clone()) }
+                for job in std.mem.take(mut s.outbox) {
+                    // The pretend player of the demo is one thread.
+                    let lane: worker.Lane = if o.demo { .Library } else { job.lane() }
+                    let _ = match lane { .Presses => presses.send(job.clone()), .Player => looks.send(job.clone()), .Library => jobs.send(job.clone()) }
+                }
                 for t in std.mem.take(mut s.unsung) { let _ = unsung.send(t.clone()) }
                 for errand in std.mem.take(mut s.errands) { run_errand(errand, o.demo, home, orders) }
                 while ready.try_recv() is .Ok(art) {
@@ -193,6 +199,8 @@ pub fn main() -> u8 {
             // A sign-out pressed just before quitting still has to delete the saved token.
             for job in std.mem.take(mut s.outbox) { if job is .SignOut { let _ = jobs.send(job.clone()) } }
             std.sync.Channel.close(jobs)
+            std.sync.Channel.close(looks)
+            std.sync.Channel.close(presses)
             for errand in s.errands { if errand is .Speaker { .. } || errand is .AllowLyrics { .. } { run_errand(errand, o.demo, home, orders) } }
             std.sync.Channel.close(orders)
             std.sync.Channel.close(wanted)
@@ -200,10 +208,12 @@ pub fn main() -> u8 {
             // The window is gone, so nothing may hold the quit for long. The player gets its three seconds to
             // leave the account's devices, and a request to Spotify one second, since it may hold a renewed
             // sign-in. Then what still waits on the network is cut: covers, lyrics, a request that stalls.
-            let _ = served.recv_timeout(LAST_WORDS_NS)
+            for _ in 0..3u64 { let _ = served.recv_timeout(LAST_WORDS_NS) }
             sound.join_ok()
             std.tasks.Task.cancel(move art_one)
             serving.join_ok()
+            looking.join_ok()
+            pressing.join_ok()
             art_two.join_ok()
             art_three.join_ok()
             art_four.join_ok()
@@ -217,7 +227,10 @@ pub fn main() -> u8 {
             }
             code
         }
+        let _ = std.sync.Mutex.into_inner(move session)
         std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move looks)
+        std.sync.Channel.release(move presses)
         std.sync.Channel.release(move orders)
         std.sync.Channel.release(move replies)
         std.sync.Channel.release(move wanted)

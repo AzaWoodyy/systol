@@ -2,12 +2,19 @@ namespace systol.worker
 
 const TOKEN: str = r#"{"access_token":"fresh","token_type":"Bearer","expires_in":3600,"refresh_token":"second"}"#
 
+fn signed_in() -> std.sync.Mutex<systol.session.Session> {
+    let s = systol.session.Session.new()
+    s.restore("id", "first")
+    std.sync.Mutex.new(s)
+}
+
 test "an old sign-in is renewed first, and the new refresh token is kept" {
     provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
         http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
         http.ClientStubCtrl.on_get("/v1/me/player", 204, "")
-        let s = systol.session.Session.resume("id", "first")
-        assert s.can_resume() && s.call(.Get, "/me/player")? == ""
+        let session = signed_in()
+        assert (try systol.session.call(session, .Get, "/me/player")).ok() == .Some("")
+        let s = std.sync.Mutex.into_inner(move session)
         let sent = http.ClientStubCtrl.requests()
         assert sent.len() == 2 && s.take_unsaved() == .Some("second") && s.take_unsaved() == .None
         assert (if sent[0].body is .Text { data } { data.clone() } else { "" }) == "grant_type=refresh_token&refresh_token=first&client_id=id"
@@ -19,11 +26,14 @@ test "an old sign-in is renewed first, and the new refresh token is kept" {
 test "a revoked sign-in is forgotten, and a passing failure is not" {
     provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
         http.ClientStubCtrl.on_post("/api/token", 503, "busy")
-        let s = systol.session.Session.resume("id", "first")
-        assert (try s.call(.Get, "/me/player")).err() is .Some(.Refused { .. }) && s.take_unsaved() == .None && s.can_resume()
+        let session = signed_in()
+        assert (try systol.session.call(session, .Get, "/me/player")).err() is .Some(.Refused { .. })
+        assert session.with { mut s => s.take_unsaved() == .None && s.can_resume() }
         http.ClientStubCtrl.clear_routes()
         http.ClientStubCtrl.on_post("/api/token", 400, r#"{"error":"invalid_grant"}"#)
-        assert (try s.call(.Get, "/me/player")).err() == .Some(.SignedOut) && s.take_unsaved() == .Some("") && !s.can_resume()
+        assert (try systol.session.call(session, .Get, "/me/player")).err() == .Some(.SignedOut)
+        let s = std.sync.Mutex.into_inner(move session)
+        assert s.take_unsaved() == .Some("") && !s.can_resume()
     }
 }
 
@@ -32,9 +42,10 @@ test "Spotify's reasons become faults the window can explain" {
         http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
         http.ClientStubCtrl.on_put("/v1/me/player/play", 404, r#"{"error":{"status":404,"message":"x","reason":"NO_ACTIVE_DEVICE"}}"#)
         http.ClientStubCtrl.on_put("/v1/me/player/pause", 403, r#"{"error":{"status":403,"message":"x","reason":"PREMIUM_REQUIRED"}}"#)
-        let s = systol.session.Session.resume("id", "first")
-        assert (try s.call(.Put, "/me/player/play")).err() == .Some(.NoDevice)
-        assert (try s.call(.Put, "/me/player/pause")).err() == .Some(.NeedsPremium)
+        let session = signed_in()
+        assert (try systol.session.call(session, .Put, "/me/player/play")).err() == .Some(.NoDevice)
+        assert (try systol.session.call(session, .Put, "/me/player/pause")).err() == .Some(.NeedsPremium)
+        let _ = std.sync.Mutex.into_inner(move session)
     }
 }
 
@@ -55,13 +66,15 @@ test "each job ends with one Finished, failed or not" {
         let _ = jobs.send(.Restore { client_id: "id", refresh: "" })
         let _ = jobs.send(.Queue)
         std.sync.Channel.close(jobs)
-        run(jobs, replies)
+        let session = std.sync.Mutex.new(systol.session.Session.new())
+        run(session, jobs, replies)
+        let _ = std.sync.Mutex.into_inner(move session)
         let told: Vec<str> = []
         while replies.try_recv() is .Ok(reply) {
             told.push(match reply {
                 .SignedOut { client_id } => "signed out $client_id"
                 .Failed { fault: .SignedOut, .. } => "failed for want of a sign-in"
-                .Finished => "finished"
+                .Finished { .. } => "finished"
                 _ => "other"
             })
         }
@@ -103,5 +116,64 @@ test "only a cover that will fail again is reported as gone" {
         }
         http.ClientStubCtrl.on_bytes(.Get, .Exact { path: "/torn" }, 200, std.bytes.of_str("torn"))
         assert fetch_art("https://i.test/torn").gone
+    }
+}
+
+test "threads that find the token refused renew it once, and never with a token Spotify replaced" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
+        let s = systol.session.Session.new()
+        s.restore("id", "first")
+        let old = s.token()?
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/api/token", 200, TOKEN.replace("\"fresh\"", "\"fresher\"").replace("second", "third"))
+        // Two calls went out with the same token, and Spotify refused both.
+        assert s.token(old)? == "fresher" && s.token(old)? == "fresher"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && s.take_unsaved() == .Some("third")
+        assert (if sent[1].body is .Text { data } { data.clone() } else { "" }) == "grant_type=refresh_token&refresh_token=second&client_id=id"
+    }
+}
+
+test "a press, a look at the player and a list do not wait for one another" {
+    let list = Job.Open { visit: 1, source: .Liked, offset: 0 }
+    assert Job.Do { command: .Pause }.lane() is .Presses && Job.Like { uri: "", on: true }.lane() is .Presses
+    assert Job.Player { turn: 0 }.lane() is .Player && Job.Queue.lane() is .Player && list.lane() is .Library
+    // A list loaded before anyone opens it does not hold up the one that is opened.
+    assert Job.Open { visit: AHEAD, source: .Albums, offset: 0 }.lane() is .Player
+    // A sign-in that waits for the browser stops when its own lane has another job.
+    assert Job.SignIn { client_id: "" }.lane() is .Library && Job.Interrupt.lane() is .Library && Job.SignOut.lane() is .Library
+}
+
+test "an answer that crosses a sign-out is dropped, and a new token is kept before its answer" {
+    let session = signed_in()
+    let replies = std.sync.Channel.new<Reply>(0)
+    session.with { mut s => { s.forget(); s.ends = 1 } }
+    post(session, 0, .Player, .Queue { tracks: [] }, replies)
+    post(session, 0, .Library, .SignedOut { client_id: "id" }, replies)
+    let told: Vec<str> = []
+    while replies.try_recv() is .Ok(reply) {
+        told.push(match reply { .Keep { refresh, .. } => "keep [$refresh]", .Done => "done", .SignedOut { .. } => "signed out", .Finished { lane } => "$lane", _ => "other" })
+    }
+    assert told == ["keep []", "done", "Lane.Player", "signed out", "Lane.Library"]
+    std.sync.Channel.release(move replies)
+    let _ = std.sync.Mutex.into_inner(move session)
+}
+
+test "coming back fetches the token before any list asks for it" {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
+        let session = std.sync.Mutex.new(systol.session.Session.new())
+        let jobs = std.sync.Channel.new<Job>(0)
+        let replies = std.sync.Channel.new<Reply>(0)
+        let _ = jobs.send(.Restore { client_id: "id", refresh: "first" })
+        std.sync.Channel.close(jobs)
+        run(session, jobs, replies)
+        assert http.ClientStubCtrl.requests().len() == 1 && replies.try_recv() is .Ok(.SignedIn) && replies.try_recv() is .Ok(.Finished { .. })
+        // The old one no longer works, so the new one is saved even if the window closes now.
+        assert (if replies.try_recv() is .Ok(.Keep { refresh, .. }) { refresh.clone() } else { "" }) == "second"
+        let _ = std.sync.Mutex.into_inner(move session)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
     }
 }

@@ -14,8 +14,14 @@ pub enum Fault {
     Offline { why: str }
 }
 
+/// Several threads share one behind a lock. Whoever finds the access token too old renews it with
+/// the lock held, so the others wait for the new one and no refresh token is used twice.
 pub struct Session {
     pub client_id: str = ""
+    /// The device to aim at when none is active, or empty.
+    pub fallback: str = ""
+    /// How often the listener signed out. An answer from before the last time is of no use.
+    pub ends: u64 = 0
     priv access: str = ""
     priv refresh: str = ""
     priv expires_ms: u64 = 0
@@ -32,9 +38,6 @@ pub fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000
 
 pub fn Session.new() -> Session { Session {} }
 
-/// The last sign-in. Either part may be empty.
-pub fn Session.resume(client_id: str, refresh: str) -> Session { Session { client_id: client_id.clone(), refresh: refresh.clone() } }
-
 pub fn Session.can_resume(s: Session) -> bool { !s.client_id.is_empty() && !s.refresh.is_empty() }
 
 /// The refresh token to save, once after each change. Empty means to delete the saved one.
@@ -44,11 +47,18 @@ pub fn Session.take_unsaved(mut s: Session) -> Option<str> {
     .Some(s.refresh.clone())
 }
 
+/// Takes up the last sign-in. Either part may be empty.
+pub fn Session.restore(mut s: Session, client_id: str, refresh: str) {
+    s.client_id = client_id.clone()
+    s.refresh = refresh.clone()
+}
+
 /// Forgets the tokens. The client id stays for the next sign-in.
 pub fn Session.forget(mut s: Session) {
     s.access = ""
     s.refresh = ""
     s.expires_ms = 0
+    s.fallback = ""
     s.unsaved = true
 }
 
@@ -97,8 +107,15 @@ priv fn renew(mut s: Session) needs { http.Client, std.sys.Clock } fails { Fault
     ])?
 }
 
-priv fn send(s: Session, method: http.Method, path: str, body: str) -> http.ClientResponse needs { http.Client } fails { Fault } {
-    let req = http.ClientRequest.new(method, "${systol.api.ROOT}$path").with_bearer(s.access) catch { _ => fail .SignedOut }
+/// The access token, renewed first when it is about to run out or is the one Spotify just `refused`.
+/// Another thread may have renewed that one already.
+pub fn Session.token(mut s: Session, refused: str = "") -> str needs { http.Client, std.sys.Clock } fails { Fault } {
+    if s.access.is_empty() || s.access == refused || now_ms() + EARLY_MS >= s.expires_ms { renew(mut s)? }
+    s.access.clone()
+}
+
+priv fn send(access: str, method: http.Method, path: str, body: str) -> http.ClientResponse needs { http.Client } fails { Fault } {
+    let req = http.ClientRequest.new(method, "${systol.api.ROOT}$path").with_bearer(access) catch { _ => fail .SignedOut }
     if !body.is_empty() { req = req.with_json_body(body) }
     http.Client.execute(req) catch { e => fail offline(e) }
 }
@@ -113,12 +130,12 @@ priv fn fault_of(resp: http.ClientResponse) -> Fault {
 
 /// Calls `path` and gives the response text, empty for `204 No Content`. Renews the access token
 /// when it is about to run out, and once more if Spotify rejects it early.
-pub fn Session.call(mut s: Session, method: http.Method, path: str, body: str = "") -> str needs { http.Client, std.sys.Clock } fails { Fault } {
-    if s.access.is_empty() || now_ms() + EARLY_MS >= s.expires_ms { renew(mut s)? }
-    let resp = send(s, method, path, body)?
+pub fn call(session: std.sync.Mutex<Session>, method: http.Method, path: str, body: str = "") -> str needs { http.Client, std.sys.Clock } fails { Fault } {
+    let access = session.with { mut s => s.token()? }
+    let resp = send(access, method, path, body)?
     if resp.status == 401 {
-        renew(mut s)?
-        resp = send(s, method, path, body)?
+        let fresh = session.with { mut s => s.token(access)? }
+        resp = send(fresh, method, path, body)?
     }
     if !resp.is_ok() { fail fault_of(resp) }
     resp.text() ?? ""

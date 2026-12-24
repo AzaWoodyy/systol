@@ -223,6 +223,8 @@ pub struct State {
     pub asking: bool = false
     /// Jobs sent whose `.Finished` has not come back.
     pub open_jobs: u64 = 0
+    /// Those of them that change something at Spotify.
+    pub open_presses: u64 = 0
     /// Covers that wait for a free loader. See [[State.take_covers]].
     pub covers: Vec<str> = []
     /// Every cover asked for. `ImageId.none()` stands for one that is loading or unreadable.
@@ -267,8 +269,8 @@ pub const ISLE_H: f32 = 76.0
 /// A cover takes this long to get from the wall to its page.
 priv const FLIGHT_MS: i64 = 420
 priv const SHELVES: u64 = 20
-/// Visits of the lists asked for before anyone opens them. No other visit counts this far.
-priv const AHEAD_ALBUMS: u64 = 1 << 40
+/// Visits of the lists asked for before anyone opens them.
+priv const AHEAD_ALBUMS: u64 = systol.worker.AHEAD
 priv const AHEAD_LIKED: u64 = AHEAD_ALBUMS + 1
 /// Spotify limits how often an app may ask, so a volume drag speaks five times a second at most.
 priv const VOLUME_REST_MS: i64 = 200
@@ -295,13 +297,15 @@ pub fn State.start(demo: bool, client_id: str, refresh: str) -> State {
 }
 
 pub fn State.ask(mut s: State, move job: systol.worker.Job) {
+    if job.lane() is .Presses { s.open_presses += 1 }
     s.outbox.push(job)
     s.open_jobs += 1
 }
 
 /// When to ask Spotify what plays. Behind a hidden window only the end of a song matters, so that the next one shows at once.
 priv fn State.poll_due_ms(s: State) -> Option<u64> {
-    if s.polling { return .None }
+    // A look that overtakes a command would show the state before it.
+    if s.polling || s.open_presses > 0 { return .None }
     if !s.hidden { return .Some(s.poll_at_ms) }
     let .Some(p) = s.player else { return .None }
     if !p.playing { return .None }
@@ -602,7 +606,11 @@ priv fn show(mut s: State, move panel: Panel) {
     s.panel = panel
     match s.panel {
         .Lyrics => { s.reading = .None; want_words(mut s) }
-        .Queue => { want_queue(mut s); s.ask(.Queue) }
+        .Queue => {
+            want_queue(mut s)
+            // The look after a command asks for it, and until then the queue shown is the newer one.
+            if s.open_presses == 0 { s.ask(.Queue) }
+        }
         .Devices => s.ask(.Devices)
     }
 }
@@ -698,7 +706,7 @@ priv fn tell_volume(mut s: State, mut cmds: ui.Cmds<Msg>) {
     cmds.after(std.time.millis(if left > 0 { left.to_i64() } else { VOLUME_REST_MS }), .VolumeRested)
     // Behind an answer that is late, steps would only pile up. No look at the player either: it would
     // come back with the volume from before.
-    if left > 0 || s.open_jobs > 0 { s.poll_at_ms = s.now_ms + left + SETTLE_MS; return }
+    if left > 0 || s.open_presses > 0 { s.poll_at_ms = s.now_ms + left + SETTLE_MS; return }
     s.volume_told = s.volume
     command(mut s, .Volume { percent })
 }
@@ -1127,6 +1135,6 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
         .Done => s.poll_at_ms = s.now_ms + SETTLE_MS
         .Liked { uri, on } => if s.track() is .Some(t) && t.uri == uri { s.liked = .Some(on) }
         .Failed { fault, visit, unliked, poll } => failed(mut s, fault, visit, unliked, poll, mut cmds)
-        .Finished => s.open_jobs -= 1
+        .Finished { lane } => { s.open_jobs -= 1; if lane is .Presses { s.open_presses -= 1 } }
     }
 }
