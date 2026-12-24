@@ -188,6 +188,10 @@ pub struct State {
     pub volume_rests: bool = false
     /// Until when Spotify asked for a break.
     pub break_ms: u64 = 0
+    /// Something got lost because Spotify could not be reached or wanted a break. The lists it broke
+    /// are asked for again, and never sooner than `catch_ms`.
+    pub behind: bool = false
+    pub catch_ms: u64 = 0
 
     /// The panel the island shows, also while it closes over it.
     pub panel: Panel = .Lyrics
@@ -315,7 +319,7 @@ pub fn State.ask(mut s: State, move job: systol.worker.Job) {
 priv fn State.poll_due_ms(s: State) -> Option<u64> {
     // A look that overtakes a command would show the state before it.
     if s.polling || s.open_presses > 0 { return .None }
-    if !s.hidden { return .Some(s.poll_at_ms) }
+    if !s.hidden { return .Some(std.num.max(s.poll_at_ms, s.break_ms)) }
     let .Some(p) = s.player else { return .None }
     if !p.playing { return .None }
     let left = if p.track is .Some(t) { t.duration_ms.saturating_sub(p.progress_ms) } else { 0 }
@@ -681,6 +685,18 @@ priv fn take_off(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.flying.is_some() { cmds.after(std.time.millis(FLIGHT_MS), .Land { flight: s.flight }) }
 }
 
+/// Spotify answers again: asks once more for the lists that got lost. Their first page is enough: a
+/// list that has more keeps it, and goes on from there.
+priv fn catch_up(mut s: State) {
+    // A look that left before a break may still come back during it.
+    if !s.behind || s.now_ms < std.num.max(s.catch_ms, s.break_ms) { return }
+    s.behind = false
+    s.catch_ms = s.now_ms + POLL_IDLE_MS
+    if s.lists.broken { s.lists.loading = true; s.lists.broken = false; s.ask(.Open { visit: s.lists.visit, source: .Playlists, offset: 0 }) }
+    if s.albums.broken { s.albums.loading = true; s.albums.broken = false; s.ask(.Open { visit: s.albums.visit, source: .Albums, offset: 0 }) }
+    if s.broken && !(s.source is .Playlists || s.source is .Albums) { s.loading = true; s.broken = false; s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 }) }
+}
+
 priv fn poll(mut s: State) {
     if s.polling { return }
     s.polling = true
@@ -761,7 +777,20 @@ priv fn play_row(mut s: State, at: u64) {
     command(mut s, c)
 }
 
+/// Presses that ask something of Spotify at once. The volume waits by itself.
+priv fn Msg.commands(m: Msg) -> bool {
+    match m {
+        .PlayRow { .. } | .PlayQueued { .. } | .Enqueue { .. } | .TogglePlay | .Next | .Previous | .SeekTo { .. } | .Shuffle | .Repeat | .Like | .MoveTo { .. } => true
+        _ => false
+    }
+}
+
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // It would be refused, and the window would show it as done until the break is over.
+    if s.now_ms < s.break_ms && msg.commands() {
+        say(mut s, explain(.RateLimited { secs: (s.break_ms - s.now_ms + 999) / 1000 }), mut cmds)
+        return
+    }
     match msg {
         .Tick => if s.account is .In {
             if s.poll_due_ms() is .Some(at) && s.now_ms >= at { poll(mut s) }
@@ -970,7 +999,7 @@ pub fn web_link(uri: str) -> Option<str> {
 priv fn explain(f: systol.session.Fault) -> str {
     match f {
         .SignedOut => "Your sign-in has ended. Connect again."
-        .RateLimited { secs } => "Spotify asked for a break. Trying again in $secs s."
+        .RateLimited { secs } => "Spotify asked for a break of $secs s."
         .NoDevice => "No device can play yet. Set up this Mac under Devices, or open Spotify on another device."
         .NeedsPremium => "Spotify only lets Premium accounts control playback."
         .Refused { why } => "That did not work: $why."
@@ -992,6 +1021,7 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
     match fault {
         .SignedOut => signed_out(mut s, mut cmds)
         .RateLimited { secs } => {
+            s.behind = true
             s.poll_at_ms = s.now_ms + std.num.max(secs, 1) * 1000
             s.break_ms = s.poll_at_ms
             s.speaker_look_ms = s.poll_at_ms
@@ -1003,6 +1033,7 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
         // Another look undoes whatever was shown ahead of the refusal, unless looking is what failed.
         .NeedsPremium | .Refused { .. } => if !poll { s.poll_at_ms = s.now_ms + SETTLE_MS }
         .Offline { .. } => {
+            s.behind = true
             s.speaker_look_ms = s.now_ms + POLL_IDLE_MS
             // Spotify may have obeyed a command before the connection broke. It is not sent twice: a look tells.
             if !poll && visit.is_none() { s.poll_at_ms = s.now_ms + SETTLE_MS }
@@ -1021,6 +1052,9 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.setup = false
     s.adopted_ms = .None
     s.polling = false
+    s.misses = 0
+    s.behind = false
+    s.broken = false
     s.search = ""
     s.search_turn += 1
     s.player = .None
@@ -1138,6 +1172,7 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
             s.polling = false
             s.misses = 0
             if turn == s.turn { see_player(mut s, player); adopt(mut s) }
+            catch_up(mut s)
         }
         .Queue { tracks } => {
             s.queue = tracks

@@ -597,6 +597,57 @@ test "a look that fails is tried again soon and in silence, then slower and with
     assert s.poll_at_ms == 6_000 && s.notice.is_empty()
 }
 
+test "lists that got lost come back once Spotify answers, and one that stays lost is not hammered" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Playlists }, mut cmds)
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .Some(1), unliked: .None, poll: false }, mut cmds)
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .Some(2), unliked: .None, poll: false }, mut cmds)
+    s.queue_turn = s.turn
+    s.outbox = []
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("a", 0)) }, mut cmds)
+    assert s.outbox == [.Open { visit: 1, source: .Playlists, offset: 0 }, .Open { visit: 2, source: .Liked, offset: 0 }]
+    receive(mut s, .Covers { visit: 1, offset: 0, page: systol.api.CollectionPage { items: [] } }, mut cmds)
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .Some(2), unliked: .None, poll: false }, mut cmds)
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("a", 0)) }, mut cmds)
+    assert s.outbox.len() == 2 && s.broken
+    s.now_ms = 16_000
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("a", 0)) }, mut cmds)
+    assert s.outbox.len() == 3 && s.outbox[2] == .Open { visit: 2, source: .Liked, offset: 0 }
+}
+
+test "a list refused during a break comes back right after it, whatever answer was still on its way" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Playlists }, mut cmds)
+    receive(mut s, .Failed { fault: .RateLimited { secs: 4 }, visit: .Some(1), unliked: .None, poll: false }, mut cmds)
+    s.queue_turn = s.turn
+    s.outbox = []
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("a", 0)) }, mut cmds)
+    assert s.outbox.is_empty() && s.lists.broken
+    s.now_ms = 5000
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("a", 0)) }, mut cmds)
+    assert s.outbox == [.Open { visit: 1, source: .Playlists, offset: 0 }]
+}
+
+test "a press during a break changes nothing and says why" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Failed { fault: .RateLimited { secs: 5 }, visit: .Some(9), unliked: .None, poll: false }, mut cmds)
+    s.now_ms = 3500
+    update(mut s, .TogglePlay, mut cmds)
+    assert s.playing() && s.outbox.is_empty() && s.notice == "Spotify asked for a break of 3 s."
+    // An answer that comes late must not bring the next look forward into the break.
+    receive(mut s, .Done, mut cmds)
+    s.now_ms = 4900
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox.is_empty()
+    s.now_ms = 6000
+    update(mut s, .TogglePlay, mut cmds)
+    assert !s.playing() && s.outbox == [.Do { command: .Pause }]
+}
+
 test "a command lost on the way is not sent again, and a look soon tells what became of it" {
     let s = ready(playing("a", 0))
     let cmds = ui.Cmds.new<Msg>()
