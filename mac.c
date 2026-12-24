@@ -1,8 +1,9 @@
 // What the toolkit does not offer on macOS: the light or dark setting, whether the window can be seen,
-// and a pipe that any thread writes to when the window has something to do.
+// how many images it keeps, and a pipe that any thread writes to when the window has something to do.
 #include <CoreFoundation/CoreFoundation.h>
 #include <fcntl.h>
 #include <objc/message.h>
+#include <objc/runtime.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -30,12 +31,22 @@ void sillon_woken(void) {
     while (read(ends[0], bytes, sizeof bytes) > 0) {}
 }
 
+// Two window-sized images instead of the toolkit's three. The third only helps a window that draws without pause.
+static void keep_two_images(id view) {
+    id layer = ((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("layer"));
+    if (layer && ((BOOL (*)(id, SEL, Class))objc_msgSend)(layer, sel_registerName("isKindOfClass:"), objc_getClass("CAMetalLayer")))
+        ((void (*)(id, SEL, unsigned long))objc_msgSend)(layer, sel_registerName("setMaximumDrawableCount:"), 2);
+    CFArrayRef inside = (CFArrayRef)((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("subviews"));
+    for (CFIndex i = 0; inside && i < CFArrayGetCount(inside); i++) keep_two_images((id)CFArrayGetValueAtIndex(inside, i));
+}
+
 static void changed(CFNotificationCenterRef from, void *self, CFNotificationName name, const void *window, CFDictionaryRef info) {
     (void)from; (void)name; (void)info;
     if (self) {
         const unsigned long visible = 1ul << 1; // NSWindowOcclusionStateVisible
         unsigned long state = ((unsigned long (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("occlusionState"));
         atomic_store(&hidden, !(state & visible));
+        keep_two_images(((id (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("contentView")));
     }
     sillon_ring();
 }

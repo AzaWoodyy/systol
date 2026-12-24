@@ -68,7 +68,7 @@ priv fn run_errand(e: app.Errand, orders: std.sync.Channel<speaker.Order>) needs
 priv fn shell(s: app.State, wakes: i32, shot: Option<str>, mut sh: ui.app.Shell<ui.app.Main, app.Msg>) {
     sh.window_with(ui.app.MAIN, "Sillon", ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.app.Size { w: 1120.0, h: 760.0 }, min: .Some(ui.app.Size { w: 960.0, h: 620.0 }) }
-        capacity: 4096
+        capacity: 512
         theme: if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     })
     // Every message draws the window again, so nothing here repeats without a reason.
