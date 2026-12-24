@@ -784,7 +784,14 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
     s.poll_at_ms = s.now_ms + POLL_IDLE_MS
     match fault {
         .SignedOut => signed_out(mut s, mut cmds)
-        .RateLimited { secs } => { s.poll_at_ms = s.now_ms + std.num.max(secs, 1) * 1000; s.break_ms = s.poll_at_ms; s.speaker_look_ms = s.poll_at_ms }
+        .RateLimited { secs } => {
+            s.poll_at_ms = s.now_ms + std.num.max(secs, 1) * 1000
+            s.break_ms = s.poll_at_ms
+            s.speaker_look_ms = s.poll_at_ms
+            // The volume may be what was refused. It goes out again after the break.
+            s.volume_told = .None
+            tell_volume(mut s, mut cmds)
+        }
         .NoDevice => { show(mut s, .Devices); s.player = .None; s.volume = .None; nothing_plays(mut s) }
         // Another look undoes whatever was shown ahead of the refusal, unless looking is what failed.
         .NeedsPremium | .Refused { .. } => if !poll { s.poll_at_ms = s.now_ms + SETTLE_MS }
@@ -830,7 +837,8 @@ priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
     let before = if s.track() is .Some(t) { t.uri } else { "" }
     s.player = player
     s.player_at_ms = s.now_ms
-    s.volume = .None
+    // One that still waits to be sent is newer than this news.
+    if s.volume_told == s.volume { s.volume = .None }
     let device = if s.player is .Some(p) && p.device is .Some(d) { d.id.clone() } else { "" }
     for d in mut s.devices { d.active = d.id == device }
     let wait = if s.playing() { POLL_PLAYING_MS } else { POLL_IDLE_MS }

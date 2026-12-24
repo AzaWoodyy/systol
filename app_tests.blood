@@ -174,6 +174,9 @@ test "going back shows the wall as it was, without a request" {
     update(mut s, .Go { source: .Albums }, mut cmds)
     receive(mut s, .Covers { visit: s.visit, offset: 0, page: hung(["new", "x"], .Some(2)) }, mut cmds)
     assert s.albums.items.len() == 2 && s.albums.next == .Some(2)
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: hung(["new"], .None) }, mut cmds)
+    assert s.albums.items.len() == 1 && s.albums.next.is_none()
 }
 
 test "the island opens or closes on where the hand sends it, not on where it let go" {
@@ -384,6 +387,17 @@ test "the volume follows the hand a few times a second, ends on its last value, 
     s.now_ms = 6000
     update(mut s, .VolumeRested, mut cmds)
     assert s.outbox.len() == 4 && s.volume_now() == .Some(60)
+    // That one is refused too. It goes out again after the break, whatever another command brings back.
+    update(mut s, .VolumeRested, mut cmds)
+    receive(mut s, .Failed { fault: .RateLimited { secs: 5 }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    receive(mut s, .Finished, mut cmds)
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("a", 0)) }, mut cmds)
+    assert s.volume_now() == .Some(60)
+    s.outbox = []
+    s.open_jobs = 0
+    s.now_ms = 11_000
+    update(mut s, .VolumeRested, mut cmds)
+    assert s.outbox == [.Do { command: .Volume { percent: 60 } }]
 }
 
 test "a drag ends when a shorter song starts" {
