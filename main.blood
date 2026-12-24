@@ -1,6 +1,9 @@
 /// Systol, an unofficial desktop client for Spotify. This file wires the window to its workers.
 namespace systol
 
+/// How long a quit waits for the request to Spotify that is in flight, in case it renews the sign-in.
+priv const LAST_WORDS_NS: u64 = 1_000_000_000
+
 priv struct Options { demo: bool = false, shot: Option<str> = .None }
 
 /// `--demo` runs without an account. `--shot FILE` saves the window as a PNG after three seconds and quits.
@@ -116,10 +119,14 @@ pub fn main() -> u8 {
         let home = std.os.env("HOME") ?? ""
         let orders = std.sync.Channel.new<speaker.Order>(0)
         let unsung = std.sync.Channel.new<api.Track>(0)
+        let served = std.sync.Channel.new<bool>(0)
         // Before the threads, which write to it.
         let wakes = mac.MacSys.watch()
         let code: u8 = scope {
-            let serving = fork { serve(o.demo, jobs, replies) }
+            let serving = fork {
+                serve(o.demo, jobs, replies)
+                let _ = served.send(true)
+            }
             let sound = fork { serve_speaker(o.demo, home, orders, replies) }
             // They mostly wait for the network, and a wall shows some thirty covers at once.
             let art_one = fork { serve_art(o.demo, wanted, ready) }
@@ -190,9 +197,13 @@ pub fn main() -> u8 {
             std.sync.Channel.close(orders)
             std.sync.Channel.close(wanted)
             std.sync.Channel.close(unsung)
-            serving.join_ok()
+            // The window is gone, so nothing may hold the quit for long. The player gets its three seconds to
+            // leave the account's devices, and a request to Spotify one second, since it may hold a renewed
+            // sign-in. Then what still waits on the network is cut: covers, lyrics, a request that stalls.
+            let _ = served.recv_timeout(LAST_WORDS_NS)
             sound.join_ok()
-            art_one.join_ok()
+            std.tasks.Task.cancel(move art_one)
+            serving.join_ok()
             art_two.join_ok()
             art_three.join_ok()
             art_four.join_ok()
@@ -212,6 +223,7 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move wanted)
         std.sync.Channel.release(move ready)
         std.sync.Channel.release(move unsung)
+        std.sync.Channel.release(move served)
         code
     }
 }
