@@ -1,9 +1,6 @@
 /// Systol, an unofficial desktop client for Spotify. This file wires the window to its workers.
 namespace systol
 
-/// The toolkit holds 256 images. Past that a cover stays blank, so some room is left for those on their way.
-priv const KEEP_COVERS: u64 = 200
-
 priv struct Options { demo: bool = false, shot: Option<str> = .None }
 
 /// `--demo` runs without an account. `--shot FILE` saves the window as a PNG after three seconds and quits.
@@ -96,6 +93,17 @@ priv fn shell(s: app.State, wakes: i32, shot: Option<str>, mut sh: ui.app.Shell<
     if rest is .Some(ms) { sh.every("tick", std.time.millis(ms.to_i64()), .Tick) }
 }
 
+/// How far `list` is scrolled, and the size of the window.
+priv fn sight(mut r: ui.app.Runner<ui.app.Main, app.Msg>, list: ui.Id) -> Option<app.Sight> {
+    let .Some(at) = r.find_slot(ui.app.MAIN) else { return .None }
+    let leased = r.take_slot(at)
+    let .Some(slot) = move leased else { return .None }
+    let scene = slot.session.scene
+    let seen = app.Sight { y: scene.eph.scroll_of(list), w: scene.vp().w, h: scene.vp().h }
+    r.restore_slot(at, move slot)
+    .Some(seen)
+}
+
 pub fn main() -> u8 {
     provide { mac.MacSys, mac.Bell, http.Client.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live } {
         let o = options(std.os.args())
@@ -130,18 +138,17 @@ pub fn main() -> u8 {
             let code: u8 = 0
             loop {
                 for job in std.mem.take(mut s.outbox) { let _ = jobs.send(job.clone()) }
-                for url in std.mem.take(mut s.covers) { let _ = wanted.send(url.clone()) }
                 for t in std.mem.take(mut s.unsung) { let _ = unsung.send(t.clone()) }
                 for errand in std.mem.take(mut s.errands) { run_errand(errand, o.demo, home, orders) }
                 while ready.try_recv() is .Ok(art) {
-                    if art.image is .Some(im) {
-                        let _ = r.with_window(ui.app.MAIN) { mut w =>
-                            s.art.insert(art.url.clone(), w.upload_image(im.pixels, im.w.to_u64(), im.h.to_u64()))
-                        }
-                    }
+                    let id = ui.ImageId.none()
+                    if art.image is .Some(im) { let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(im.pixels, im.w.to_u64(), im.h.to_u64()) } }
+                    s.hang(art.url, id, if art.image is .Some(im) { im.pixels.len() } else { 0 })
                     r.invalidate(ui.app.MAIN)
                 }
-                for id in s.drop_covers(KEEP_COVERS) { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(id) } }
+                if sight(mut r, systol.view.list_id(s)) is .Some(seen) { s.look(seen) }
+                for url in s.take_covers() { let _ = wanted.send(url.clone()) }
+                for id in s.drop_covers(app.COVERS_WEIGH) { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(id) } }
                 let going = r.next(mut s, { s, mut sh => shell(s, wakes, o.shot, mut sh) }, { _, s, mut v =>
                         mac.MacSys.drawn()
                         systol.view.draw(s, mut v)

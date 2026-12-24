@@ -5,13 +5,15 @@ priv const NAME: str = "SYSTOL"
 /// The bar at the top is as tall as a macOS toolbar, whose window buttons sit in its middle, before the name.
 priv const HEAD_H: f32 = 52.0
 priv const LIGHTS_W: f32 = 98.0
-priv const SIDE: f32 = 20.0
+pub const SIDE: f32 = 20.0
 /// Room under each list, so that the island never hides its end.
 priv const UNDER: f32 = 130.0
 priv const CARD_W: f32 = 190.0
 priv const CARD_GAP: f32 = 18.0
+/// From one row of covers to the next, without the cover: its two lines of text and the gaps.
+pub const CARD_FOOT: f32 = 74.0
 priv const HERO: f32 = 300.0
-priv const ROW_H: f32 = 54.0
+pub const ROW_H: f32 = 54.0
 /// Wide enough for 59:59. A longer song takes the room it needs.
 priv const TIME_W: f32 = 48.0
 priv const LONG_TIME_W: f32 = 64.0
@@ -100,7 +102,7 @@ priv fn card(s: systol.app.State, a: systol.api.Collection, i: u64, side: f32, m
 }
 
 /// How many covers go side by side in `width` points, and how wide each is.
-priv fn columns(width: f32) -> (u64, f32) {
+pub fn columns(width: f32) -> (u64, f32) {
     let n = std.num.max(((width + CARD_GAP) / (CARD_W + CARD_GAP)).to_u64(), 1)
     (n, std.f32.floor((width - CARD_GAP * (n - 1).to_f32()) / n.to_f32()))
 }
@@ -342,6 +344,17 @@ priv fn welcome(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
 priv fn away(mut v: ui.View<systol.app.Msg>) {
     let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Sharp, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
     v.button_box("away", "Close", .Fill, .Fill, clear, .Close)
+}
+
+/// The list that scrolls on the stage now.
+pub fn list_id(s: systol.app.State) -> ui.Id {
+    let stage = ui.key("root").child("body").child("stage")
+    match s.source {
+        .Playlists => stage.child("lists")
+        .Albums => stage.child("albums")
+        .Search { .. } => stage.child("results").child("rows${s.visit}")
+        _ => stage.child("songs${s.visit}").child("rows${s.visit}")
+    }
 }
 
 pub fn draw(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {

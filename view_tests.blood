@@ -62,6 +62,11 @@ test "the wall is where it was after a visit to one of its playlists" {
     settle(mut w, mut s, mut sh, mut ns)
     let scrolled = top_of(w, row)
     assert scrolled == before - 400.0
+    // The app asks for covers by this scroll and this distance between rows.
+    assert w.eph.scroll_of(systol.view.list_id(s)) == 400.0
+    let pitch = top_of(w, row) - top_of(w, stage().child("lists").index(2))
+    let (_, side) = systol.view.columns(1120.0 - systol.view.SIDE * 2.0)
+    assert std.f32.abs(pitch - side - systol.view.CARD_FOOT) < 6.0
     press(mut w, mut s, row.index(16), 0.5)
     assert s.source is .Playlist(_)
     settle(mut w, mut s, mut sh, mut ns)

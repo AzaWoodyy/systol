@@ -123,6 +123,10 @@ pub struct Hold { pub from: f32, pub up: f32 = 0.0, pub at_ms: u64, pub speed: f
 @derive(Eq, Show)
 pub enum Words { Unasked, Loading, Here { sheet: systol.lyrics.Sheet } }
 
+/// What can be seen of the open list: how far it is scrolled, and the size of the window, in points.
+@derive(Copy, Eq, Show)
+pub struct Sight { pub y: f32 = 0.0, pub w: f32 = 1120.0, pub h: f32 = 760.0 }
+
 pub struct State {
     pub account: Account = .Checking
     pub demo: bool = false
@@ -208,9 +212,18 @@ pub struct State {
     pub asking: bool = false
     /// Jobs sent whose `.Finished` has not come back.
     pub open_jobs: u64 = 0
+    /// Covers that wait for a free loader. See [[State.take_covers]].
     pub covers: Vec<str> = []
     /// Every cover asked for. `ImageId.none()` stands for one that is loading or unreadable.
     pub art: Map<str, ui.ImageId> = Map.new()
+    /// How many covers the loaders still owe.
+    pub fetching: u64 = 0
+    /// The bytes of each cover in `art` that has pixels, and of all of them. The app's own ink is not counted.
+    pub weights: Map<str, u64> = Map.new()
+    pub weight: u64 = 0
+    /// Something changed since [[State.drop_covers]] last looked.
+    pub crowded: bool = false
+    pub sight: Sight = Sight {}
 }
 
 pub const DASHBOARD: str = "https://developer.spotify.com/dashboard"
@@ -242,6 +255,14 @@ priv const AHEAD_ALBUMS: u64 = 1 << 40
 priv const AHEAD_LIKED: u64 = AHEAD_ALBUMS + 1
 /// Spotify limits how often an app may ask, so a volume drag speaks five times a second at most.
 priv const VOLUME_REST_MS: i64 = 200
+/// Two for each loader. More would only pile up decoded, faster than the window takes them.
+pub const COVERS_AT_ONCE: u64 = 12
+/// What the covers may weigh together, unless those near the screen alone weigh more: some 65 of them.
+pub const COVERS_WEIGH: u64 = 24 * 1024 * 1024
+/// The toolkit holds 256 images. Past that a cover stays blank, so some room is left for those on their way.
+priv const COVERS_MOST: u64 = 200
+/// Covers of the open list that count as near at most, so that the queue and the song that plays find room.
+priv const NEAR_MOST: u64 = 160
 priv const PICK_FIRST: str = "Pick a song to start."
 
 pub fn State.start(demo: bool, client_id: str, refresh: str) -> State {
@@ -347,39 +368,102 @@ priv fn want_playing(mut s: State, t: systol.api.Track) {
 
 pub fn State.cover(s: State, url: str) -> ui.ImageId { s.art.lookup(url) ?? ui.ImageId.none() }
 
-priv fn want_wall(mut s: State) {
-    let urls: Vec<str> = []
-    for c in if s.source is .Albums { s.albums.items } else { s.lists.items } { urls.push(c.art.clone()) }
-    for url in urls { want_cover(mut s, url) }
+/// The covers of the open list: those on screen, then those up to a screen away, the nearest first.
+priv fn State.near(s: State) -> Vec<str> {
+    let on_wall = s.source is .Playlists || s.source is .Albums
+    let count = match s.source { .Playlists => s.lists.items.len(), .Albums => s.albums.items.len(), .Album(_) => 0, _ => s.tracks.len() }
+    let out: Vec<str> = []
+    if count == 0 { return out }
+    let (cols, side): (u64, f32) = if on_wall { systol.view.columns(s.sight.w - systol.view.SIDE * 2.0) } else { (1, 0.0) }
+    let pitch = if on_wall { side + systol.view.CARD_FOOT } else { systol.view.ROW_H }
+    let rows = (count + cols - 1) / cols
+    let seen = (std.num.max(s.sight.h, 0.0) / pitch).to_u64() + 2
+    let first = std.num.min((std.num.max(s.sight.y, 0.0) / pitch).to_u64(), rows - 1)
+    let order: Vec<u64> = []
+    for r in first..first + seen { order.push(r) }
+    for d in 1..=seen {
+        order.push(first + seen - 1 + d)
+        if d <= first { order.push(first - d) }
+    }
+    for r in order {
+        for i in r * cols..std.num.min((r + 1) * cols, count) {
+            if out.len() >= NEAR_MOST { return out }
+            out.push(match s.source { .Playlists => s.lists.items[i].art.clone(), .Albums => s.albums.items[i].art.clone(), _ => s.tracks[i].art_small.clone() })
+        }
+    }
+    out
 }
 
-/// Covers no longer on screen, as many as there are above `keep`. They leave `art` with this call.
-/// Those of the walls go last, since most ways lead back to them.
-pub fn State.drop_covers(mut s: State, keep: u64) -> Vec<ui.ImageId> {
-    let out: Vec<ui.ImageId> = []
-    if s.art.len() <= keep { return out }
-    let shown: Set<str> = Set.new()
-    for name in systol.ink.ALL { let _ = shown.insert(name.clone()) }
-    for t in s.tracks { let _ = shown.insert(t.art_small.clone()) }
-    for t in s.queue { let _ = shown.insert(t.art_small.clone()) }
-    match s.source {
-        .Playlists => for c in s.lists.items { let _ = shown.insert(c.art.clone()) }
-        .Albums => for c in s.albums.items { let _ = shown.insert(c.art.clone()) }
-        .Playlist(c) | .Album(c) => { let _ = shown.insert(c.art.clone()) }
-        _ => {}
+/// Every cover that is on screen or may soon be, the most urgent first.
+priv fn State.needed(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in systol.ink.ALL { out.push(name.clone()) }
+    if s.track() is .Some(t) { out.push(t.art_large.clone()); if s.full { out.push(t.art_big.clone()) } }
+    match s.source { .Playlist(c) | .Album(c) => out.push(c.art.clone()), _ => {} }
+    for url in s.near() { out.push(url.clone()) }
+    for t in s.queue { out.push(t.art_small.clone()) }
+    out
+}
+
+priv fn want_near(mut s: State) {
+    s.crowded = true
+    for url in s.near() { want_cover(mut s, url) }
+}
+
+/// The open list was scrolled, or the window has another size.
+pub fn State.look(mut s: State, sight: Sight) {
+    // Before its first frame the window has no size.
+    if sight == s.sight || !(sight.w > 0.0 && sight.h > 0.0) { return }
+    s.sight = sight
+    want_near(mut s)
+}
+
+/// The covers to load now. One that got out of reach while it waited is forgotten: it is asked for
+/// again when it comes back.
+pub fn State.take_covers(mut s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.covers.is_empty() || s.fetching >= COVERS_AT_ONCE { return out }
+    let waiting: Set<str> = Set.new()
+    for url in std.mem.take(mut s.covers) { let _ = waiting.insert(url.clone()) }
+    for url in s.needed() {
+        if !waiting.remove(url) { continue }
+        if s.fetching < COVERS_AT_ONCE { s.fetching += 1; out.push(url.clone()) } else { s.covers.push(url.clone()) }
     }
+    for url in waiting.items_view() { let _ = s.art.remove(url) }
+    out
+}
+
+/// A loader is done with `url`. `id` is none when it could not be read.
+pub fn State.hang(mut s: State, url: str, id: ui.ImageId, bytes: u64) {
+    s.fetching = s.fetching.saturating_sub(1)
+    s.art.insert(url.clone(), id)
+    if id.is_none() || url.starts_with("ink:") { return }
+    s.weights.insert(url.clone(), bytes)
+    s.weight += bytes
+    s.crowded = true
+}
+
+/// Covers no longer near the screen, until the rest weighs `most` or less. They leave `art` with this call.
+/// Those of the walls go last, since most ways lead back to them.
+pub fn State.drop_covers(mut s: State, most: u64) -> Vec<ui.ImageId> {
+    let out: Vec<ui.ImageId> = []
+    if !s.crowded { return out }
+    s.crowded = false
+    let keep = if s.account is .In { most } else { 0 }
+    if s.weight <= keep && s.weights.len() <= COVERS_MOST { return out }
+    let shown: Set<str> = Set.new()
+    for url in s.needed() { let _ = shown.insert(url.clone()) }
     let hung: Set<str> = Set.new()
     for c in s.lists.items { let _ = hung.insert(c.art.clone()) }
     for c in s.albums.items { let _ = hung.insert(c.art.clone()) }
-    if s.track() is .Some(t) { let _ = shown.insert(t.art_large.clone()); if s.full { let _ = shown.insert(t.art_big.clone()) } }
     let stale: Vec<str> = []
-    // A cover still loading keeps its place, or its pixels would arrive with no owner.
+    // A cover still loading has no weight yet, so it keeps its place, or its pixels would arrive with no owner.
     for last in [false, true] {
-        for url in s.art.keys_view() { if hung.contains(url) == last && !shown.contains(url) && !s.cover(url).is_none() { stale.push(url.clone()) } }
+        for url in s.weights.keys_view() { if hung.contains(url) == last && !shown.contains(url) { stale.push(url.clone()) } }
     }
-    let extra = s.art.len() - keep
     for url in stale {
-        if out.len() >= extra { break }
+        if s.weight <= keep && s.weights.len() <= COVERS_MOST { break }
+        s.weight -= s.weights.shift_remove(url) ?? 0
         if s.art.remove(url) is .Some(id) { out.push(id) }
     }
     out
@@ -410,16 +494,17 @@ priv fn go(mut s: State, move source: systol.worker.Source) {
     s.source = source
     s.visit += 1
     for old in s.shelves { if old.source == s.source { s.tracks = old.tracks.clone(); s.next = old.next } }
-    let small: Vec<str> = []
-    for t in s.tracks { small.push(t.art_small.clone()) }
-    for url in small { want_cover(mut s, url) }
     match s.source {
         // What a wall shows stays until its new page is here.
         .Playlists => { s.lists.visit = s.visit; s.lists.loading = true; s.lists.broken = false }
         .Albums => { s.albums.visit = s.visit; s.albums.loading = true; s.albums.broken = false }
         _ => { s.loading = true; s.broken = false }
     }
-    if s.source is .Playlists || s.source is .Albums { want_wall(mut s) }
+    // A page opens at its top. Where a wall was left, `main` says right after.
+    if !(s.source is .Playlists || s.source is .Albums) { s.sight.y = 0.0 }
+    let own = match s.source { .Playlist(c) | .Album(c) => c.art.clone(), _ => "" }
+    want_cover(mut s, own)
+    want_near(mut s)
     s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 })
 }
 
@@ -603,7 +688,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             put_back(mut s)
             s.source = home
             s.visit += 1
-            want_wall(mut s)
+            want_near(mut s)
             cmds.after(std.time.millis(FLIGHT_MS), .Land { visit: s.visit })
         }
         .Land { visit } => if visit == s.visit { s.flying = .None }
@@ -823,6 +908,7 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.queue = []
     s.devices = []
     s.liked = .None
+    s.crowded = true
 }
 
 /// Lets go of what belonged to the song that was playing.
@@ -943,14 +1029,12 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
                 if same { return }
                 s.tracks = []
             }
-            for t in page.tracks { want_cover(mut s, t.art_small) }
             for t in move page.tracks { s.tracks.push(t) }
             s.next = page.next
+            want_near(mut s)
         }
-        .Covers { visit, offset, page } => if s.lists.take(visit, offset, page) || s.albums.take(visit, offset, page) {
-            // Those of a wall nobody looks at yet wait for a visit.
-            if visit != AHEAD_ALBUMS || s.source is .Albums { for c in page.items { want_cover(mut s, c.art) } }
-        }
+        // The covers of a wall nobody looks at yet wait for a visit.
+        .Covers { visit, offset, page } => if s.lists.take(visit, offset, page) || s.albums.take(visit, offset, page) { want_near(mut s) }
         .Words { uri, sheet } => {
             s.asking = false
             if s.lyrics_on && s.track() is .Some(t) && t.uri == uri { s.words = .Here { sheet } } else { want_words(mut s) }

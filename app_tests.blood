@@ -317,17 +317,75 @@ test "only the last keystroke searches" {
     assert s.source == .Albums && s.search == ""
 }
 
-test "covers off screen are let go, and those still loading are kept" {
+fn walled(n: u64) -> State {
     let s = ready(playing("a", 0))
+    for i in 0..n { s.lists.items.push(systol.api.Collection { id: "$i", uri: "", title: "$i", art: "w$i" }) }
+    s.covers = []
+    s
+}
+
+/// Asks for what can be seen, and hangs all of it as covers of `bytes` each.
+fn load(mut s: State, mut raw: u32, bytes: u64) {
+    loop {
+        let batch = s.take_covers()
+        if batch.is_empty() { break }
+        assert batch.len() <= COVERS_AT_ONCE
+        for url in batch { raw += 1; s.hang(url, ui.ImageId { raw }, bytes) }
+    }
+}
+
+test "a wall loads the covers near the screen, those on it first, and follows the scroll" {
+    let s = walled(400)
+    s.look(Sight { y: 0.0, w: 1121.0, h: 760.0 })
+    let first = s.take_covers()
+    assert first.len() == COVERS_AT_ONCE && first[0] == "w0" && first[1] == "w1"
+    assert s.take_covers().is_empty()
+    for url in first { s.hang(url, ui.ImageId { raw: 9 }, 1) }
+    // What waits is forgotten once it is out of reach, and asked for again on the way back.
+    assert s.covers.contains("w15") && s.art.contains("w15")
+    s.look(Sight { y: 15_000.0, w: 1121.0, h: 760.0 })
+    let next = s.take_covers()
+    assert !s.art.contains("w15") && !s.covers.contains("w15") && !next.contains("w15") && next.len() == COVERS_AT_ONCE
+    for url in next { s.hang(url, ui.ImageId { raw: 9 }, 1) }
+    s.look(Sight { y: 0.0, w: 1121.0, h: 760.0 })
+    assert s.covers.contains("w15") && !s.covers.contains("w0")
+}
+
+test "every cover of a long wall shows when it is on screen, and what the covers weigh stays bounded" {
+    let s = walled(400)
+    let raw: u32 = 0
+    for step in 0..200u64 {
+        let y = step.to_f32() * 110.0
+        s.look(Sight { y, w: 1121.0, h: 760.0 })
+        load(mut s, mut raw, 360_000)
+        let _ = s.drop_covers(COVERS_WEIGH)
+        assert s.weight <= COVERS_WEIGH && s.weights.len() * 360_000 == s.weight
+        let (cols, side) = systol.view.columns(1121.0 - systol.view.SIDE * 2.0)
+        let row = side + systol.view.CARD_FOOT
+        for i in (y / row).to_u64() * cols..std.num.min(((y + 760.0) / row).to_u64() * cols + cols, 400) { assert !s.cover("w$i").is_none() }
+    }
+}
+
+test "covers out of reach are let go, those of the walls last, and those still loading are kept" {
+    let s = walled(1)
     s.tracks = [tune("x")]
+    s.source = .Liked
     s.art = Map.new()
-    s.art.insert("https://i/x", ui.ImageId { raw: 1 })
-    s.art.insert("https://i/gone", ui.ImageId { raw: 2 })
     s.art.insert("https://i/loading", ui.ImageId.none())
-    s.art.insert(systol.ink.DISC.clone(), ui.ImageId { raw: 3 })
-    assert s.drop_covers(10).is_empty()
-    assert s.drop_covers(1) == [ui.ImageId { raw: 2 }]
-    assert s.art.contains("https://i/x") && s.art.contains("https://i/loading") && !s.art.contains("https://i/gone") && s.art.contains(systol.ink.DISC)
+    s.hang("https://i/x", ui.ImageId { raw: 1 }, 10)
+    s.hang("w0", ui.ImageId { raw: 2 }, 10)
+    s.hang("https://i/gone", ui.ImageId { raw: 3 }, 10)
+    s.hang(systol.ink.DISC, ui.ImageId { raw: 4 }, 10)
+    assert s.weight == 30 && s.drop_covers(30).is_empty()
+    s.crowded = true
+    assert s.drop_covers(20) == [ui.ImageId { raw: 3 }]
+    s.crowded = true
+    assert s.drop_covers(0) == [ui.ImageId { raw: 2 }] && s.weight == 10
+    assert s.art.contains("https://i/x") && s.art.contains("https://i/loading") && s.art.contains(systol.ink.DISC)
+    // Nothing of the account stays after a sign-out.
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .SignedOut { client_id: "" }, mut cmds)
+    assert s.drop_covers(COVERS_WEIGH) == [ui.ImageId { raw: 1 }] && s.weight == 0
 }
 
 test "client ids and links are checked before they are used" {
