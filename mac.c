@@ -75,24 +75,36 @@ void systol_woken(void) {
     while (read(ends[0], bytes, sizeof bytes) > 0) {}
 }
 
-// Two window-sized images instead of the toolkit's three. The third only helps a window that draws without pause.
-// Returns whether the view holds such images: menus and other windows that macOS adds do not.
-static int keep_two_images(id view) {
+// Calls `use` with each layer in the view that shows what the toolkit draws. Returns whether there is one:
+// menus and other windows that macOS adds have none.
+static int each_surface(id view, void (*use)(id layer)) {
     int ours = 0;
     id layer = ((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("layer"));
     if (layer && ((BOOL (*)(id, SEL, Class))objc_msgSend)(layer, sel_registerName("isKindOfClass:"), objc_getClass("CAMetalLayer"))) {
-        ((void (*)(id, SEL, unsigned long))objc_msgSend)(layer, sel_registerName("setMaximumDrawableCount:"), 2);
+        use(layer);
         ours = 1;
     }
     CFArrayRef inside = (CFArrayRef)((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("subviews"));
-    for (CFIndex i = 0; inside && i < CFArrayGetCount(inside); i++) ours |= keep_two_images((id)CFArrayGetValueAtIndex(inside, i));
+    for (CFIndex i = 0; inside && i < CFArrayGetCount(inside); i++) ours |= each_surface((id)CFArrayGetValueAtIndex(inside, i), use);
     return ours;
+}
+
+// Two window-sized images instead of the toolkit's three. The third only helps a window that draws without pause.
+static void keep_two_images(id layer) { ((void (*)(id, SEL, unsigned long))objc_msgSend)(layer, sel_registerName("setMaximumDrawableCount:"), 2); }
+
+// A new size makes the layer forget the image it is not showing, 13 MB in a window of the first size.
+// The old size comes back at once, so the next frame is drawn as usual, into a new image.
+static void drop_spare_image(id layer) {
+    CGSize size = ((CGSize (*)(id, SEL))objc_msgSend)(layer, sel_registerName("drawableSize"));
+    void (*resize)(id, SEL, CGSize) = (void (*)(id, SEL, CGSize))objc_msgSend;
+    resize(layer, sel_registerName("setDrawableSize:"), (CGSize){1, 1});
+    resize(layer, sel_registerName("setDrawableSize:"), size);
 }
 
 static void changed(CFNotificationCenterRef from, void *self, CFNotificationName name, const void *window, CFDictionaryRef info) {
     (void)from; (void)name; (void)info;
     if (self) {
-        if (!keep_two_images(((id (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("contentView")))) return;
+        if (!each_surface(((id (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("contentView")), keep_two_images)) return;
         const unsigned long visible = 1ul << 1; // NSWindowOcclusionStateVisible
         unsigned long state = ((unsigned long (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("occlusionState"));
         atomic_store(&hidden, !(state & visible));
@@ -144,6 +156,26 @@ static id through_glass(id event) {
     CGPoint inside = ours ? ((CGPoint (*)(id, SEL, CGPoint))objc_msgSend)(window, sel_registerName("convertPointFromScreen:"), at) : outside;
     post(pointer_event(event, 5, inside, number_of(window)), 1); // NSEventTypeMouseMoved
     return NULL;
+}
+
+static void rested(CFRunLoopTimerRef timer, void *info) {
+    (void)timer; (void)info;
+    CFArrayRef windows = (CFArrayRef)((id (*)(id, SEL))objc_msgSend)(shared_app(), sel_registerName("windows"));
+    for (CFIndex i = 0; windows && i < CFArrayGetCount(windows); i++)
+        each_surface(((id (*)(id, SEL))objc_msgSend)((id)CFArrayGetValueAtIndex(windows, i), sel_registerName("contentView")), drop_spare_image);
+}
+
+// Call it each time the window is drawn. Two seconds after the last time the spare image goes. While a song
+// plays in sight the clock draws every second, and a new image each time would double that work: so in practice
+// it goes while the window is covered, or nothing plays. After Cmd-H macOS holds on to both images all the same.
+void systol_drawn(void) {
+    static CFRunLoopTimerRef rest;
+    const double never = 1e10;
+    if (!rest) {
+        rest = CFRunLoopTimerCreate(NULL, never, never, 0, 0, rested, NULL);
+        CFRunLoopAddTimer(CFRunLoopGetMain(), rest, kCFRunLoopCommonModes);
+    }
+    CFRunLoopTimerSetNextFireDate(rest, CFAbsoluteTimeGetCurrent() + 2.0);
 }
 
 static BOOL no(id self, SEL name) { (void)self; (void)name; return 0; }

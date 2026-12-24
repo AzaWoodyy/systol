@@ -14,6 +14,8 @@ pub extern service MacSys {
     fn watch() -> i32 = "systol_watch"
     /// Moves the window with the pointer that just pressed on its bar, or zooms it after a second press.
     fn drag_window(twice: i32) = "systol_drag_window"
+    /// Call it each time the window is drawn. After two seconds without, it frees the image kept for the next frame.
+    fn drawn() = "systol_drawn"
     /// Empties the pipe. Call it before reading the messages.
     fn woken() = "systol_woken"
 }
