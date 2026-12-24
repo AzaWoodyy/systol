@@ -4,6 +4,8 @@ namespace systol.session
 priv const EARLY_MS: u64 = 60_000
 /// Spotify answers well before this, or not at all. The jobs behind wait as long.
 priv const PATIENCE_MS: u64 = 8_000
+/// How long the jobs in line share the failure of one renewal, so that each does not try its own.
+priv const SHARED_MS: u64 = 3_000
 
 @derive(Eq, Show)
 pub enum Fault {
@@ -27,6 +29,9 @@ pub struct Session {
     priv access: str = ""
     priv refresh: str = ""
     priv expires_ms: u64 = 0
+    /// Until when nothing is asked, and the reason: Spotify wants a break, or gave no token just now.
+    priv rest_ms: u64 = 0
+    priv reason: Fault = .SignedOut
     /// Set when the refresh token changed and has not been handed over for saving.
     priv unsaved: bool = false
 }
@@ -111,10 +116,23 @@ priv fn renew(mut s: Session) needs { http.Client, std.sys.Clock } fails { Fault
     ])?
 }
 
+/// Remembers a failure that holds for every request.
+pub fn Session.rest(mut s: Session, fault: Fault) needs { std.sys.Clock } {
+    let until = now_ms() + if fault is .RateLimited { secs } { std.num.max(secs, 1) * 1000 } else { SHARED_MS }
+    if until > s.rest_ms { s.rest_ms = until; s.reason = fault.clone() }
+}
+
 /// The access token, renewed first when it is about to run out or is the one Spotify just `refused`.
+/// Every request passes here, so none leaves during a break.
 /// Another thread may have renewed that one already.
 pub fn Session.token(mut s: Session, refused: str = "") -> str needs { http.Client, std.sys.Clock } fails { Fault } {
-    if s.access.is_empty() || s.access == refused || now_ms() + EARLY_MS >= s.expires_ms { renew(mut s)? }
+    let now = now_ms()
+    if now < s.rest_ms {
+        fail if s.reason is .RateLimited { .. } { Fault.RateLimited { secs: (s.rest_ms - now + 999) / 1000 } } else { s.reason.clone() }
+    }
+    if s.access.is_empty() || s.access == refused || now + EARLY_MS >= s.expires_ms {
+        renew(mut s) catch { fault => { if !(fault is .SignedOut) { s.rest(fault) }; fail fault } }
+    }
     s.access.clone()
 }
 

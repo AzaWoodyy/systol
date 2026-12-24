@@ -174,7 +174,11 @@ priv fn call(session: std.sync.Mutex<systol.session.Session>, replies: std.sync.
         let fresh = token(session, replies, access)?
         resp = systol.session.send(fresh, method, path, body)?
     }
-    if !resp.is_ok() { fail systol.session.fault_of(resp) }
+    if !resp.is_ok() {
+        let fault = systol.session.fault_of(resp)
+        if fault is .RateLimited { .. } { session.with { mut s => s.rest(fault) } }
+        fail fault
+    }
     resp.text() ?? ""
 }
 
@@ -291,7 +295,7 @@ pub fn run(session: std.sync.Mutex<systol.session.Session>, jobs: std.sync.Chann
         post(session, ends, job.lane(), move reply, replies)
         systol.mac.Bell.ring()
         // The token comes while the window still opens, so that its first list need not wait for it. After
-        // a failure the list asks again, and says what is wrong.
+        // a failure the list behind it says what is wrong.
         if back { let _ = try token(session, replies) }
     }
 }

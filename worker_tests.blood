@@ -31,12 +31,16 @@ test "an old sign-in is renewed first, and the new refresh token is kept" {
 }
 
 test "a revoked sign-in is forgotten, and a passing failure is not" {
-    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Clock.Test } {
         let replies = std.sync.Channel.new<Reply>(0)
         http.ClientStubCtrl.on_post("/api/token", 503, "busy")
         let session = signed_in()
         assert (try call(session, replies, .Get, "/me/player")).err() is .Some(.Refused { .. })
         assert session.with { mut s => s.take_unsaved() == .None && s.can_resume() } && replies.try_recv() is .Err(_)
+        // Those in line hear of it without a try of their own.
+        assert (try call(session, replies, .Get, "/me/player")).err() is .Some(.Refused { .. })
+        assert http.ClientStubCtrl.requests().len() == 1
+        std.sys.Clock.Test.advance(std.time.seconds(3))
         http.ClientStubCtrl.clear_routes()
         http.ClientStubCtrl.on_post("/api/token", 400, r#"{"error":"invalid_grant"}"#)
         assert (try call(session, replies, .Get, "/me/player")).err() == .Some(.SignedOut)
@@ -67,6 +71,30 @@ test "a refresh token Spotify replaced is saved even when the request that neede
         let session = signed_in()
         assert (try call(session, replies, .Get, "/me/player")).err() is .Some(.Offline { .. })
         assert saved(replies) == "second"
+        let _ = std.sync.Mutex.into_inner(move session)
+        std.sync.Channel.release(move replies)
+    }
+}
+
+test "nothing leaves during the break Spotify asked for, not even for a token" {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Clock.Test } {
+        let replies = std.sync.Channel.new<Reply>(0)
+        http.ClientStubCtrl.on_post("/api/token", 429, "{}")
+        let session = signed_in()
+        assert (try call(session, replies, .Get, "/me/player")).err() == .Some(.RateLimited { secs: 5 })
+        std.sys.Clock.Test.advance(std.time.millis(1500))
+        assert (try call(session, replies, .Get, "/me/player")).err() == .Some(.RateLimited { secs: 4 })
+        assert http.ClientStubCtrl.requests().len() == 1
+        std.sys.Clock.Test.advance(std.time.millis(3500))
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
+        http.ClientStubCtrl.on_get("/v1/me/tracks", 429, "{}")
+        http.ClientStubCtrl.on_put("/v1/me/player/pause", 204, "")
+        assert (try call(session, replies, .Get, "/me/tracks")).err() == .Some(.RateLimited { secs: 5 })
+        assert (try call(session, replies, .Put, "/me/player/pause")).err() == .Some(.RateLimited { secs: 5 })
+        std.sys.Clock.Test.advance(std.time.seconds(5))
+        assert (try call(session, replies, .Put, "/me/player/pause")).ok() == .Some("")
+        assert http.ClientStubCtrl.requests().len() == 4
         let _ = std.sync.Mutex.into_inner(move session)
         std.sync.Channel.release(move replies)
     }
