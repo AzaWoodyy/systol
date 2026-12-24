@@ -553,7 +553,7 @@ priv fn say(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
 
 priv fn shelve(mut s: State, move shelf: Shelf) {
     if shelf.tracks.is_empty() || shelf.source is .Search { .. } { return }
-    s.shelves = s.shelves.filter { old => old.source != shelf.source }
+    s.shelves.retain { old => old.source != shelf.source }
     s.shelves.push(shelf)
     if s.shelves.len() > SHELVES { let _ = try s.shelves.remove(0) }
 }
@@ -566,12 +566,21 @@ priv fn put_back(mut s: State) {
     s.total = .None
 }
 
+/// The songs of the open list leave their shelf, so nothing is copied. They go back with [[put_back]].
+priv fn take_down(mut s: State) {
+    let .Some(at) = s.shelves.find_index { old => old.source == s.source } else { return }
+    let old = s.shelves.remove(at) catch { _ => return }
+    s.next = old.next
+    s.total = old.total
+    s.tracks = old.tracks
+}
+
 priv fn go(mut s: State, move source: systol.worker.Source) {
     put_back(mut s)
     forgive(mut s)
     s.source = source
     s.visit += 1
-    for old in s.shelves { if old.source == s.source { s.tracks = old.tracks.clone(); s.next = old.next; s.total = old.total } }
+    take_down(mut s)
     match s.source {
         // What a wall shows stays until its new page is here.
         .Playlists => { s.lists.visit = s.visit; s.lists.loading = true; s.lists.broken = false }
@@ -1114,6 +1123,8 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
         .Speaker { news } => if s.account is .In { hear(mut s, news) }
         .Tracks { visit, offset, page } => {
             if visit == AHEAD_LIKED {
+                // Opened in the meantime, it has its own request.
+                if s.source is .Liked { return }
                 for old in s.shelves { if old.source is .Liked { return } }
                 shelve(mut s, Shelf { source: .Liked, tracks: page.tracks, next: page.next, total: page.total })
                 return

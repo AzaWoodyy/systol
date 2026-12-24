@@ -82,6 +82,25 @@ test "a song or a playlist removed past the first page leaves, though the first 
     assert s.albums.items.len() == 2 && s.albums.next == .Some(2)
 }
 
+test "moving between long lists copies none of their songs" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    for name in ["p", "q", "r"] {
+        update(mut s, .Go { source: .Playlist(systol.api.Collection { id: name.clone(), uri: "", title: "" }) }, mut cmds)
+        let tracks: Vec<systol.api.Track> = []
+        for i in 0..1000u64 { tracks.push(tune("a name too long to fit inside the string $i")) }
+        receive(mut s, .Tracks { visit: s.visit, offset: 0, page: systol.api.TrackPage { tracks } }, mut cmds)
+    }
+    s.outbox = []
+    s.covers = []
+    let before = std.perf.heap_allocs()
+    put_back(mut s)
+    s.source = .Playlist(systol.api.Collection { id: "p", uri: "", title: "" })
+    take_down(mut s)
+    let made = std.perf.heap_allocs() - before
+    assert s.tracks.len() == 1000 && s.shelves.len() == 2 && made < 100
+}
+
 test "the position moves with the clock and stops at the end of the song" {
     let s = ready(playing("a", 10_000))
     s.now_ms = 4000
