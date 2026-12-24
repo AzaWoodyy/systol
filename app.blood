@@ -24,7 +24,7 @@ pub enum Msg {
     MoveWindow { twice: bool }
     Go { source: systol.worker.Source }
     /// The cover that travelled between a wall and a page is there.
-    Land { visit: u64 }
+    Land { flight: u64 }
     /// From a playlist or an album to the wall it hangs on.
     Back
     More
@@ -153,6 +153,8 @@ pub struct State {
     pub shelves: Vec<Shelf> = []
     /// The playlist or album whose cover travels between its wall and its page.
     pub flying: Option<str> = .None
+    /// Counts the flights, so that the end of an earlier one does not end this one.
+    pub flight: u64 = 0
     /// The open list did not load, so an empty shelf says nothing about it.
     pub broken: bool = false
     pub search: str = ""
@@ -609,9 +611,12 @@ pub fn State.fills(mut s: State, whole: bool) {
     s.whole = whole
 }
 
-/// The cover of the open playlist or album leaves for its new place.
-priv fn take_off(mut s: State) {
+/// The cover of the open playlist or album leaves for its new place. It lands by the clock alone:
+/// a visit that starts meanwhile, such as the next page of the wall, must not keep it in the air.
+priv fn take_off(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.flying = match s.source { .Playlist(c) | .Album(c) => .Some(c.id.clone()), _ => .None }
+    s.flight += 1
+    if s.flying.is_some() { cmds.after(std.time.millis(FLIGHT_MS), .Land { flight: s.flight }) }
 }
 
 priv fn poll(mut s: State) {
@@ -733,22 +738,20 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // The tabs are outside the island too.
             s.open = false
             go(mut s, source)
-            take_off(mut s)
-            if s.flying.is_some() { cmds.after(std.time.millis(FLIGHT_MS), .Land { visit: s.visit }) }
+            take_off(mut s, mut cmds)
         }
         .Back => {
             let home: systol.worker.Source = if s.source is .Album(_) { .Albums } else { .Playlists }
             let wall = if home is .Albums { s.albums } else { s.lists }
             if wall.items.is_empty() { go(mut s, home); return }
-            take_off(mut s)
+            take_off(mut s, mut cmds)
             put_back(mut s)
             forgive(mut s)
             s.source = home
             s.visit += 1
             want_near(mut s)
-            cmds.after(std.time.millis(FLIGHT_MS), .Land { visit: s.visit })
         }
-        .Land { visit } => if visit == s.visit { s.flying = .None }
+        .Land { flight } => if flight == s.flight { s.flying = .None }
         .More => if s.source is .Playlists || s.source is .Albums {
             let visit = s.visit + 1
             let from = if s.source is .Albums { s.albums.more(visit) } else { s.lists.more(visit) }

@@ -742,3 +742,34 @@ test "the window sleeps until something changes on it, and until the end of the 
     s.hidden = true
     assert s.rest_ms() == .None
 }
+
+/// Delivers what `cmds` holds for later, as the window does once the delays are over.
+fn later(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let spare = ui.Cmds.new<Msg>()
+    while cmds.pop() is .Some(e) { if e is .After { msg, .. } { update(mut s, msg.clone(), mut spare) } }
+}
+
+test "a cover lands whatever is asked for during its flight, and only its last flight ends it" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Playlists }, mut cmds)
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: hung(["p", "q"], .Some(2)) }, mut cmds)
+    let first = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Playlist(s.lists.items[0].clone()) }, mut first)
+    update(mut s, .Back, mut cmds)
+    assert s.flying == .Some("p")
+    // The way there is over, the way back is not.
+    later(mut s, mut first)
+    assert s.flying == .Some("p")
+    // The next page of the wall is a visit of its own.
+    update(mut s, .More, mut cmds)
+    later(mut s, mut cmds)
+    assert s.flying.is_none()
+    // So is a search typed right after the press on a cover.
+    update(mut s, .Go { source: .Playlist(s.lists.items[1].clone()) }, mut cmds)
+    update(mut s, .SearchText { text: "night" }, mut cmds)
+    update(mut s, .SearchSettled { turn: s.search_turn }, mut cmds)
+    assert s.source is .Search { .. } && s.flying == .Some("q")
+    later(mut s, mut cmds)
+    assert s.flying.is_none()
+}
