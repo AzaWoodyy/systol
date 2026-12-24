@@ -13,8 +13,8 @@ Package {
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     ffi: Ffi {
-        symbols: ["systol_add_fonts", "systol_is_dark", "systol_is_hidden", "systol_is_whole", "systol_watch", "systol_ring", "systol_woken", "systol_drag_window", "systol_drawn", "systol_is_calm"]
-        macos: Link { c_sources: ["mac.c"], c_flags: ["-std=c23", "-Wall", "-Wextra"], frameworks: ["CoreFoundation", "CoreGraphics", "CoreText"] }
+        symbols: ["systol_warm_up", "systol_add_fonts", "systol_is_dark", "systol_is_hidden", "systol_is_whole", "systol_watch", "systol_ring", "systol_woken", "systol_drag_window", "systol_drawn", "systol_is_calm"]
+        macos: Link { c_sources: ["mac.c"], c_flags: ["-std=c23", "-Wall", "-Wextra"], frameworks: ["CoreFoundation", "CoreGraphics", "CoreText", "Metal"] }
     }
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

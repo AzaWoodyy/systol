@@ -2,6 +2,8 @@
 namespace systol.mac
 
 pub extern service MacSys {
+    /// Starts what the first picture needs, on other threads. Call it first, once.
+    fn warm_up() = "systol_warm_up"
     /// Whether macOS is in dark mode now.
     fn is_dark() -> i32 = "systol_is_dark"
     /// Whether macOS is asked to reduce motion.
@@ -10,7 +12,7 @@ pub extern service MacSys {
     fn is_hidden() -> i32 = "systol_is_hidden"
     /// Whether the window fills the screen, or is on its way there.
     fn is_whole() -> i32 = "systol_is_whole"
-    /// Makes the app's own fonts known by name, and says how many macOS took.
+    /// Waits until the app's own fonts are known by name, and says how many macOS took.
     fn add_fonts() -> i32 = "systol_add_fonts"
     /// Opens the pipe that wakes the window, and has macOS write to it when one of the answers above changes.
     fn watch() -> i32 = "systol_watch"

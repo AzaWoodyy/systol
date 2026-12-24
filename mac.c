@@ -4,12 +4,15 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
+#include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <unistd.h>
+
+extern id MTLCreateSystemDefaultDevice(void);
 
 static const uint8_t font_wordmark[] = {
 #embed "fonts/anton.woff2"
@@ -26,26 +29,75 @@ static const uint8_t font_head[] = {
 #embed "fonts/openmono-cond-500.woff2"
 };
 
-// Makes the fonts known by name to this process only. Returns how many macOS took.
-int32_t systol_add_fonts(void) {
-    const struct { const uint8_t *bytes; CFIndex len; } fonts[] = {
-        {font_wordmark, sizeof font_wordmark}, {font_text, sizeof font_text},
-        {font_bold, sizeof font_bold}, {font_head, sizeof font_head},
-    };
-    int32_t taken = 0;
-    for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++) {
+static const struct { const uint8_t *bytes; CFIndex len; } fonts[] = {
+    {font_wordmark, sizeof font_wordmark}, {font_text, sizeof font_text}, {font_bold, sizeof font_bold}, {font_head, sizeof font_head},
+};
+enum { FONTS = sizeof fonts / sizeof *fonts };
+static CFStringRef font_names[FONTS]; // NULL for one macOS refused
+static dispatch_group_t fonts_added;
+
+static void add_fonts(void *unused) {
+    (void)unused;
+    for (size_t i = 0; i < FONTS; i++) {
         CFDataRef data = CFDataCreateWithBytesNoCopy(NULL, fonts[i].bytes, fonts[i].len, kCFAllocatorNull);
         CGDataProviderRef from = data ? CGDataProviderCreateWithCFData(data) : NULL;
         CGFontRef font = from ? CGFontCreateWithDataProvider(from) : NULL;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
         // Its replacement takes descriptors, and those made from memory cannot be registered.
-        if (font && CTFontManagerRegisterGraphicsFont(font, NULL)) taken++;
+        if (font && CTFontManagerRegisterGraphicsFont(font, NULL)) font_names[i] = CGFontCopyPostScriptName(font);
 #pragma clang diagnostic pop
         if (font) CFRelease(font);
         if (from) CFRelease(from);
         if (data) CFRelease(data);
     }
+}
+
+// Before the first letter of a font, CoreText works out which languages the font can write.
+static void warm_fonts(void *unused) {
+    (void)unused;
+    CGContextRef page = CGBitmapContextCreate(NULL, 16, 16, 8, 16, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+    for (size_t i = 0; page && i < FONTS; i++) {
+        CTFontRef font = font_names[i] ? CTFontCreateWithName(font_names[i], 13, NULL) : NULL;
+        UniChar letter = 'A';
+        CGGlyph glyph;
+        if (font && CTFontGetGlyphsForCharacters(font, &letter, &glyph, 1)) CTFontDrawGlyphs(font, &glyph, &(CGPoint){2, 2}, 1, page);
+        if (font) CFRelease(font);
+    }
+    if (page) CFRelease(page);
+}
+
+// The connection to the window server.
+static void warm_display(void *unused) { (void)unused; (void)CGMainDisplayID(); }
+
+// The graphics processor. The toolkit gets the same object, which lives as long as the app.
+static void warm_metal(void *unused) { (void)unused; (void)MTLCreateSystemDefaultDevice(); }
+
+// The first symbol opens the catalog that holds them all.
+static void warm_symbols(void *unused) {
+    (void)unused;
+    id symbol = ((id (*)(Class, SEL, CFStringRef, id))objc_msgSend)(objc_getClass("NSImage"),
+        sel_registerName("imageWithSystemSymbolName:accessibilityDescription:"), CFSTR("play.fill"), NULL);
+    CGRect box = {{0, 0}, {28, 28}};
+    if (symbol) ((id (*)(id, SEL, CGRect *, id, id))objc_msgSend)(symbol, sel_registerName("CGImageForProposedRect:context:hints:"), &box, NULL, NULL);
+}
+
+// Starts what the first picture needs and any thread may do, while the window's thread goes on.
+void systol_warm_up(void) {
+    dispatch_queue_t now = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
+    fonts_added = dispatch_group_create();
+    dispatch_group_async_f(fonts_added, now, NULL, add_fonts);
+    dispatch_group_notify_f(fonts_added, now, NULL, warm_fonts);
+    dispatch_async_f(now, NULL, warm_display);
+    dispatch_async_f(now, NULL, warm_metal);
+    dispatch_async_f(now, NULL, warm_symbols);
+}
+
+// Waits until the fonts are known by name to this process, and to it only. Returns how many macOS took.
+int32_t systol_add_fonts(void) {
+    dispatch_group_wait(fonts_added, DISPATCH_TIME_FOREVER);
+    int32_t taken = 0;
+    for (size_t i = 0; i < FONTS; i++) taken += font_names[i] != NULL;
     return taken;
 }
 

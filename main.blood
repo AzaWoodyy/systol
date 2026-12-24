@@ -107,6 +107,7 @@ priv fn sight(mut r: ui.app.Runner<ui.app.Main, app.Msg>, list: ui.Id) -> Option
 
 pub fn main() -> u8 {
     provide { mac.MacSys, mac.Bell, http.Client.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live } {
+        mac.MacSys.warm_up()
         let o = options(std.os.args())
         let jobs = std.sync.Channel.new<worker.Job>(0)
         let replies = std.sync.Channel.new<worker.Reply>(0)
