@@ -91,8 +91,8 @@ priv fn Wall.take(mut w: Wall, visit: u64, offset: u64, page: systol.api.Collect
     w.loading = false
     w.broken = false
     if offset == 0 {
-        // A second look that finds the same start keeps the pages after it.
-        let same = w.items.len() > page.items.len()
+        // A second look that finds the same start keeps the pages after it, if there still are any.
+        let same = page.next.is_some() && w.items.len() > page.items.len()
         if same { for i in 0..page.items.len() { if w.items[i] != page.items[i] { same = false; break } } }
         if same { return true }
         w.items = []
@@ -164,6 +164,8 @@ pub struct State {
     /// What the device was last told, and whether to wait before telling it more.
     pub volume_told: Option<u64> = .None
     pub volume_rests: bool = false
+    /// Until when Spotify asked for a break.
+    pub break_ms: u64 = 0
 
     /// The panel the island shows, also while it closes over it.
     pub panel: Panel = .Lyrics
@@ -526,10 +528,11 @@ priv fn tell_volume(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let .Some(percent) = s.volume else { return }
     if s.volume_rests || s.volume_told == s.volume { return }
     s.volume_rests = true
-    cmds.after(std.time.millis(VOLUME_REST_MS), .VolumeRested)
+    let left = s.break_ms.saturating_sub(s.now_ms)
+    cmds.after(std.time.millis(if left > 0 { left.to_i64() } else { VOLUME_REST_MS }), .VolumeRested)
     // Behind an answer that is late, steps would only pile up. No look at the player either: it would
     // come back with the volume from before.
-    if s.open_jobs > 0 { s.poll_at_ms = s.now_ms + SETTLE_MS; return }
+    if left > 0 || s.open_jobs > 0 { s.poll_at_ms = s.now_ms + left + SETTLE_MS; return }
     s.volume_told = s.volume
     command(mut s, .Volume { percent })
 }
@@ -665,7 +668,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.volume = .Some(percent)
             // A snapshot asked for before the drag would put the slider back.
             s.turn += 1
-            s.poll_at_ms = s.now_ms + SETTLE_MS
+            s.poll_at_ms = std.num.max(s.now_ms, s.break_ms) + SETTLE_MS
             tell_volume(mut s, mut cmds)
         }
         .VolumeRested => { s.volume_rests = false; tell_volume(mut s, mut cmds) }
@@ -780,8 +783,8 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
     if unliked is .Some(was) && s.track() is .Some(t) && t.uri == was.0 { s.liked = .Some(was.1) }
     s.poll_at_ms = s.now_ms + POLL_IDLE_MS
     match fault {
-        .SignedOut => signed_out(mut s)
-        .RateLimited { secs } => { s.poll_at_ms = s.now_ms + std.num.max(secs, 1) * 1000; s.speaker_look_ms = s.poll_at_ms }
+        .SignedOut => signed_out(mut s, mut cmds)
+        .RateLimited { secs } => { s.poll_at_ms = s.now_ms + std.num.max(secs, 1) * 1000; s.break_ms = s.poll_at_ms; s.speaker_look_ms = s.poll_at_ms }
         .NoDevice => { show(mut s, .Devices); s.player = .None; s.volume = .None; nothing_plays(mut s) }
         // Another look undoes whatever was shown ahead of the refusal, unless looking is what failed.
         .NeedsPremium | .Refused { .. } => if !poll { s.poll_at_ms = s.now_ms + SETTLE_MS }
@@ -791,7 +794,8 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
     say(mut s, explain(fault), mut cmds)
 }
 
-priv fn signed_out(mut s: State) {
+priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.full { turn_full(mut s, mut cmds) }
     s.account = .Out
     s.speaker = .Off
     s.setup = false
@@ -808,7 +812,6 @@ priv fn signed_out(mut s: State) {
     s.shelves = []
     s.source = .Playlists
     s.open = false
-    s.full = false
     s.words = .Unasked
     s.queue = []
     s.devices = []
@@ -902,7 +905,7 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
             // A cancelled sign-in answers late. By then another one may be waiting.
             if s.open_jobs > 1 && s.account is .Waiting { return }
             if !client_id.is_empty() { s.client_id = client_id }
-            signed_out(mut s)
+            signed_out(mut s, mut cmds)
         }
         .OpenBrowser { url } => s.errands.push(.Browse { url })
         .Keep { client_id, refresh } => s.errands.push(.Keep { client_id, refresh })
@@ -926,8 +929,8 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
             s.loading = false
             s.broken = false
             if offset == 0 {
-                // The list came off its shelf. The same start keeps the pages after it.
-                let same = s.tracks.len() >= page.tracks.len() && !page.tracks.is_empty()
+                // The list came off its shelf. The same start keeps the pages after it, if there still are any.
+                let same = page.next.is_some() && s.tracks.len() >= page.tracks.len() && !page.tracks.is_empty()
                 if same { for i in 0..page.tracks.len() { if s.tracks[i] != page.tracks[i] { same = false; break } } }
                 if same { return }
                 s.tracks = []

@@ -140,6 +140,19 @@ test "the empty part of the bar moves the window, and the tabs in it still answe
     assert s.errands == [.MoveWindow { twice: false }]
 }
 
+/// Says whether what fills `at` was painted as under the pointer.
+struct Lamp { at: ui.Rect, lit: bool = false }
+
+impl ui.engine.Backend for Lamp {
+    fn present(mut l: Lamp, decl: ui.engine.Decl, shown: ui.engine.Shown, out: ui.engine.Projected, kind: ui.engine.FrameKind) {
+        l.lit = false
+        for q in out.quads { if q.at == l.at && q.state & ui.engine.HOVER != 0 { l.lit = true } }
+    }
+    fn projects_paint() -> bool { true }
+    fn fullscreen(mut l: Lamp) {}
+    fn access(mut l: Lamp, a: ui.engine.Access) {}
+}
+
 test "a song stays lit while the pointer is on the button in its row" {
     let s = house()
     s.source = .Liked
@@ -151,12 +164,18 @@ test "a song stays lit while the pointer is on the button in its row" {
     let song = stage().child("songs0").child("rows0").index(0)
     let r = w.rect_of(song) ?? ui.Rect.zero()
     w.input_with(mut s, .Move { x: r.x + 200.0, y: r.y + 20.0 }, systol.view.draw, on)
-    assert r.w > 0.0
-    assert w.hovered() == song
-    let _ = w.step_with(s, mut sh, ui.OutlineText {}, systol.view.draw)
+    assert r.w > 0.0 && w.hovered() == song
+    let lamp = Lamp { at: r }
+    let _ = w.step_with(s, mut lamp, ui.OutlineText {}, systol.view.draw)
+    assert lamp.lit
     let add = w.rect_of(song.child("row").child("shy").child("add").child("hit")) ?? ui.Rect.zero()
     w.input_with(mut s, .Move { x: add.x + 16.0, y: add.y + 16.0 }, systol.view.draw, on)
     assert w.hovered() == song.child("row").child("shy").child("add").child("hit")
+    let _ = w.step_with(s, mut lamp, ui.OutlineText {}, systol.view.draw)
+    assert lamp.lit
+    w.input_with(mut s, .Move { x: 5.0, y: r.y }, systol.view.draw, on)
+    let _ = w.step_with(s, mut lamp, ui.OutlineText {}, systol.view.draw)
+    assert !lamp.lit
 }
 
 test "the volume sits in the island, and the full-screen lyrics leave by their button" {

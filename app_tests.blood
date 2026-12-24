@@ -51,6 +51,10 @@ test "a list seen before, or loaded ahead, shows at once, and its first page is 
     update(mut s, .Go { source: .Liked }, mut cmds)
     receive(mut s, .Tracks { visit: s.visit, offset: 0, page: systol.api.TrackPage { tracks: [tune("new"), tune("a")], next: .Some(2) } }, mut cmds)
     assert s.tracks == [tune("new"), tune("a")] && s.next == .Some(2)
+    // So is a last song that is gone.
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    receive(mut s, .Tracks { visit: s.visit, offset: 0, page: systol.api.TrackPage { tracks: [tune("new")] } }, mut cmds)
+    assert s.tracks == [tune("new")] && s.next.is_none()
     receive(mut s, .SignedOut { client_id: "" }, mut cmds)
     assert s.shelves.is_empty() && s.tracks.is_empty()
 }
@@ -273,6 +277,11 @@ test "the full-screen lyrics ask for the whole screen, give it back, and count a
     assert s.full && !s.took
     s.fills(false)
     assert !s.full
+    update(mut s, .Full, mut cmds)
+    s.fills(true)
+    let last = ui.Cmds.new<Msg>()
+    receive(mut s, .SignedOut { client_id: "" }, mut last)
+    assert !s.full && !s.took && last.pop() is .Some(.Fullscreen)
 }
 
 test "without a device the device list opens, and a rate limit pauses polling" {
@@ -352,18 +361,29 @@ test "the volume follows the hand a few times a second, ends on its last value, 
     let cmds = ui.Cmds.new<Msg>()
     update(mut s, .VolumeTo { percent: 30 }, mut cmds)
     assert s.outbox == [.Do { command: .Volume { percent: 30 } }]
+    receive(mut s, .Finished, mut cmds)
     update(mut s, .VolumeTo { percent: 40 }, mut cmds)
+    assert s.outbox.len() == 1
+    update(mut s, .VolumeRested, mut cmds)
+    assert s.outbox.len() == 2 && s.outbox[1] == .Do { command: .Volume { percent: 40 } }
     update(mut s, .VolumeTo { percent: 50 }, mut cmds)
     // The answer to the first step is late.
     update(mut s, .VolumeRested, mut cmds)
-    assert s.outbox.len() == 1 && s.volume_now() == .Some(50) && s.poll_at_ms == 1700
+    assert s.outbox.len() == 2 && s.volume_now() == .Some(50) && s.poll_at_ms == 1700
     receive(mut s, .Player { turn: 0, player: .Some(playing("a", 0)) }, mut cmds)
     receive(mut s, .Finished, mut cmds)
     update(mut s, .VolumeRested, mut cmds)
-    assert s.outbox.len() == 2 && s.outbox[1] == .Do { command: .Volume { percent: 50 } }
+    assert s.outbox.len() == 3 && s.outbox[2] == .Do { command: .Volume { percent: 50 } }
     receive(mut s, .Finished, mut cmds)
     update(mut s, .VolumeRested, mut cmds)
-    assert s.outbox.len() == 2
+    assert s.outbox.len() == 3
+    // Spotify asks for a break: the drag waits for its end, and so does the next look.
+    receive(mut s, .Failed { fault: .RateLimited { secs: 5 }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    update(mut s, .VolumeTo { percent: 60 }, mut cmds)
+    assert s.outbox.len() == 3 && s.poll_at_ms == 6700
+    s.now_ms = 6000
+    update(mut s, .VolumeRested, mut cmds)
+    assert s.outbox.len() == 4 && s.volume_now() == .Some(60)
 }
 
 test "a drag ends when a shorter song starts" {
