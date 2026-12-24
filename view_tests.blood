@@ -198,3 +198,19 @@ test "the volume sits in the island, and the full-screen lyrics leave by their b
     settle(mut w, mut s, mut sh, mut ns)
     assert !s.full && w.rect_of(stage()).is_some()
 }
+
+test "Play stays above the island in a low window, under a title of any length" {
+    for title in ["Salt", "Songs my neighbour plays through the wall every single evening"] {
+        for high in [620.0f32, 660.0, 700.0, 720.0, 760.0, 1000.0] {
+            let s = house()
+            s.source = .Playlist(systol.api.Collection { id: "a", uri: "", title: title.clone(), by: "B" })
+            s.tracks = [systol.api.Track { uri: "spotify:track:a", title: "A" }]
+            let w = ui.Scene.open<systol.app.Msg>(512, 960.0, high)
+            let sh = ui.FakeShell {}
+            let ns: u64 = 0
+            settle(mut w, mut s, mut sh, mut ns)
+            let play = w.rect_of(stage().child("what0").child("play")) ?? ui.Rect.zero()
+            assert play.h > 0.0 && play.y + play.h < top_of(w, ui.key("root").child("over").child("isle"))
+        }
+    }
+}

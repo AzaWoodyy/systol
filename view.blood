@@ -183,7 +183,10 @@ priv fn page(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let look = systol.look.look(s.dark)
     let of: Option<systol.api.Collection> = match s.source { .Playlist(a) | .Album(a) => .Some(a.clone()), _ => .None }
     // A low window gives up part of the cover, so that Play stays above the island.
-    let side = std.num.clamp(v.height() - HEAD_H - UNDER - 190.0, 180.0, HERO)
+    let room = v.height() - HEAD_H - UNDER - 190.0
+    let side = std.num.clamp(room, 180.0, HERO)
+    // A third line of title would push Play under it too.
+    let most: u64 = if room - side >= 32.0 { 3 } else { 2 }
     let width = std.num.min(v.width() - SIDE * 2.0 - side - 44.0, 860.0)
     // The cover travels, and the rest comes up behind it. Each part lies on the stage itself:
     // the toolkit fades in what is new, but not what is new inside something new.
@@ -196,9 +199,9 @@ priv fn page(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
         let font = ui.Font.sized(28.0, systol.look.TEXT)
         let title = type_style(mut v, 28.0, systol.look.TEXT, look.ink)
         let lines = wrap(mut v, s.title(), side, font)
-        for i in 0..std.num.min(lines.len(), 3) {
-            // The third line stands for all that is left.
-            let words = if i == 2 && lines.len() > 3 { fit(mut v, "${lines[2]} ${lines[3]}", side, font) } else { lines[i].clone() }
+        for i in 0..std.num.min(lines.len(), most) {
+            // The last line stands for all that is left.
+            let words = if i == most - 1 && lines.len() > most { fit(mut v, "${lines[i]} ${lines[most]}", side, font) } else { lines[i].clone() }
             v.row_ix(i, ui.Box { w: .Fixed(side) }) { mut v => v.text("t", words, title) }
         }
         if of is .Some(a) { line(mut v, "by", a.by, side, 13.0, systol.look.TEXT, look.muted) }
