@@ -11,6 +11,8 @@ pub struct Track {
     pub uri: str
     pub title: str
     pub artists: str = ""
+    /// How many bytes of `artists` name the first one. A name may hold a comma itself.
+    pub lead: u64 = 0
     pub album: str = ""
     pub art_small: str = ""
     pub art_large: str = ""
@@ -146,10 +148,16 @@ priv fn names(artists: Option<Vec<WireArtist>>) -> str {
     std.text.join(out, ", ")
 }
 
+/// The length of the first of [[names]].
+priv fn lead(artists: Option<Vec<WireArtist>>) -> u64 {
+    if artists is .Some(all) { for a in all { if a.name is .Some(n) { return n.len() } } }
+    0
+}
+
 /// `.None` for entries Spotify no longer resolves, which it sends without a uri.
 priv fn track_of(w: WireTrack) -> Option<Track> {
     let .Some(uri) = w.uri.clone() else { return .None }
-    let t = Track { uri, title: w.name.clone() ?? "Untitled", artists: names(w.artists), duration_ms: w.duration_ms ?? 0 }
+    let t = Track { uri, title: w.name.clone() ?? "Untitled", artists: names(w.artists), lead: lead(w.artists), duration_ms: w.duration_ms ?? 0 }
     if w.album is .Some(a) {
         t.album = a.name.clone() ?? ""
         t.art_small = pick_image(a.images, 64)

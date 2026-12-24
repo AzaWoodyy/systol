@@ -15,6 +15,18 @@ test "a sheet is timed, plain or missing" {
 }
 
 test "LRCLIB hears the song's title, first artist, album and length, and nothing else" {
-    let t = systol.api.Track { uri: "spotify:track:secret", title: "A & B", artists: "One, Two", album: "C", duration_ms: 200_600 }
+    let t = systol.api.Track { uri: "spotify:track:secret", title: "A & B", artists: "One, Two", lead: 3, album: "C", duration_ms: 200_600 }
     assert address(t) == "https://lrclib.net/api/get?track_name=A%20%26%20B&artist_name=One&album_name=C&duration=201"
+}
+
+test "an artist whose name has a comma is asked for whole" {
+    let t = systol.api.player(r#"{"item":{"uri":"u","name":"N","artists":[{"name":"Tyler, The Creator"},{"name":"Kali Uchis"}]}}"#)?.track ?? systol.api.Track { uri: "", title: "" }
+    assert t.artists == "Tyler, The Creator, Kali Uchis" && address(t).contains("&artist_name=Tyler%2C%20The%20Creator&")
+}
+
+test "LRCLIB has twelve seconds to answer" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/get", 404, "")
+        assert fetch(systol.api.Track { uri: "u", title: "N" }) == .Missing && http.ClientStubCtrl.requests()[0].timeout.total_ms == 12_000
+    }
 }
