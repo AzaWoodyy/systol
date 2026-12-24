@@ -16,17 +16,17 @@ priv fn options(args: Vec<str>) -> Options {
 }
 
 priv fn serve(demo: bool, jobs: std.sync.Channel<worker.Job>, replies: std.sync.Channel<worker.Reply>)
-    needs { http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
+    needs { mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
 {
     if demo { sillon.demo.run(jobs, replies) } else { sillon.worker.run(jobs, replies) }
 }
 
-priv fn serve_art(demo: bool, wanted: std.sync.Channel<str>, ready: std.sync.Channel<worker.Art>) needs { http.Client } {
+priv fn serve_art(demo: bool, wanted: std.sync.Channel<str>, ready: std.sync.Channel<worker.Art>) needs { mac.Bell, http.Client } {
     if demo { sillon.demo.run_art(wanted, ready) } else { sillon.worker.run_art(wanted, ready) }
 }
 
 priv fn serve_speaker(demo: bool, home: str, orders: std.sync.Channel<speaker.Order>, replies: std.sync.Channel<worker.Reply>)
-    needs { std.sys.Process, std.sys.Fs }
+    needs { mac.Bell, std.sys.Process, std.sys.Fs }
 {
     if !demo && !home.is_empty() { sillon.speaker.run(home, orders, replies) }
 }
@@ -65,20 +65,20 @@ priv fn run_errand(e: app.Errand, orders: std.sync.Channel<speaker.Order>) needs
     }
 }
 
-priv fn shell(s: app.State, shot: Option<str>, mut sh: ui.app.Shell<ui.app.Main, app.Msg>) {
+priv fn shell(s: app.State, wakes: i32, shot: Option<str>, mut sh: ui.app.Shell<ui.app.Main, app.Msg>) {
     sh.window_with(ui.app.MAIN, "Sillon", ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.app.Size { w: 1120.0, h: 760.0 }, min: .Some(ui.app.Size { w: 960.0, h: 620.0 }) }
         capacity: 4096
         theme: if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     })
-    // While the browser has the sign-in there is nothing to hurry for.
-    if s.busy() { sh.every("drain", std.time.millis(if s.account is .Waiting { 250 } else { 30 }), .Drain) }
-    // Signed out, the tick still notices a switch between light and dark.
-    sh.every("tick", std.time.millis(if s.playing() || shot.is_some() { 500 } else { 2000 }), .Tick)
+    // Every message draws the window again, so nothing here repeats without a reason.
+    sh.fd(wakes, .Drain)
+    let rest: Option<u64> = if shot.is_some() { Option<u64>.Some(500) } else { s.rest_ms() }
+    if rest is .Some(ms) { sh.every("tick", std.time.millis(ms.to_i64()), .Tick) }
 }
 
 pub fn main() -> u8 {
-    provide { sillon.look.AppearanceSys, http.Client.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live } {
+    provide { mac.MacSys, mac.Bell, http.Client.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live } {
         let o = options(std.os.args())
         let jobs = std.sync.Channel.new<worker.Job>(0)
         let replies = std.sync.Channel.new<worker.Reply>(0)
@@ -86,6 +86,8 @@ pub fn main() -> u8 {
         let ready = std.sync.Channel.new<worker.Art>(0)
         let home = std.os.env("HOME") ?? ""
         let orders = std.sync.Channel.new<speaker.Order>(0)
+        // Before the threads, which write to it.
+        let wakes = mac.MacSys.watch()
         let code: u8 = scope {
             let serving = fork { serve(o.demo, jobs, replies) }
             let sound = fork { serve_speaker(o.demo, home, orders, replies) }
@@ -95,7 +97,7 @@ pub fn main() -> u8 {
             r.font(sillon.view.DISPLAY, "Futura")
             // The keychain answers on this thread only, so its values travel with the messages.
             let s = if o.demo { app.State.start(true, "", "") } else { app.State.start(false, recall("client_id"), recall("refresh_token")) }
-            s.dark = sillon.look.AppearanceSys.is_dark() != 0
+            s.dark = mac.MacSys.is_dark() != 0
             let opened_ms = sillon.session.now_ms()
             let code: u8 = 0
             loop {
@@ -103,7 +105,6 @@ pub fn main() -> u8 {
                 for url in std.mem.take(mut s.covers) { let _ = wanted.send(url.clone()) }
                 for errand in std.mem.take(mut s.errands) { run_errand(errand, orders) }
                 while ready.try_recv() is .Ok(art) {
-                    s.open_covers -= 1
                     if art.image is .Some(im) {
                         let _ = r.with_window(ui.app.MAIN) { mut w =>
                             s.art.insert(art.url.clone(), w.upload_image(im.pixels, im.w.to_u64(), im.h.to_u64()))
@@ -112,10 +113,14 @@ pub fn main() -> u8 {
                     r.invalidate(ui.app.MAIN)
                 }
                 for id in s.drop_covers(KEEP_COVERS) { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(id) } }
-                let going = r.next(mut s, { s, mut sh => shell(s, o.shot, mut sh) }, { _, s, mut v => sillon.view.draw(s, mut v) },
+                let going = r.next(mut s, { s, mut sh => shell(s, wakes, o.shot, mut sh) }, { _, s, mut v => sillon.view.draw(s, mut v) },
                     { mut s, move msg, mut cmds =>
                         s.now_ms = sillon.session.now_ms()
-                        s.dark = sillon.look.AppearanceSys.is_dark() != 0
+                        if msg is .Drain {
+                            mac.MacSys.woken()
+                            s.dark = mac.MacSys.is_dark() != 0
+                            s.hidden = mac.MacSys.is_hidden() != 0
+                        }
                         while replies.try_recv() is .Ok(reply) { app.receive(mut s, reply, mut cmds) }
                         app.update(mut s, msg, mut cmds)
                     })

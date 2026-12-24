@@ -59,6 +59,8 @@ pub struct State {
     pub demo: bool = false
     /// macOS is in dark mode.
     pub dark: bool = false
+    /// Nothing of the window can be seen, so nothing needs to stay fresh.
+    pub hidden: bool = false
     pub client_id: str = ""
     pub now_ms: u64 = 0
 
@@ -113,7 +115,6 @@ pub struct State {
     /// Jobs sent whose `.Finished` has not come back.
     pub open_jobs: u64 = 0
     pub covers: Vec<str> = []
-    pub open_covers: u64 = 0
     /// Every cover asked for. `ImageId.none()` stands for one that is loading or unreadable.
     pub art: Map<str, ui.ImageId> = Map.new()
 }
@@ -121,6 +122,8 @@ pub struct State {
 pub const DASHBOARD: str = "https://developer.spotify.com/dashboard"
 /// Spotify settles a command a little after it answers.
 priv const SETTLE_MS: u64 = 700
+/// Spotify moves to the next song a little after the end of this one.
+priv const AFTER_SONG_MS: u64 = 400
 priv const POLL_PLAYING_MS: u64 = 5_000
 priv const POLL_IDLE_MS: u64 = 15_000
 /// Past this, Previous goes back to the start of the song. Spotify refuses it when no song came before.
@@ -144,7 +147,27 @@ pub fn State.ask(mut s: State, move job: sillon.worker.Job) {
     s.open_jobs += 1
 }
 
-pub fn State.busy(s: State) -> bool { s.open_jobs > 0 || s.open_covers > 0 }
+/// When to ask Spotify what plays. Behind a hidden window only the end of a song matters, so that the next one shows at once.
+priv fn State.poll_due_ms(s: State) -> Option<u64> {
+    if s.polling { return .None }
+    if !s.hidden { return .Some(s.poll_at_ms) }
+    if !s.playing() { return .None }
+    let left = if s.track() is .Some(t) { t.duration_ms.saturating_sub(s.progress()) } else { 0 }
+    .Some(std.num.max(s.poll_at_ms, s.now_ms + left + AFTER_SONG_MS))
+}
+
+/// After “Not now”, only the list of devices looks for the player.
+priv fn State.seeks_speaker(s: State) -> bool { s.speaker is .Starting || s.speaker is .Unpaired && s.setup }
+
+/// How long the window can sleep, or `.None` until something wakes it.
+pub fn State.rest_ms(s: State) -> Option<u64> {
+    if !(s.account is .In) { return .None }
+    let at = s.poll_due_ms()
+    if s.seeks_speaker() { at = .Some(std.num.min(at ?? s.speaker_look_ms, s.speaker_look_ms)) }
+    // The clock and the groove move once a second.
+    if s.playing() && !s.hidden { at = .Some(std.num.min(at ?? s.now_ms + 1000, s.now_ms + 1000)) }
+    if at is .Some(ms) { .Some(std.num.max(ms.saturating_sub(s.now_ms), 20)) } else { .None }
+}
 
 pub fn State.playing(s: State) -> bool { if s.player is .Some(p) { p.playing } else { false } }
 
@@ -180,7 +203,6 @@ priv fn want_cover(mut s: State, url: str) {
     if url.is_empty() || s.art.contains(url) { return }
     s.art.insert(url.clone(), ui.ImageId.none())
     s.covers.push(url.clone())
-    s.open_covers += 1
 }
 
 pub fn State.cover(s: State, url: str) -> ui.ImageId { s.art.lookup(url) ?? ui.ImageId.none() }
@@ -283,9 +305,8 @@ priv fn play_row(mut s: State, at: u64) {
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match msg {
         .Tick => if s.account is .In {
-            if s.now_ms >= s.poll_at_ms { poll(mut s) }
-            // After “Not now”, only the list of devices looks for it.
-            if (s.speaker is .Starting || s.speaker is .Unpaired && s.setup) && s.now_ms >= s.speaker_look_ms {
+            if s.poll_due_ms() is .Some(at) && s.now_ms >= at { poll(mut s) }
+            if s.seeks_speaker() && s.now_ms >= s.speaker_look_ms {
                 if s.speaker is .Starting && s.now_ms >= s.speaker_since_ms + PAIRED_WITHIN_MS { s.speaker = .Unpaired; s.setup = true }
                 s.speaker_look_ms = s.now_ms + LOOK_MS
                 s.ask(.Devices)
@@ -515,7 +536,7 @@ priv fn see_player(mut s: State, move player: Option<sillon.api.Player>) {
         if t.uri != before { s.seek = .None }
         // Look again just after the song ends, not up to five seconds later.
         let at = s.progress()
-        if s.playing() && t.duration_ms > at { wait = std.num.min(wait, t.duration_ms - at + 400) }
+        if s.playing() && t.duration_ms > at { wait = std.num.min(wait, t.duration_ms - at + AFTER_SONG_MS) }
         if t.uri != before { ask_liked(mut s) }
         if t.uri != before || s.queue_turn != s.turn { s.queue_turn = s.turn; s.ask(.Queue) }
     } else {
@@ -615,10 +636,7 @@ pub fn receive(mut s: State, move r: sillon.worker.Reply, mut cmds: ui.Cmds<Msg>
             for c in move page.items { s.albums.push(c) }
             s.next = page.next
         }
-        .Done => {
-            s.poll_at_ms = s.now_ms + SETTLE_MS
-            cmds.after(std.time.millis(SETTLE_MS.to_i64() + 20), .Tick)
-        }
+        .Done => s.poll_at_ms = s.now_ms + SETTLE_MS
         .Liked { uri, on } => if s.track() is .Some(t) && t.uri == uri { s.liked = .Some(on) }
         .Failed { fault, visit, unliked, poll } => failed(mut s, fault, visit, unliked, poll, mut cmds)
         .Finished => s.open_jobs -= 1

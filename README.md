@@ -60,7 +60,7 @@ Soloist runs only while Sillon is open. A build works for 90 days, and Sillon th
 | `app.blood` | The state and how each message changes it, with no I/O |
 | `view.blood` | The window |
 | `look.blood` | The light and dark colors |
-| `appearance.c` | Reads the light or dark setting of macOS |
+| `mac.blood`, `mac.c` | What macOS tells the app: light or dark, window in view or not. Also the pipe that wakes the window |
 | `demo.blood` | The invented catalogue and player |
 | `main.blood` | Threads, window, keychain |
 

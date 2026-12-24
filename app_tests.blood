@@ -353,3 +353,21 @@ test "signing out deletes the player's key and account too" {
     update(mut s, .SignOut, mut cmds)
     assert s.errands == [.Speaker { order: .Forget }] && s.outbox == [.SignOut]
 }
+
+test "the window sleeps until something changes on it, and until the end of the song when nobody sees it" {
+    let s = ready(playing("a", 0))
+    assert s.rest_ms() == .Some(1000)
+    s.hidden = true
+    assert s.rest_ms() == .Some(200_400)
+    let cmds = ui.Cmds.new<Msg>()
+    s.now_ms = 7000
+    update(mut s, .Tick, mut cmds)
+    assert !s.polling
+    s.hidden = false
+    update(mut s, .Tick, mut cmds)
+    assert s.polling && s.rest_ms() == .Some(1000)
+    receive(mut s, .Player { turn: 0, player: .Some(sillon.api.Player { playing: false, ..playing("a", 0) }) }, mut cmds)
+    assert s.rest_ms() == .Some(15_000)
+    s.hidden = true
+    assert s.rest_ms() == .None
+}

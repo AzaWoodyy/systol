@@ -109,7 +109,7 @@ pub fn valid_key(key: str) -> bool {
 }
 
 /// Follows orders until the channel closes, and tells the window what became of them.
-pub fn run(home: str, orders: std.sync.Channel<Order>, replies: std.sync.Channel<sillon.worker.Reply>) needs { std.sys.Process, std.sys.Fs } {
+pub fn run(home: str, orders: std.sync.Channel<Order>, replies: std.sync.Channel<sillon.worker.Reply>) needs { sillon.mac.Bell, std.sys.Process, std.sys.Fs } {
     let base = "$home/Library/Application Support/Sillon"
     let next: Option<Order> = .None
     loop {
@@ -120,11 +120,14 @@ pub fn run(home: str, orders: std.sync.Channel<Order>, replies: std.sync.Channel
 
 priv fn has(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
 
-priv fn tell(replies: std.sync.Channel<sillon.worker.Reply>, move news: News) { let _ = replies.send(.Speaker { news }) }
+priv fn tell(replies: std.sync.Channel<sillon.worker.Reply>, move news: News) needs { sillon.mac.Bell } {
+    let _ = replies.send(.Speaker { news })
+    sillon.mac.Bell.ring()
+}
 
 /// Does `order`, and gives back the one that interrupted it.
 priv fn obey(base: str, cache: str, order: Order, orders: std.sync.Channel<Order>, replies: std.sync.Channel<sillon.worker.Reply>) -> Option<Order>
-    needs { std.sys.Process, std.sys.Fs }
+    needs { sillon.mac.Bell, std.sys.Process, std.sys.Fs }
 {
     if order is .Forget {
         let _ = try std.sys.Fs.remove_tree("$base/soloist")

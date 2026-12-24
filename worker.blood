@@ -131,7 +131,7 @@ priv fn open(mut s: sillon.session.Session, visit: u64, source: Source, offset: 
 }
 
 priv fn sign_in(mut s: sillon.session.Session, client_id: str, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
-    needs { http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { sillon.session.Fault }
+    needs { sillon.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { sillon.session.Fault }
 {
     s.client_id = client_id.clone()
     let pkce = sillon.auth.Pkce.new() catch { _ => fail .Refused { why: "this Mac gave no random bytes" } }
@@ -139,6 +139,7 @@ priv fn sign_in(mut s: sillon.session.Session, client_id: str, jobs: std.sync.Ch
     defer std.sys.Net.close_quiet(move listener)
     let port = std.sys.Net.local_port(listener) catch { _ => fail .Refused { why: "the sign-in listener has no port" } }
     let _ = replies.send(.OpenBrowser { url: sillon.auth.authorize_url(client_id, port, pkce) })
+    sillon.mac.Bell.ring()
     let outcome = sillon.auth.await_code(listener, pkce.state) { => jobs.len() > 0 || jobs.is_closed() }
     match outcome {
         .Code(code) => { s.redeem(code, pkce.verifier, sillon.auth.redirect_uri(port))?; .SignedIn }
@@ -149,7 +150,7 @@ priv fn sign_in(mut s: sillon.session.Session, client_id: str, jobs: std.sync.Ch
 }
 
 priv fn answer(mut s: sillon.session.Session, mut fallback: str, job: Job, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
-    needs { http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { sillon.session.Fault }
+    needs { sillon.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { sillon.session.Fault }
 {
     match job {
         .Restore { client_id, refresh } => {
@@ -204,7 +205,7 @@ priv fn answer(mut s: sillon.session.Session, mut fallback: str, job: Job, jobs:
 
 /// Serves jobs one at a time, in order, until the channel closes.
 pub fn run(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
-    needs { http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
+    needs { sillon.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
 {
     let s = sillon.session.Session.new()
     let fallback = ""
@@ -221,6 +222,7 @@ pub fn run(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
         if s.take_unsaved() is .Some(refresh) { let _ = replies.send(.Keep { client_id: s.client_id.clone(), refresh }) }
         let _ = replies.send(move reply)
         let _ = replies.send(.Finished)
+        sillon.mac.Bell.ring()
     }
 }
 
@@ -233,12 +235,13 @@ pub fn fetch_art(url: str) -> Option<image.Image> needs { http.Client } {
 }
 
 /// Covers load apart from [[run]], so a page of them never holds up a press of Pause.
-pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<Art>) needs { http.Client } {
+pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<Art>) needs { sillon.mac.Bell, http.Client } {
     loop {
         let url = wanted.recv() catch { _ => break }
         // The window is gone, and what is left in the channel would only delay the exit.
         if wanted.is_closed() { break }
         let got = fetch_art(url)
         let _ = ready.send(Art { url, image: move got })
+        sillon.mac.Bell.ring()
     }
 }

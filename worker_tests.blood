@@ -49,7 +49,7 @@ test "commands and lists use the paths Spotify documents" {
 }
 
 test "each job ends with one Finished, failed or not" {
-    provide { http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Fixed } {
+    provide { sillon.mac.Bell, http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Fixed } {
         let jobs = std.sync.Channel.new<Job>(0)
         let replies = std.sync.Channel.new<Reply>(0)
         let _ = jobs.send(.Restore { client_id: "id", refresh: "" })

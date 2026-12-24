@@ -39,6 +39,3 @@ priv const DARK: Look = Look {
 }
 
 pub fn look(dark: bool) -> Look { if dark { DARK } else { LIGHT } }
-
-/// Whether macOS is in dark mode now.
-pub extern service AppearanceSys { fn is_dark() -> i32 = "sillon_is_dark"; }

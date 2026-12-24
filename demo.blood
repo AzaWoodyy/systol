@@ -138,7 +138,7 @@ fn Stage.answer(mut g: Stage, job: sillon.worker.Job) -> sillon.worker.Reply {
     }
 }
 
-pub fn run(jobs: std.sync.Channel<sillon.worker.Job>, replies: std.sync.Channel<sillon.worker.Reply>) needs { std.sys.Clock } {
+pub fn run(jobs: std.sync.Channel<sillon.worker.Job>, replies: std.sync.Channel<sillon.worker.Reply>) needs { sillon.mac.Bell, std.sys.Clock } {
     let g = Stage.new(sillon.session.now_ms())
     loop {
         let job = jobs.recv() catch { _ => break }
@@ -146,6 +146,7 @@ pub fn run(jobs: std.sync.Channel<sillon.worker.Job>, replies: std.sync.Channel<
         g.advance(sillon.session.now_ms())
         let _ = replies.send(g.answer(job))
         let _ = replies.send(.Finished)
+        sillon.mac.Bell.ring()
     }
 }
 
@@ -177,10 +178,11 @@ pub fn draw_cover(n: u64) -> image.Image {
     image.Image { w: side.to_u32(), h: side.to_u32(), pixels }
 }
 
-pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<sillon.worker.Art>) {
+pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<sillon.worker.Art>) needs { sillon.mac.Bell } {
     loop {
         let url = wanted.recv() catch { _ => break }
         let n = std.num.parse_u64(url.replace("demo:", "")) ?? 0
         let _ = ready.send(sillon.worker.Art { url, image: .Some(draw_cover(n)) })
+        sillon.mac.Bell.ring()
     }
 }
