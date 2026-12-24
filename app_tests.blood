@@ -1,15 +1,15 @@
-namespace sillon.app
+namespace systol.app
 
-fn tune(name: str, ms: u64 = 200_000) -> sillon.api.Track {
-    sillon.api.Track { uri: "spotify:track:$name", title: name.clone(), art_small: "https://i/$name", art_large: "https://i/$name-large", duration_ms: ms }
+fn tune(name: str, ms: u64 = 200_000) -> systol.api.Track {
+    systol.api.Track { uri: "spotify:track:$name", title: name.clone(), art_small: "https://i/$name", art_large: "https://i/$name-large", duration_ms: ms }
 }
 
-fn playing(name: str, at: u64) -> sillon.api.Player {
-    sillon.api.Player { track: .Some(tune(name)), playing: true, progress_ms: at }
+fn playing(name: str, at: u64) -> systol.api.Player {
+    systol.api.Player { track: .Some(tune(name)), playing: true, progress_ms: at }
 }
 
 /// Signed in, with the opening requests already sent and `player` on screen at time 1000.
-fn ready(move player: sillon.api.Player) -> State {
+fn ready(move player: systol.api.Player) -> State {
     let s = State { account: .In, now_ms: 1000 }
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .Player { turn: 0, player: .Some(player) }, mut cmds)
@@ -64,9 +64,9 @@ test "a page from a list already left is dropped" {
     let cmds = ui.Cmds.new<Msg>()
     update(mut s, .Go { source: .Albums }, mut cmds)
     update(mut s, .Go { source: .Liked }, mut cmds)
-    receive(mut s, .Tracks { visit: 1, offset: 0, page: sillon.api.TrackPage { tracks: [tune("old")] } }, mut cmds)
+    receive(mut s, .Tracks { visit: 1, offset: 0, page: systol.api.TrackPage { tracks: [tune("old")] } }, mut cmds)
     assert s.tracks.is_empty() && s.loading
-    receive(mut s, .Tracks { visit: 2, offset: 0, page: sillon.api.TrackPage { tracks: [tune("new")] } }, mut cmds)
+    receive(mut s, .Tracks { visit: 2, offset: 0, page: systol.api.TrackPage { tracks: [tune("new")] } }, mut cmds)
     assert s.tracks.len() == 1 && !s.loading
 }
 
@@ -76,7 +76,7 @@ test "a playlist plays in its context, and liked songs as a run from the row" {
     s.tracks = [tune("x"), tune("y"), tune("z")]
     update(mut s, .PlayRow { at: 1 }, mut cmds)
     assert s.outbox.contains(.Do { command: .PlayTracks { uris: ["spotify:track:y", "spotify:track:z"] } })
-    s.source = .Playlist(sillon.api.Collection { id: "p", uri: "spotify:playlist:p", title: "P" })
+    s.source = .Playlist(systol.api.Collection { id: "p", uri: "spotify:playlist:p", title: "P" })
     update(mut s, .PlayRow { at: 2 }, mut cmds)
     assert s.outbox.contains(.Do { command: .PlayIn { context: "spotify:playlist:p", track: "spotify:track:z" } })
     assert s.track() == .Some(tune("z"))
@@ -102,7 +102,7 @@ test "a list that did not load can be asked for again, and so can the playlists"
     update(mut s, .Go { source: .Liked }, mut cmds)
     update(mut s, .MorePlaylists, mut cmds)
     assert !s.broken && s.outbox == [.Open { visit: 2, source: .Liked, offset: 0 }, .Playlists { offset: 0 }]
-    let page = sillon.api.CollectionPage { items: [sillon.api.Collection { id: "p", uri: "", title: "P" }] }
+    let page = systol.api.CollectionPage { items: [systol.api.Collection { id: "p", uri: "", title: "P" }] }
     receive(mut s, .Playlists { offset: 0, page: page.clone() }, mut cmds)
     receive(mut s, .Playlists { offset: 0, page }, mut cmds)
     assert s.playlists.len() == 1
@@ -145,10 +145,10 @@ test "covers off screen are let go, and those still loading are kept" {
     s.art.insert("https://i/x", ui.ImageId { raw: 1 })
     s.art.insert("https://i/gone", ui.ImageId { raw: 2 })
     s.art.insert("https://i/loading", ui.ImageId.none())
-    s.art.insert(sillon.ink.DISC.clone(), ui.ImageId { raw: 3 })
+    s.art.insert(systol.ink.DISC.clone(), ui.ImageId { raw: 3 })
     assert s.drop_covers(10).is_empty()
     assert s.drop_covers(1) == [ui.ImageId { raw: 2 }]
-    assert s.art.contains("https://i/x") && s.art.contains("https://i/loading") && !s.art.contains("https://i/gone") && s.art.contains(sillon.ink.DISC)
+    assert s.art.contains("https://i/x") && s.art.contains("https://i/loading") && !s.art.contains("https://i/gone") && s.art.contains(systol.ink.DISC)
 }
 
 test "client ids and links are checked before they are used" {
@@ -181,7 +181,7 @@ test "a refused look at the player waits, and another failure leaves the look in
 }
 
 test "a snapshot asked for before a volume drag does not undo it" {
-    let s = ready(sillon.api.Player { device: .Some(sillon.api.Device { id: "d", name: "D", volume: .Some(20) }), ..playing("a", 0) })
+    let s = ready(systol.api.Player { device: .Some(systol.api.Device { id: "d", name: "D", volume: .Some(20) }), ..playing("a", 0) })
     let cmds = ui.Cmds.new<Msg>()
     update(mut s, .VolumeTo { percent: 70 }, mut cmds)
     receive(mut s, .Player { turn: 0, player: .Some(playing("a", 0)) }, mut cmds)
@@ -193,7 +193,7 @@ test "a drag ends when a shorter song starts" {
     let s = ready(playing("a", 0))
     let cmds = ui.Cmds.new<Msg>()
     update(mut s, .SeekTo { ms: 190_000 }, mut cmds)
-    let short = sillon.api.Player { track: .Some(tune("b", 60_000)), playing: true, progress_ms: 0 }
+    let short = systol.api.Player { track: .Some(tune("b", 60_000)), playing: true, progress_ms: 0 }
     receive(mut s, .Player { turn: 0, player: .Some(short) }, mut cmds)
     assert s.seek.is_none() && s.progress() == 0
 }
@@ -223,12 +223,12 @@ test "signing out on purpose says nothing about a lost sign-in" {
 test "a snapshot says which device plays, and one with no song empties what was next" {
     let s = ready(playing("a", 0))
     let cmds = ui.Cmds.new<Msg>()
-    let mac = sillon.api.Device { id: "mac", name: "Mac", active: true }
-    s.devices = [mac.clone(), sillon.api.Device { id: "phone", name: "Phone" }]
+    let mac = systol.api.Device { id: "mac", name: "Mac", active: true }
+    s.devices = [mac.clone(), systol.api.Device { id: "phone", name: "Phone" }]
     s.queue = [tune("b")]
     update(mut s, .MoveTo { at: 1 }, mut cmds)
     assert s.devices[1].active
-    receive(mut s, .Player { turn: 1, player: .Some(sillon.api.Player { device: .Some(mac), ..playing("a", 0) }) }, mut cmds)
+    receive(mut s, .Player { turn: 1, player: .Some(systol.api.Player { device: .Some(mac), ..playing("a", 0) }) }, mut cmds)
     assert s.devices[0].active && !s.devices[1].active && s.queue.len() == 1
     receive(mut s, .Player { turn: 1, player: .None }, mut cmds)
     assert s.queue.is_empty() && !s.devices[0].active
@@ -280,7 +280,7 @@ fn silent() -> State {
     s
 }
 
-fn this_mac() -> sillon.api.Device { sillon.api.Device { id: "mac", name: sillon.speaker.NAME } }
+fn this_mac() -> systol.api.Device { systol.api.Device { id: "mac", name: systol.speaker.NAME } }
 
 test "this Mac takes over once, paused, when no device plays" {
     let s = silent()
@@ -371,7 +371,7 @@ test "the window sleeps until something changes on it, and until the end of the 
     s.now_ms = 7000
     update(mut s, .Tick, mut cmds)
     assert s.polling && s.rest_ms() == .Some(1000)
-    receive(mut s, .Player { turn: 0, player: .Some(sillon.api.Player { playing: false, ..playing("a", 0) }) }, mut cmds)
+    receive(mut s, .Player { turn: 0, player: .Some(systol.api.Player { playing: false, ..playing("a", 0) }) }, mut cmds)
     assert s.rest_ms() == .Some(15_000)
     s.hidden = true
     assert s.rest_ms() == .None

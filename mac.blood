@@ -1,21 +1,21 @@
 /// What `mac.c` asks macOS for.
-namespace sillon.mac
+namespace systol.mac
 
 pub extern service MacSys {
     /// Whether macOS is in dark mode now.
-    fn is_dark() -> i32 = "sillon_is_dark"
+    fn is_dark() -> i32 = "systol_is_dark"
     /// Whether nothing of the window can be seen: hidden, minimized, covered or on another desktop.
-    fn is_hidden() -> i32 = "sillon_is_hidden"
+    fn is_hidden() -> i32 = "systol_is_hidden"
     /// Makes the app's own fonts known by name, and says how many macOS took.
-    fn add_fonts() -> i32 = "sillon_add_fonts"
+    fn add_fonts() -> i32 = "systol_add_fonts"
     /// Opens the pipe that wakes the window, and has macOS write to it when either answer above changes.
-    fn watch() -> i32 = "sillon_watch"
+    fn watch() -> i32 = "systol_watch"
     /// Empties the pipe. Call it before reading the messages.
-    fn woken() = "sillon_woken"
+    fn woken() = "systol_woken"
 }
 
 /// Any thread may call it: it writes one byte to a pipe that is open before the threads start.
 pub shareable extern service Bell {
     /// Wakes the window. Call it after every message sent to it.
-    fn ring() = "sillon_ring"
+    fn ring() = "systol_ring"
 }

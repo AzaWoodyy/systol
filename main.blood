@@ -1,5 +1,5 @@
-/// Sillon, an unofficial desktop client for Spotify. This file wires the window to its workers.
-namespace sillon
+/// Systol, an unofficial desktop client for Spotify. This file wires the window to its workers.
+namespace systol
 
 /// The toolkit holds 256 images. Past that a cover stays blank, so some room is left for those on their way.
 priv const KEEP_COVERS: u64 = 200
@@ -19,25 +19,25 @@ priv fn options(args: Vec<str>) -> Options {
 priv fn serve(demo: bool, jobs: std.sync.Channel<worker.Job>, replies: std.sync.Channel<worker.Reply>)
     needs { mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
 {
-    if demo { sillon.demo.run(jobs, replies) } else { sillon.worker.run(jobs, replies) }
+    if demo { systol.demo.run(jobs, replies) } else { systol.worker.run(jobs, replies) }
 }
 
 priv fn serve_art(demo: bool, wanted: std.sync.Channel<str>, ready: std.sync.Channel<worker.Art>) needs { mac.Bell, http.Client } {
-    if demo { sillon.demo.run_art(wanted, ready) } else { sillon.worker.run_art(wanted, ready) }
+    if demo { systol.demo.run_art(wanted, ready) } else { systol.worker.run_art(wanted, ready) }
 }
 
 priv fn serve_speaker(demo: bool, home: str, orders: std.sync.Channel<speaker.Order>, replies: std.sync.Channel<worker.Reply>)
     needs { mac.Bell, std.sys.Process, std.sys.Fs }
 {
-    if !demo && !home.is_empty() { sillon.speaker.run(home, orders, replies) }
+    if !demo && !home.is_empty() { systol.speaker.run(home, orders, replies) }
 }
 
-priv const KEYCHAIN: str = "sillon"
+priv const KEYCHAIN: str = "systol"
 
 priv fn recall(account: str) -> str needs { ui.desktop.CredentialHost, std.sys.Stdio } {
     let raw = ui.desktop.CredentialHost.get(KEYCHAIN, account) catch {
         ui.desktop.CredentialError.NotFound => return ""
-        e => { std.sys.Stdio.eprintln("sillon: the keychain did not give the saved sign-in ($e)"); return "" }
+        e => { std.sys.Stdio.eprintln("systol: the keychain did not give the saved sign-in ($e)"); return "" }
     }
     std.text.from_utf8(raw) ?? ""
 }
@@ -57,17 +57,17 @@ priv fn keep(client_id: str, refresh: str) needs { ui.desktop.CredentialHost } f
 priv fn run_errand(e: app.Errand, orders: std.sync.Channel<speaker.Order>) needs { ui.desktop.Host, ui.desktop.CredentialHost, std.sys.Stdio } {
     match e {
         .Browse { url } => if (try ui.desktop.Host.open_url(url)).is_err() {
-            std.sys.Stdio.eprintln("sillon: no browser opened for the sign-in")
+            std.sys.Stdio.eprintln("systol: no browser opened for the sign-in")
         }
         .Keep { client_id, refresh } => if (try keep(client_id, refresh)).is_err() {
-            std.sys.Stdio.eprintln("sillon: the keychain did not save the sign-in, so the next start will ask again")
+            std.sys.Stdio.eprintln("systol: the keychain did not save the sign-in, so the next start will ask again")
         }
         .Speaker { order } => { let _ = orders.send(order.clone()) }
     }
 }
 
 priv fn shell(s: app.State, wakes: i32, shot: Option<str>, mut sh: ui.app.Shell<ui.app.Main, app.Msg>) {
-    sh.window_with(ui.app.MAIN, "Sillon", ui.app.WindowSpec {
+    sh.window_with(ui.app.MAIN, "Systol", ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.app.Size { w: 1120.0, h: 760.0 }, min: .Some(ui.app.Size { w: 960.0, h: 620.0 }) }
         capacity: 512
         theme: if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
@@ -95,12 +95,12 @@ pub fn main() -> u8 {
             let art_one = fork { serve_art(o.demo, wanted, ready) }
             let art_two = fork { serve_art(o.demo, wanted, ready) }
             let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
-            if mac.MacSys.add_fonts() < look.FONTS.len().to_i32() { std.sys.Stdio.eprintln("sillon: macOS refused one of the app's fonts") }
+            if mac.MacSys.add_fonts() < look.FONTS.len().to_i32() { std.sys.Stdio.eprintln("systol: macOS refused one of the app's fonts") }
             for (face, name) in look.FONTS { r.font(face, name) }
             // The keychain answers on this thread only, so its values travel with the messages.
             let s = if o.demo { app.State.start(true, "", "") } else { app.State.start(false, recall("client_id"), recall("refresh_token")) }
             s.dark = mac.MacSys.is_dark() != 0
-            let opened_ms = sillon.session.now_ms()
+            let opened_ms = systol.session.now_ms()
             let code: u8 = 0
             loop {
                 for job in std.mem.take(mut s.outbox) { let _ = jobs.send(job.clone()) }
@@ -115,9 +115,9 @@ pub fn main() -> u8 {
                     r.invalidate(ui.app.MAIN)
                 }
                 for id in s.drop_covers(KEEP_COVERS) { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(id) } }
-                let going = r.next(mut s, { s, mut sh => shell(s, wakes, o.shot, mut sh) }, { _, s, mut v => sillon.view.draw(s, mut v) },
+                let going = r.next(mut s, { s, mut sh => shell(s, wakes, o.shot, mut sh) }, { _, s, mut v => systol.view.draw(s, mut v) },
                     { mut s, move msg, mut cmds =>
-                        s.now_ms = sillon.session.now_ms()
+                        s.now_ms = systol.session.now_ms()
                         if msg is .Drain {
                             mac.MacSys.woken()
                             s.dark = mac.MacSys.is_dark() != 0
@@ -128,7 +128,7 @@ pub fn main() -> u8 {
                     })
                 if !going { break }
                 if !r.is_open(ui.app.MAIN) { code = 2; break }
-                if o.shot is .Some(path) && sillon.session.now_ms() > opened_ms + 3000 {
+                if o.shot is .Some(path) && systol.session.now_ms() > opened_ms + 3000 {
                     let saved = false
                     let _ = r.with_window(ui.app.MAIN) { mut w => saved = w.screenshot(path) }
                     if !saved { code = 1 }

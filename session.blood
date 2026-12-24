@@ -1,5 +1,5 @@
 /// Signed-in calls to the Web API: tokens, their refresh, and what each failure means.
-namespace sillon.session
+namespace systol.session
 
 priv const EARLY_MS: u64 = 60_000
 
@@ -60,8 +60,8 @@ priv fn offline(e: http.ClientError) -> Fault {
 }
 
 priv fn request_token(mut s: Session, fields: Vec<(str, str)>) needs { http.Client, std.sys.Clock } fails { Fault } {
-    let req = http.ClientRequest.post(sillon.auth.TOKEN)
-        .with_text_body(sillon.auth.form(fields))
+    let req = http.ClientRequest.post(systol.auth.TOKEN)
+        .with_text_body(systol.auth.form(fields))
         .with_header("Content-Type", "application/x-www-form-urlencoded") catch { _ => fail .Refused { why: "bad token request" } }
     let resp = http.Client.execute(req) catch { e => fail offline(e) }
     let text = resp.text() ?? ""
@@ -98,13 +98,13 @@ priv fn renew(mut s: Session) needs { http.Client, std.sys.Clock } fails { Fault
 }
 
 priv fn send(s: Session, method: http.Method, path: str, body: str) -> http.ClientResponse needs { http.Client } fails { Fault } {
-    let req = http.ClientRequest.new(method, "${sillon.api.ROOT}$path").with_bearer(s.access) catch { _ => fail .SignedOut }
+    let req = http.ClientRequest.new(method, "${systol.api.ROOT}$path").with_bearer(s.access) catch { _ => fail .SignedOut }
     if !body.is_empty() { req = req.with_json_body(body) }
     http.Client.execute(req) catch { e => fail offline(e) }
 }
 
 priv fn fault_of(resp: http.ClientResponse) -> Fault {
-    let (reason, message) = sillon.api.error_of(resp.text() ?? "")
+    let (reason, message) = systol.api.error_of(resp.text() ?? "")
     if resp.status == 429 { return .RateLimited { secs: resp.retry_after_secs() ?? 5 } }
     if reason == "NO_ACTIVE_DEVICE" { return .NoDevice }
     if reason == "PREMIUM_REQUIRED" { return .NeedsPremium }

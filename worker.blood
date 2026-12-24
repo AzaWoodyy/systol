@@ -1,13 +1,13 @@
 /// The background side: the window sends a [[Job]], this sends back [[Reply]] values and then
 /// exactly one `.Finished`, so the window knows when to stop listening.
-namespace sillon.worker
+namespace systol.worker
 
 @derive(Eq, Show)
 pub enum Source {
     Liked
     Albums
-    Playlist(sillon.api.Collection)
-    Album(sillon.api.Collection)
+    Playlist(systol.api.Collection)
+    Album(systol.api.Collection)
     Search { text: str }
 }
 
@@ -20,7 +20,7 @@ pub enum Command {
     Seek { ms: u64 }
     Volume { percent: u64 }
     Shuffle { on: bool }
-    Repeat { mode: sillon.api.Repeat }
+    Repeat { mode: systol.api.Repeat }
     /// Play inside a playlist or album, from one of its tracks.
     PlayIn { context: str, track: str }
     PlayTracks { uris: Vec<str> }
@@ -54,24 +54,24 @@ pub enum Reply {
     OpenBrowser { url: str }
     /// Save this sign-in, or delete the saved one when `refresh` is empty.
     Keep { client_id: str, refresh: str }
-    Player { turn: u64, player: Option<sillon.api.Player> }
-    Queue { tracks: Vec<sillon.api.Track> }
-    Devices { all: Vec<sillon.api.Device> }
-    Playlists { offset: u64, page: sillon.api.CollectionPage }
-    Tracks { visit: u64, offset: u64, page: sillon.api.TrackPage }
-    Albums { visit: u64, offset: u64, page: sillon.api.CollectionPage }
+    Player { turn: u64, player: Option<systol.api.Player> }
+    Queue { tracks: Vec<systol.api.Track> }
+    Devices { all: Vec<systol.api.Device> }
+    Playlists { offset: u64, page: systol.api.CollectionPage }
+    Tracks { visit: u64, offset: u64, page: systol.api.TrackPage }
+    Albums { visit: u64, offset: u64, page: systol.api.CollectionPage }
     Done
     Liked { uri: str, on: bool }
-    Failed { fault: sillon.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool }
-    /// Sent by [[sillon.speaker.run]], so no `.Finished` follows it.
-    Speaker { news: sillon.speaker.News }
+    Failed { fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool }
+    /// Sent by [[systol.speaker.run]], so no `.Finished` follows it.
+    Speaker { news: systol.speaker.News }
     Finished
 }
 
 /// A cover to fetch, and its pixels when it could be read.
 pub struct Art { pub url: str, pub image: Option<image.Image> }
 
-priv fn garbled() -> sillon.session.Fault { .Refused { why: "Spotify sent something unreadable" } }
+priv fn garbled() -> systol.session.Fault { .Refused { why: "Spotify sent something unreadable" } }
 
 priv fn encoded(s: str) -> str {
     let out = ""
@@ -105,56 +105,56 @@ pub fn aimed(path: str, device: str) -> str { "$path${if path.contains("?") { "&
 @derive(std.Json) priv struct MoveBody { device_ids: Vec<str> }
 
 pub fn Source.path(s: Source, offset: u64) -> str {
-    let window = "limit=${sillon.api.PAGE}&offset=$offset"
+    let window = "limit=${systol.api.PAGE}&offset=$offset"
     match s {
         .Liked => "/me/tracks?$window"
         .Albums => "/me/albums?$window"
         .Playlist(c) => "/playlists/${encoded(c.id)}/items?$window&additional_types=track,episode"
         .Album(c) => "/albums/${encoded(c.id)}/tracks?$window"
-        .Search { text } => "/search?type=track&limit=${sillon.api.SEARCH_PAGE}&offset=$offset&q=${encoded(text)}"
+        .Search { text } => "/search?type=track&limit=${systol.api.SEARCH_PAGE}&offset=$offset&q=${encoded(text)}"
     }
 }
 
-priv fn open(mut s: sillon.session.Session, visit: u64, source: Source, offset: u64) -> Reply
-    needs { http.Client, std.sys.Clock } fails { sillon.session.Fault }
+priv fn open(mut s: systol.session.Session, visit: u64, source: Source, offset: u64) -> Reply
+    needs { http.Client, std.sys.Clock } fails { systol.session.Fault }
 {
     let text = s.call(.Get, source.path(offset))?
     if source is .Albums {
-        return .Albums { visit, offset, page: sillon.api.saved_albums(text) catch { _ => fail garbled() } }
+        return .Albums { visit, offset, page: systol.api.saved_albums(text) catch { _ => fail garbled() } }
     }
     let page = match source {
-        .Album(c) => sillon.api.album_tracks(text, c) catch { _ => fail garbled() }
-        .Search { .. } => sillon.api.search_tracks(text) catch { _ => fail garbled() }
-        _ => sillon.api.saved_tracks(text) catch { _ => fail garbled() }
+        .Album(c) => systol.api.album_tracks(text, c) catch { _ => fail garbled() }
+        .Search { .. } => systol.api.search_tracks(text) catch { _ => fail garbled() }
+        _ => systol.api.saved_tracks(text) catch { _ => fail garbled() }
     }
     .Tracks { visit, offset, page }
 }
 
-priv fn sign_in(mut s: sillon.session.Session, client_id: str, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
-    needs { sillon.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { sillon.session.Fault }
+priv fn sign_in(mut s: systol.session.Session, client_id: str, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
+    needs { systol.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { systol.session.Fault }
 {
     s.client_id = client_id.clone()
-    let pkce = sillon.auth.Pkce.new() catch { _ => fail .Refused { why: "this Mac gave no random bytes" } }
-    let listener = sillon.auth.open_listener() catch { _ => fail .Refused { why: "no local port is free for the sign-in" } }
+    let pkce = systol.auth.Pkce.new() catch { _ => fail .Refused { why: "this Mac gave no random bytes" } }
+    let listener = systol.auth.open_listener() catch { _ => fail .Refused { why: "no local port is free for the sign-in" } }
     defer std.sys.Net.close_quiet(move listener)
     let port = std.sys.Net.local_port(listener) catch { _ => fail .Refused { why: "the sign-in listener has no port" } }
-    let _ = replies.send(.OpenBrowser { url: sillon.auth.authorize_url(client_id, port, pkce) })
-    sillon.mac.Bell.ring()
-    let outcome = sillon.auth.await_code(listener, pkce.state) { => jobs.len() > 0 || jobs.is_closed() }
+    let _ = replies.send(.OpenBrowser { url: systol.auth.authorize_url(client_id, port, pkce) })
+    systol.mac.Bell.ring()
+    let outcome = systol.auth.await_code(listener, pkce.state) { => jobs.len() > 0 || jobs.is_closed() }
     match outcome {
-        .Code(code) => { s.redeem(code, pkce.verifier, sillon.auth.redirect_uri(port))?; .SignedIn }
+        .Code(code) => { s.redeem(code, pkce.verifier, systol.auth.redirect_uri(port))?; .SignedIn }
         .Denied(_) => fail .Refused { why: "Spotify did not grant access" }
         .TimedOut => fail .Refused { why: "the sign-in took too long" }
         .Cancelled => .SignedOut { client_id: client_id.clone() }
     }
 }
 
-priv fn answer(mut s: sillon.session.Session, mut fallback: str, job: Job, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
-    needs { sillon.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { sillon.session.Fault }
+priv fn answer(mut s: systol.session.Session, mut fallback: str, job: Job, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
+    needs { systol.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { systol.session.Fault }
 {
     match job {
         .Restore { client_id, refresh } => {
-            s = sillon.session.Session.resume(client_id, refresh)
+            s = systol.session.Session.resume(client_id, refresh)
             if s.can_resume() { .SignedIn } else { .SignedOut { client_id: s.client_id.clone() } }
         }
         .SignIn { client_id } => sign_in(mut s, client_id, jobs, replies)?
@@ -163,29 +163,29 @@ priv fn answer(mut s: sillon.session.Session, mut fallback: str, job: Job, jobs:
         .Player { turn } => {
             let text = s.call(.Get, "/me/player?additional_types=track,episode")?
             // An empty body is Spotify's way of saying that nothing is playing anywhere.
-            let player: Option<sillon.api.Player> = if text.is_empty() { .None } else {
-                .Some(sillon.api.player(text) catch { _ => fail garbled() })
+            let player: Option<systol.api.Player> = if text.is_empty() { .None } else {
+                .Some(systol.api.player(text) catch { _ => fail garbled() })
             }
             .Player { turn, player }
         }
         // The call stays outside the `catch`, which would also take its failure for a garbled answer.
         .Queue => {
             let text = s.call(.Get, "/me/player/queue")?
-            .Queue { tracks: sillon.api.queue(text) catch { _ => fail garbled() } }
+            .Queue { tracks: systol.api.queue(text) catch { _ => fail garbled() } }
         }
         .Devices => {
             let text = s.call(.Get, "/me/player/devices")?
-            .Devices { all: sillon.api.devices(text) catch { _ => fail garbled() } }
+            .Devices { all: systol.api.devices(text) catch { _ => fail garbled() } }
         }
         .Playlists { offset } => {
-            let text = s.call(.Get, "/me/playlists?limit=${sillon.api.PAGE}&offset=$offset")?
-            .Playlists { offset, page: sillon.api.playlists(text) catch { _ => fail garbled() } }
+            let text = s.call(.Get, "/me/playlists?limit=${systol.api.PAGE}&offset=$offset")?
+            .Playlists { offset, page: systol.api.playlists(text) catch { _ => fail garbled() } }
         }
         .Open { visit, source, offset } => open(mut s, visit, source, offset)?
         .Do { command } => {
             let (method, path, body) = command.request()
             let _ = s.call(method, path, body) catch {
-                sillon.session.Fault.NoDevice if !fallback.is_empty() => s.call(method, aimed(path, fallback), body)?
+                systol.session.Fault.NoDevice if !fallback.is_empty() => s.call(method, aimed(path, fallback), body)?
                 e => fail e
             }
             .Done
@@ -205,9 +205,9 @@ priv fn answer(mut s: sillon.session.Session, mut fallback: str, job: Job, jobs:
 
 /// Serves jobs one at a time, in order, until the channel closes.
 pub fn run(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
-    needs { sillon.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
+    needs { systol.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
 {
-    let s = sillon.session.Session.new()
+    let s = systol.session.Session.new()
     let fallback = ""
     loop {
         let job = jobs.recv() catch { _ => break }
@@ -222,7 +222,7 @@ pub fn run(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
         if s.take_unsaved() is .Some(refresh) { let _ = replies.send(.Keep { client_id: s.client_id.clone(), refresh }) }
         let _ = replies.send(move reply)
         let _ = replies.send(.Finished)
-        sillon.mac.Bell.ring()
+        systol.mac.Bell.ring()
     }
 }
 
@@ -235,13 +235,13 @@ pub fn fetch_art(url: str) -> Option<image.Image> needs { http.Client } {
 }
 
 /// Covers load apart from [[run]], so a page of them never holds up a press of Pause.
-pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<Art>) needs { sillon.mac.Bell, http.Client } {
+pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<Art>) needs { systol.mac.Bell, http.Client } {
     loop {
         let url = wanted.recv() catch { _ => break }
         // The window is gone, and what is left in the channel would only delay the exit.
         if wanted.is_closed() { break }
-        let got = if sillon.ink.draw(url) is .Some(im) { Option.Some(im) } else { fetch_art(url) }
+        let got = if systol.ink.draw(url) is .Some(im) { Option.Some(im) } else { fetch_art(url) }
         let _ = ready.send(Art { url, image: move got })
-        sillon.mac.Bell.ring()
+        systol.mac.Bell.ring()
     }
 }

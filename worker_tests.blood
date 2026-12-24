@@ -1,4 +1,4 @@
-namespace sillon.worker
+namespace systol.worker
 
 const TOKEN: str = r#"{"access_token":"fresh","token_type":"Bearer","expires_in":3600,"refresh_token":"second"}"#
 
@@ -6,7 +6,7 @@ test "an old sign-in is renewed first, and the new refresh token is kept" {
     provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
         http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
         http.ClientStubCtrl.on_get("/v1/me/player", 204, "")
-        let s = sillon.session.Session.resume("id", "first")
+        let s = systol.session.Session.resume("id", "first")
         assert s.can_resume() && s.call(.Get, "/me/player")? == ""
         let sent = http.ClientStubCtrl.requests()
         assert sent.len() == 2 && s.take_unsaved() == .Some("second") && s.take_unsaved() == .None
@@ -19,7 +19,7 @@ test "an old sign-in is renewed first, and the new refresh token is kept" {
 test "a revoked sign-in is forgotten, and a passing failure is not" {
     provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed } {
         http.ClientStubCtrl.on_post("/api/token", 503, "busy")
-        let s = sillon.session.Session.resume("id", "first")
+        let s = systol.session.Session.resume("id", "first")
         assert (try s.call(.Get, "/me/player")).err() is .Some(.Refused { .. }) && s.take_unsaved() == .None && s.can_resume()
         http.ClientStubCtrl.clear_routes()
         http.ClientStubCtrl.on_post("/api/token", 400, r#"{"error":"invalid_grant"}"#)
@@ -32,7 +32,7 @@ test "Spotify's reasons become faults the window can explain" {
         http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
         http.ClientStubCtrl.on_put("/v1/me/player/play", 404, r#"{"error":{"status":404,"message":"x","reason":"NO_ACTIVE_DEVICE"}}"#)
         http.ClientStubCtrl.on_put("/v1/me/player/pause", 403, r#"{"error":{"status":403,"message":"x","reason":"PREMIUM_REQUIRED"}}"#)
-        let s = sillon.session.Session.resume("id", "first")
+        let s = systol.session.Session.resume("id", "first")
         assert (try s.call(.Put, "/me/player/play")).err() == .Some(.NoDevice)
         assert (try s.call(.Put, "/me/player/pause")).err() == .Some(.NeedsPremium)
     }
@@ -43,13 +43,13 @@ test "commands and lists use the paths Spotify documents" {
     assert Command.Enqueue { uri: "spotify:track:t" }.request().1 == "/me/player/queue?uri=spotify%3Atrack%3At"
     assert Command.Shuffle { on: true }.request().1 == "/me/player/shuffle?state=true"
     assert Command.Repeat { mode: .All }.request().1 == "/me/player/repeat?state=context"
-    let p = sillon.api.Collection { id: "p", uri: "", title: "" }
+    let p = systol.api.Collection { id: "p", uri: "", title: "" }
     assert Source.Playlist(p).path(50) == "/playlists/p/items?limit=50&offset=50&additional_types=track,episode"
     assert Source.Search { text: "a&b c" }.path(0) == "/search?type=track&limit=10&offset=0&q=a%26b%20c"
 }
 
 test "each job ends with one Finished, failed or not" {
-    provide { sillon.mac.Bell, http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Fixed } {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Fixed } {
         let jobs = std.sync.Channel.new<Job>(0)
         let replies = std.sync.Channel.new<Reply>(0)
         let _ = jobs.send(.Restore { client_id: "id", refresh: "" })

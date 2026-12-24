@@ -26,7 +26,7 @@ static const uint8_t font_head[] = {
 };
 
 // Makes the fonts known by name to this process only. Returns how many macOS took.
-int32_t sillon_add_fonts(void) {
+int32_t systol_add_fonts(void) {
     const struct { const uint8_t *bytes; CFIndex len; } fonts[] = {
         {font_wordmark, sizeof font_wordmark}, {font_text, sizeof font_text},
         {font_bold, sizeof font_bold}, {font_head, sizeof font_head},
@@ -51,7 +51,7 @@ int32_t sillon_add_fonts(void) {
 static int ends[2] = {-1, -1};
 static atomic_int hidden;
 
-int32_t sillon_is_dark(void) {
+int32_t systol_is_dark(void) {
     // Without this, a change made while the app runs would not show.
     CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
     CFPropertyListRef style = CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication);
@@ -61,12 +61,12 @@ int32_t sillon_is_dark(void) {
     return dark;
 }
 
-int32_t sillon_is_hidden(void) { return atomic_load(&hidden); }
+int32_t systol_is_hidden(void) { return atomic_load(&hidden); }
 
 // A full pipe already wakes the window, so a write that fails loses nothing.
-void sillon_ring(void) { (void)!write(ends[1], "", 1); }
+void systol_ring(void) { (void)!write(ends[1], "", 1); }
 
-void sillon_woken(void) {
+void systol_woken(void) {
     char bytes[64];
     while (read(ends[0], bytes, sizeof bytes) > 0) {}
 }
@@ -93,11 +93,11 @@ static void changed(CFNotificationCenterRef from, void *self, CFNotificationName
         unsigned long state = ((unsigned long (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("occlusionState"));
         atomic_store(&hidden, !(state & visible));
     }
-    sillon_ring();
+    systol_ring();
 }
 
 // Returns the end of the pipe to watch, or -1.
-int32_t sillon_watch(void) {
+int32_t systol_watch(void) {
     if (pipe(ends)) return -1;
     for (int i = 0; i < 2; i++) { fcntl(ends[i], F_SETFL, O_NONBLOCK); fcntl(ends[i], F_SETFD, FD_CLOEXEC); }
     CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), &hidden, changed,

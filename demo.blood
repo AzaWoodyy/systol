@@ -1,5 +1,5 @@
 /// `--demo`: the same window over an invented catalogue and a pretend player. No network, no account.
-namespace sillon.demo
+namespace systol.demo
 
 priv const TITLES: [str; 12] = [
     "Paper Lanterns", "Low Tide Radio", "Seventh Floor", "Copper Wire", "A Field in Two Colors", "Night Ferry",
@@ -9,50 +9,50 @@ priv const BANDS: [str; 4] = ["Marrow & Pine", "Odile Vance", "The Tin Harbour",
 priv const RECORDS: [str; 4] = ["Small Hours", "Harbour Lights", "Weathervane", "Blue Ledger"]
 priv const INKS: [u32; 8] = [0xe4572e, 0xf3e9d2, 0x2e86ab, 0xf6c85f, 0x6b4e71, 0xf4a698, 0x3d8b6e, 0xf9f3dc]
 
-fn song(i: u64) -> sillon.api.Track {
+fn song(i: u64) -> systol.api.Track {
     let n = i % 12
     let a = i % 4
-    sillon.api.Track {
+    systol.api.Track {
         uri: "spotify:track:$i", title: TITLES[n].clone(), artists: BANDS[a].clone(), album: RECORDS[a].clone()
         art_small: "demo:$a", art_large: "demo:$a", duration_ms: 150_000 + n * 13_700
     }
 }
 
-fn songs(from: u64, n: u64) -> Vec<sillon.api.Track> {
-    let out: Vec<sillon.api.Track> = []
+fn songs(from: u64, n: u64) -> Vec<systol.api.Track> {
+    let out: Vec<systol.api.Track> = []
     for i in from..from + n { out.push(song(i)) }
     out
 }
 
-fn lists() -> Vec<sillon.api.Collection> {
-    let out: Vec<sillon.api.Collection> = []
+fn lists() -> Vec<systol.api.Collection> {
+    let out: Vec<systol.api.Collection> = []
     for name in ["Sunday kitchen", "Long drives", "Concentration", "Rain on the window", "First coffee"] {
-        out.push(sillon.api.Collection { id: name.clone(), uri: "demo:list:$name", title: name.clone(), by: "You" })
+        out.push(systol.api.Collection { id: name.clone(), uri: "demo:list:$name", title: name.clone(), by: "You" })
     }
     out
 }
 
-fn records() -> Vec<sillon.api.Collection> {
-    let out: Vec<sillon.api.Collection> = []
-    for i in 0..4u64 { out.push(sillon.api.Collection { id: "$i", uri: "demo:album:$i", title: RECORDS[i].clone(), by: BANDS[i].clone(), art: "demo:$i" }) }
+fn records() -> Vec<systol.api.Collection> {
+    let out: Vec<systol.api.Collection> = []
+    for i in 0..4u64 { out.push(systol.api.Collection { id: "$i", uri: "demo:album:$i", title: RECORDS[i].clone(), by: BANDS[i].clone(), art: "demo:$i" }) }
     out
 }
 
-struct Stage { player: sillon.api.Player, at_ms: u64, queue: Vec<sillon.api.Track>, likes: Vec<str>, phone: bool = false }
+struct Stage { player: systol.api.Player, at_ms: u64, queue: Vec<systol.api.Track>, likes: Vec<str>, phone: bool = false }
 
 fn Stage.new(now: u64) -> Stage {
     Stage {
-        player: sillon.api.Player { track: .Some(song(3)), playing: true, progress_ms: 61_000, device: .Some(speaker(false)) }
+        player: systol.api.Player { track: .Some(song(3)), playing: true, progress_ms: 61_000, device: .Some(speaker(false)) }
         at_ms: now, queue: songs(4, 8), likes: ["spotify:track:3"]
     }
 }
 
-fn speaker(phone: bool) -> sillon.api.Device {
-    if phone { sillon.api.Device { id: "phone", name: "Pocket phone", kind: "Smartphone", active: true, volume: .None } }
-    else { sillon.api.Device { id: "mac", name: "Desk computer", kind: "Computer", active: true, volume: .Some(64) } }
+fn speaker(phone: bool) -> systol.api.Device {
+    if phone { systol.api.Device { id: "phone", name: "Pocket phone", kind: "Smartphone", active: true, volume: .None } }
+    else { systol.api.Device { id: "mac", name: "Desk computer", kind: "Computer", active: true, volume: .Some(64) } }
 }
 
-fn Stage.start(mut g: Stage, move t: sillon.api.Track) {
+fn Stage.start(mut g: Stage, move t: systol.api.Track) {
     g.player.track = .Some(t)
     g.player.playing = true
     g.player.progress_ms = 0
@@ -72,7 +72,7 @@ fn Stage.skip(mut g: Stage) {
     g.start(move t)
 }
 
-fn Stage.obey(mut g: Stage, c: sillon.worker.Command) {
+fn Stage.obey(mut g: Stage, c: systol.worker.Command) {
     match c {
         .Resume => g.player.playing = true
         .Pause => g.player.playing = false
@@ -99,7 +99,7 @@ fn Stage.play_from(mut g: Stage, uri: str) {
     g.queue = songs(i + 1, 8)
 }
 
-fn Stage.answer(mut g: Stage, job: sillon.worker.Job) -> sillon.worker.Reply {
+fn Stage.answer(mut g: Stage, job: systol.worker.Job) -> systol.worker.Reply {
     match job {
         .Restore { .. } | .SignIn { .. } => .SignedIn
         .SignOut => .SignedOut { client_id: "" }
@@ -113,21 +113,21 @@ fn Stage.answer(mut g: Stage, job: sillon.worker.Job) -> sillon.worker.Reply {
             phone.active = g.phone
             .Devices { all: [mac, phone] }
         }
-        .Playlists { offset } => .Playlists { offset, page: sillon.api.CollectionPage { items: lists() } }
+        .Playlists { offset } => .Playlists { offset, page: systol.api.CollectionPage { items: lists() } }
         .Open { visit, source, offset } => match source {
-            .Albums => .Albums { visit, offset, page: sillon.api.CollectionPage { items: records() } }
+            .Albums => .Albums { visit, offset, page: systol.api.CollectionPage { items: records() } }
             .Search { text } => {
-                let hits: Vec<sillon.api.Track> = []
+                let hits: Vec<systol.api.Track> = []
                 for t in songs(0, 12) { if holds(t.title, text) || holds(t.artists, text) { hits.push(t.clone()) } }
-                .Tracks { visit, offset, page: sillon.api.TrackPage { tracks: hits } }
+                .Tracks { visit, offset, page: systol.api.TrackPage { tracks: hits } }
             }
             .Album(c) => {
-                let tracks: Vec<sillon.api.Track> = []
+                let tracks: Vec<systol.api.Track> = []
                 for i in 0..3u64 { tracks.push(song(number(c.id) + i * 4)) }
-                .Tracks { visit, offset, page: sillon.api.TrackPage { tracks } }
+                .Tracks { visit, offset, page: systol.api.TrackPage { tracks } }
             }
-            .Playlist(c) => .Tracks { visit, offset, page: sillon.api.TrackPage { tracks: songs(c.title.len(), 9) } }
-            .Liked => .Tracks { visit, offset, page: sillon.api.TrackPage { tracks: songs(offset, 24), next: if offset < 48 { .Some(offset + 24) } else { .None } } }
+            .Playlist(c) => .Tracks { visit, offset, page: systol.api.TrackPage { tracks: songs(c.title.len(), 9) } }
+            .Liked => .Tracks { visit, offset, page: systol.api.TrackPage { tracks: songs(offset, 24), next: if offset < 48 { .Some(offset + 24) } else { .None } } }
         }
         .Do { command } => { g.obey(command); .Done }
         .IsLiked { uri } => .Liked { uri: uri.clone(), on: g.likes.contains(uri) }
@@ -138,15 +138,15 @@ fn Stage.answer(mut g: Stage, job: sillon.worker.Job) -> sillon.worker.Reply {
     }
 }
 
-pub fn run(jobs: std.sync.Channel<sillon.worker.Job>, replies: std.sync.Channel<sillon.worker.Reply>) needs { sillon.mac.Bell, std.sys.Clock } {
-    let g = Stage.new(sillon.session.now_ms())
+pub fn run(jobs: std.sync.Channel<systol.worker.Job>, replies: std.sync.Channel<systol.worker.Reply>) needs { systol.mac.Bell, std.sys.Clock } {
+    let g = Stage.new(systol.session.now_ms())
     loop {
         let job = jobs.recv() catch { _ => break }
         std.sys.Clock.sleep(std.time.millis(60))
-        g.advance(sillon.session.now_ms())
+        g.advance(systol.session.now_ms())
         let _ = replies.send(g.answer(job))
         let _ = replies.send(.Finished)
-        sillon.mac.Bell.ring()
+        systol.mac.Bell.ring()
     }
 }
 
@@ -178,11 +178,11 @@ pub fn draw_cover(n: u64) -> image.Image {
     image.Image { w: side.to_u32(), h: side.to_u32(), pixels }
 }
 
-pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<sillon.worker.Art>) needs { sillon.mac.Bell } {
+pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<systol.worker.Art>) needs { systol.mac.Bell } {
     loop {
         let url = wanted.recv() catch { _ => break }
-        let got = if sillon.ink.draw(url) is .Some(im) { im } else { draw_cover(std.num.parse_u64(url.replace("demo:", "")) ?? 0) }
-        let _ = ready.send(sillon.worker.Art { url, image: .Some(got) })
-        sillon.mac.Bell.ring()
+        let got = if systol.ink.draw(url) is .Some(im) { im } else { draw_cover(std.num.parse_u64(url.replace("demo:", "")) ?? 0) }
+        let _ = ready.send(systol.worker.Art { url, image: .Some(got) })
+        systol.mac.Bell.ring()
     }
 }

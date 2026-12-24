@@ -1,26 +1,26 @@
-namespace sillon.view_tests
+namespace systol.view_tests
 
-fn on(mut s: sillon.app.State, move msg: sillon.app.Msg, move cmds: ui.Cmds<sillon.app.Msg>) -> ui.Cmds<sillon.app.Msg> {
-    sillon.app.update(mut s, msg, mut cmds)
+fn on(mut s: systol.app.State, move msg: systol.app.Msg, move cmds: ui.Cmds<systol.app.Msg>) -> ui.Cmds<systol.app.Msg> {
+    systol.app.update(mut s, msg, mut cmds)
     cmds
 }
 
-fn press(mut w: ui.Scene<sillon.app.Msg>, mut s: sillon.app.State, id: ui.Id, across: f32) {
+fn press(mut w: ui.Scene<systol.app.Msg>, mut s: systol.app.State, id: ui.Id, across: f32) {
     let r = w.rect_of(id) ?? ui.Rect.zero()
     assert r.w > 0.0
     let (x, y) = (r.x + r.w * across, r.y + r.h / 2.0)
-    w.input_with(mut s, .Down { x, y }, sillon.view.draw, on)
-    w.input_with(mut s, .Up { x, y }, sillon.view.draw, on)
+    w.input_with(mut s, .Down { x, y }, systol.view.draw, on)
+    w.input_with(mut s, .Up { x, y }, systol.view.draw, on)
 }
 
 test "the ink painted over a control leaves it clickable" {
-    let song = sillon.api.Track { uri: "spotify:track:a", title: "A", duration_ms: 200_000 }
-    let device = sillon.api.Device { id: "d", name: "D", active: true, volume: .Some(20) }
-    let s = sillon.app.State { account: .In, now_ms: 1000, player_at_ms: 1000, player: .Some(sillon.api.Player { track: .Some(song), playing: true, device: .Some(device) }) }
-    for name in sillon.ink.ALL { s.art.insert(name.clone(), ui.ImageId { raw: 1 }) }
-    let w = ui.Scene.open<sillon.app.Msg>(512, 1120.0, 760.0)
+    let song = systol.api.Track { uri: "spotify:track:a", title: "A", duration_ms: 200_000 }
+    let device = systol.api.Device { id: "d", name: "D", active: true, volume: .Some(20) }
+    let s = systol.app.State { account: .In, now_ms: 1000, player_at_ms: 1000, player: .Some(systol.api.Player { track: .Some(song), playing: true, device: .Some(device) }) }
+    for name in systol.ink.ALL { s.art.insert(name.clone(), ui.ImageId { raw: 1 }) }
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
     let sh = ui.FakeShell {}
-    let _ = w.step_with(s, mut sh, ui.OutlineText {}, sillon.view.draw)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, systol.view.draw)
     let deck = ui.key("root").child("body").child("deck")
     press(mut w, mut s, deck.child("keys").child("play").child("press").child("hit"), 0.5)
     assert !s.playing()
@@ -33,5 +33,5 @@ test "the ink painted over a control leaves it clickable" {
 }
 
 test "a cover's address is not taken for a texture" {
-    assert sillon.ink.draw(sillon.ink.DISC).is_some() && sillon.ink.draw("https://i/x").is_none()
+    assert systol.ink.draw(systol.ink.DISC).is_some() && systol.ink.draw("https://i/x").is_none()
 }

@@ -1,6 +1,6 @@
 /// Sign-in with Spotify: OAuth 2.0 authorization code with PKCE, so there is no client secret.
 /// The browser comes back to a listener on 127.0.0.1 that lives only while a sign-in is open.
-namespace sillon.auth
+namespace systol.auth
 
 /// The port in the redirect URI registered with Spotify. PKCE lets the real one differ.
 pub const PORT: u16 = 43117
@@ -108,7 +108,7 @@ priv fn read_head(fd: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
 }
 
 priv fn answer(fd: std.os.Fd, status: str, text: str) needs { std.sys.Net } {
-    let page = "<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'><title>Sillon</title><body style='font:16px ui-monospace,monospace;background:light-dark(#f6f3ee,#0a0a0a);color:light-dark(#141210,#f2f2f2);display:grid;place-items:center;height:100vh;margin:0'><p>$text"
+    let page = "<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'><title>Systol</title><body style='font:16px ui-monospace,monospace;background:light-dark(#f6f3ee,#0a0a0a);color:light-dark(#141210,#f2f2f2);display:grid;place-items:center;height:100vh;margin:0'><p>$text"
     let _ = try std.sys.Net.send(fd, "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nConnection: close\r\n\r\n$page")
 }
 
@@ -127,11 +127,11 @@ pub fn await_code(listener: std.os.Fd, state: str, stop: () -> bool) -> Outcome 
         defer std.sys.Net.close_quiet(move conn)
         match read_callback(read_head(conn), state) {
             .Code(code) => {
-                answer(conn, "200 OK", "Spotify said yes. Close this tab and go back to Sillon, which finishes the sign-in.")
+                answer(conn, "200 OK", "Spotify said yes. Close this tab and go back to Systol, which finishes the sign-in.")
                 return .Code(code)
             }
             .Denied(why) => {
-                answer(conn, "200 OK", "Sign-in was cancelled. Close this tab and go back to Sillon.")
+                answer(conn, "200 OK", "Sign-in was cancelled. Close this tab and go back to Systol.")
                 return .Denied(why)
             }
             .Stranger => answer(conn, "404 Not Found", "Nothing here.")

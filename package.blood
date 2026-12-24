@@ -1,9 +1,9 @@
-/// Sillon: an unofficial native desktop client for a Spotify account.
+/// Systol: an unofficial native desktop client for a Spotify account.
 Package {
-    name: "sillon"
+    name: "systol"
     version: "0.1.0"
     toolchain: "0.0.22"
-    entry: "sillon.main"
+    entry: "systol.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
@@ -13,7 +13,7 @@ Package {
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     ffi: Ffi {
-        symbols: ["sillon_add_fonts", "sillon_is_dark", "sillon_is_hidden", "sillon_watch", "sillon_ring", "sillon_woken"]
+        symbols: ["systol_add_fonts", "systol_is_dark", "systol_is_hidden", "systol_watch", "systol_ring", "systol_woken"]
         macos: Link { c_sources: ["mac.c"], c_flags: ["-std=c23", "-Wall", "-Wextra"], frameworks: ["CoreFoundation", "CoreGraphics", "CoreText"] }
     }
     grants: [

@@ -1,7 +1,7 @@
 /// The window: library on the left, tracks in the middle, the turntable on the right.
-namespace sillon.view
+namespace systol.view
 
-priv const NAME: str = "SILLON"
+priv const NAME: str = "SYSTOL"
 priv const SIDE_W: f32 = 216.0
 priv const DECK_W: f32 = 316.0
 priv const SLEEVE: f32 = 204.0
@@ -10,12 +10,12 @@ priv const TIME_W: f32 = 48.0
 
 priv fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 
-priv fn type_style(mut v: ui.View<sillon.app.Msg>, size: f32, face: u8, rgb: u32) -> ui.StyleId {
+priv fn type_style(mut v: ui.View<systol.app.Msg>, size: f32, face: u8, rgb: u32) -> ui.StyleId {
     v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(c(rgb)) })
 }
 
 /// `text` cut to one line of `width` points, with an ellipsis when it had to be cut.
-priv fn fit(mut v: ui.View<sillon.app.Msg>, text: str, width: f32, font: ui.Font) -> str {
+priv fn fit(mut v: ui.View<systol.app.Msg>, text: str, width: f32, font: ui.Font) -> str {
     if v.measure_text(text, font) <= width { return text.clone() }
     let lo: u64 = 0
     let hi = text.len()
@@ -27,7 +27,7 @@ priv fn fit(mut v: ui.View<sillon.app.Msg>, text: str, width: f32, font: ui.Font
     "${text[0..text.floor_char_boundary(lo)].trim()}…"
 }
 
-priv fn line(mut v: ui.View<sillon.app.Msg>, key: str, text: str, width: f32, size: f32, face: u8, rgb: u32) {
+priv fn line(mut v: ui.View<systol.app.Msg>, key: str, text: str, width: f32, size: f32, face: u8, rgb: u32) {
     let shown = fit(mut v, text, width, ui.Font.sized(size, face))
     let st = type_style(mut v, size, face, rgb)
     v.text(key, shown, st)
@@ -57,20 +57,20 @@ priv fn torn(mut k: ui.canvas.Ctx, w: f32, y: f32, h: f32, tear: f32, seed: u64,
 }
 
 /// Black words on a patch of red ink, cut to `width` points.
-priv fn stamp(mut v: ui.View<sillon.app.Msg>, key: str, text: str, width: f32, size: f32, seed: u64) {
-    let font = ui.Font.sized(size, sillon.look.BOLD)
+priv fn stamp(mut v: ui.View<systol.app.Msg>, key: str, text: str, width: f32, size: f32, seed: u64) {
+    let font = ui.Font.sized(size, systol.look.BOLD)
     let shown = fit(mut v, text, width - 12.0, font)
     let w = std.f32.ceil(v.measure_text(shown, font)) + 12.0
     let h = std.f32.round(size * 1.55)
-    let ink = type_style(mut v, size, sillon.look.BOLD, sillon.look.BLACK)
+    let ink = type_style(mut v, size, systol.look.BOLD, systol.look.BLACK)
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-        v.canvas_static("ink", ui.Size { w, h }) { mut k => torn(mut k, w, 0.0, h, 1.8, seed, sillon.look.STAMP) }
+        v.canvas_static("ink", ui.Size { w, h }) { mut k => torn(mut k, w, 0.0, h, 1.8, seed, systol.look.STAMP) }
         v.row("on", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("t", shown, ink) }
     }
 }
 
 /// A button that is only a symbol. `label` is what a screen reader says.
-priv fn symbol(mut v: ui.View<sillon.app.Msg>, look: sillon.look.Look, key: str, name: str, label: str, box: f32, pt: f32, ink: u32, move msg: sillon.app.Msg) {
+priv fn symbol(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, name: str, label: str, box: f32, pt: f32, ink: u32, move msg: systol.app.Msg) {
     let hit = v.style(ui.Style {
         font: ui.Font.sized(0.0, 0), corners: .Sharp
         bg: .Some(ui.Color.clear()), hover_bg: .Some(c(look.raised)), pressed_bg: .Some(c(look.line))
@@ -85,7 +85,7 @@ priv fn symbol(mut v: ui.View<sillon.app.Msg>, look: sillon.look.Look, key: str,
 }
 
 /// The two buttons that matter most are stamps. `mark` draws what is on them.
-priv fn stamp_button(mut v: ui.View<sillon.app.Msg>, key: str, label: str, w: f32, h: f32, move msg: sillon.app.Msg, mark: |mut ui.View<sillon.app.Msg>| -> ()) {
+priv fn stamp_button(mut v: ui.View<systol.app.Msg>, key: str, label: str, w: f32, h: f32, move msg: systol.app.Msg, mark: |mut ui.View<systol.app.Msg>| -> ()) {
     // Lighter, not darker: the black words on it must stay readable.
     let shade = c(0xffffff)
     let hit = v.style(ui.Style {
@@ -93,7 +93,7 @@ priv fn stamp_button(mut v: ui.View<sillon.app.Msg>, key: str, label: str, w: f3
         bg: .Some(ui.Color.clear()), hover_bg: .Some(shade.with_alpha(0.16)), pressed_bg: .Some(shade.with_alpha(0.3))
     })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-        v.canvas_static("ink", ui.Size { w, h }) { mut k => torn(mut k, w, 0.0, h, 2.6, 5, sillon.look.STAMP) }
+        v.canvas_static("ink", ui.Size { w, h }) { mut k => torn(mut k, w, 0.0, h, 2.6, 5, systol.look.STAMP) }
         v.row("press", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, 2.0) }) { mut v => v.button_box("hit", label, .Fill, .Fill, hit, move msg) }
         v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
@@ -102,22 +102,22 @@ priv fn stamp_button(mut v: ui.View<sillon.app.Msg>, key: str, label: str, w: f3
     }
 }
 
-priv fn pill(mut v: ui.View<sillon.app.Msg>, look: sillon.look.Look, key: str, label: str, strong: bool, move msg: sillon.app.Msg) {
+priv fn pill(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, label: str, strong: bool, move msg: systol.app.Msg) {
     if strong {
-        let ink = type_style(mut v, 13.0, sillon.look.BOLD, sillon.look.BLACK)
-        let w = std.f32.ceil(v.measure_text(label, ui.Font.sized(13.0, sillon.look.BOLD))) + 32.0
+        let ink = type_style(mut v, 13.0, systol.look.BOLD, systol.look.BLACK)
+        let w = std.f32.ceil(v.measure_text(label, ui.Font.sized(13.0, systol.look.BOLD))) + 32.0
         stamp_button(mut v, key, label, w, 34.0, move msg) { mut v => v.text("t", label, ink) }
         return
     }
     let st = v.style(ui.Style {
-        font: ui.Font.sized(13.0, sillon.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(14.0, 9.0)
+        font: ui.Font.sized(13.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(14.0, 9.0)
         color: .Some(c(look.ink)), bg: .Some(c(look.raised)), hover_bg: .Some(ui.Color.mix_srgb(c(look.raised), c(look.ink), 0.12))
     })
     v.button_styled(key, label, st, move msg)
 }
 
-priv fn cover(mut v: ui.View<sillon.app.Msg>, s: sillon.app.State, url: str, side: f32, radius: f32) {
-    let look = sillon.look.look(s.dark)
+priv fn cover(mut v: ui.View<systol.app.Msg>, s: systol.app.State, url: str, side: f32, radius: f32) {
+    let look = systol.look.look(s.dark)
     let id = s.cover(url)
     let blank = v.style(ui.Style { radius, bg: .Some(c(look.raised)), clip_children: true })
     v.stack("cover", ui.Box { w: .Fixed(side), h: .Fixed(side), style: blank }) { mut v =>
@@ -127,43 +127,43 @@ priv fn cover(mut v: ui.View<sillon.app.Msg>, s: sillon.app.State, url: str, sid
 }
 
 /// A slider that fills a hatched bar `tall` points high with red ink. `pick` gets 0.0 to 1.0.
-priv fn slider(mut v: ui.View<sillon.app.Msg>, s: sillon.app.State, key: str, label: str, value: str, ratio: f32, width: f32, tall: f32, back: Option<sillon.app.Msg>, ahead: Option<sillon.app.Msg>, pick: f32 -> sillon.app.Msg) {
+priv fn slider(mut v: ui.View<systol.app.Msg>, s: systol.app.State, key: str, label: str, value: str, ratio: f32, width: f32, tall: f32, back: Option<systol.app.Msg>, ahead: Option<systol.app.Msg>, pick: f32 -> systol.app.Msg) {
     let r = ui.clamp01(ratio)
     let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()) })
     v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(20.0) }) { mut v =>
         v.button_box("hit", label, .Fill, .Fill, hit, pick(r))
         v.describe(0, value)
         v.on_drag({ ev =>
-            if ev.kind is .Cancel || !(ev.rect.w > 0.0) { Option<sillon.app.Msg>.None } else { Option.Some(pick(ui.clamp01((ev.x - ev.rect.x) / ev.rect.w))) }
+            if ev.kind is .Cancel || !(ev.rect.w > 0.0) { Option<systol.app.Msg>.None } else { Option.Some(pick(ui.clamp01((ev.x - ev.rect.x) / ev.rect.w))) }
         })
         if back is .Some(m) { v.on_key(.Left, ui.Mods {}, m.clone()) }
         if ahead is .Some(m) { v.on_key(.Right, ui.Mods {}, m.clone()) }
         v.stack("paint", ui.Box { w: .Fixed(width), h: .Fixed(20.0), pad: ui.Insets.xy(0.0, (20.0 - tall) / 2.0) }) { mut v =>
             v.decorative()
-            texture(mut v, s, "hatch", sillon.ink.HATCH, width, tall)
-            if r > 0.0 { texture(mut v, s, "ink", sillon.ink.BLOOD, std.f32.round(width * r), tall) }
+            texture(mut v, s, "hatch", systol.ink.HATCH, width, tall)
+            if r > 0.0 { texture(mut v, s, "ink", systol.ink.BLOOD, std.f32.round(width * r), tall) }
         }
         v.canvas_static("handle", ui.Size { w: width, h: 20.0 }) { mut k =>
             let x = std.f32.round((width - 2.0) * r) + 1.0
-            k.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, 20.0), ui.canvas.StrokeStyle { width: 2.0, ink: c(sillon.look.look(s.dark).ink) })
+            k.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, 20.0), ui.canvas.StrokeStyle { width: 2.0, ink: c(systol.look.look(s.dark).ink) })
         }
     }
 }
 
 /// The left `w` by `h` points of one of the bar textures.
-priv fn texture(mut v: ui.View<sillon.app.Msg>, s: sillon.app.State, key: str, name: str, w: f32, h: f32) {
+priv fn texture(mut v: ui.View<systol.app.Msg>, s: systol.app.State, key: str, name: str, w: f32, h: f32) {
     let cut = v.style(ui.Style { clip_children: true })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: cut }) { mut v =>
         let id = s.cover(name)
-        if !id.is_none() { v.image("t", ui.Size { w: sillon.ink.BAR_W.to_f32(), h: sillon.ink.BAR_H.to_f32() }, id) }
+        if !id.is_none() { v.image("t", ui.Size { w: systol.ink.BAR_W.to_f32(), h: systol.ink.BAR_H.to_f32() }, id) }
     }
 }
 
 /// A small red arrow points at the open list.
-priv fn side_item(mut v: ui.View<sillon.app.Msg>, look: sillon.look.Look, key: str, label: str, on: bool, move msg: sillon.app.Msg) {
-    let shown = fit(mut v, label, SIDE_W - 56.0, ui.Font.sized(13.0, sillon.look.TEXT))
+priv fn side_item(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, label: str, on: bool, move msg: systol.app.Msg) {
+    let shown = fit(mut v, label, SIDE_W - 56.0, ui.Font.sized(13.0, systol.look.TEXT))
     let st = v.style(ui.Style {
-        font: ui.Font.sized(13.0, sillon.look.TEXT), corners: .Sharp, pad: ui.Insets { left: 18.0, top: 6.0, right: 10.0, bottom: 6.0 }
+        font: ui.Font.sized(13.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets { left: 18.0, top: 6.0, right: 10.0, bottom: 6.0 }
         color: .Some(c(if on { look.ink } else { look.muted })), hover_color: .Some(c(look.ink))
         bg: .Some(ui.Color.clear()), hover_bg: .Some(c(look.raised))
     })
@@ -180,16 +180,16 @@ priv fn side_item(mut v: ui.View<sillon.app.Msg>, look: sillon.look.Look, key: s
 /// The buttons of the macOS window lie over the top left corner, down to 23 points.
 priv const UNDER_BUTTONS: f32 = 38.0
 
-priv fn library(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
-    let look = sillon.look.look(s.dark)
+priv fn library(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
     let bg = v.style(ui.Style { bg: .Some(c(look.ground)), pad: ui.Insets { left: 14.0, top: UNDER_BUTTONS, right: 14.0, bottom: 14.0 } })
-    let name = type_style(mut v, 30.0, sillon.look.WORDMARK, sillon.look.RED)
-    let head = type_style(mut v, 14.0, sillon.look.HEAD, look.ink)
+    let name = type_style(mut v, 30.0, systol.look.WORDMARK, systol.look.RED)
+    let head = type_style(mut v, 14.0, systol.look.HEAD, look.ink)
     v.col("side", ui.Box { w: .Fixed(SIDE_W), h: .Fill, gap: 14.0, style: bg }) { mut v =>
         v.text("name", NAME, name)
         let field = v.style(ui.Style {
             // An empty field shows its label, which must not pass for something typed.
-            font: ui.Font.sized(13.0, sillon.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(10.0, 7.0), color: .Some(c(if s.search.is_empty() { look.muted } else { look.ink }))
+            font: ui.Font.sized(13.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(10.0, 7.0), color: .Some(c(if s.search.is_empty() { look.muted } else { look.ink }))
             caret_ink: .Some(c(look.ink))
             bg: .Some(c(look.raised)), border_w: 1.0, border: .Some(c(look.track))
         })
@@ -213,12 +213,12 @@ priv fn library(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
     }
 }
 
-priv fn track_row(s: sillon.app.State, i: u64, width: f32, now: str, mut v: ui.View<sillon.app.Msg>) {
-    let look = sillon.look.look(s.dark)
+priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
     let t = s.tracks[i]
     let on = t.uri == now
     let row = v.style(ui.Style { corners: .Sharp, pad: ui.Insets.xy(8.0, 6.0), hover_bg: .Some(c(look.raised)) })
-    let time = v.style(ui.Style { font: ui.Font.aligned(12.0, sillon.look.TEXT, .Right), color: .Some(c(look.muted)) })
+    let time = v.style(ui.Style { font: ui.Font.aligned(12.0, systol.look.TEXT, .Right), color: .Some(c(look.muted)) })
     // A narrow window gives the album's room to the title.
     let with_album = width >= 480.0
     let text_w = width - 16.0 - 40.0 - 32.0 - TIME_W - if with_album { 48.0 } else { 36.0 }
@@ -227,30 +227,30 @@ priv fn track_row(s: sillon.app.State, i: u64, width: f32, now: str, mut v: ui.V
         v.on_click(.PlayRow { at: i })
         cover(mut v, s, t.art_small, 40.0, 4.0)
         v.col("what", ui.Box { w: .Fixed(title_w), gap: 2.0 }) { mut v =>
-            if on { stamp(mut v, "title", t.title, title_w, 13.0, i) } else { line(mut v, "title", t.title, title_w, 13.0, sillon.look.TEXT, look.ink) }
-            line(mut v, "by", t.artists, title_w, 12.0, sillon.look.TEXT, look.muted)
+            if on { stamp(mut v, "title", t.title, title_w, 13.0, i) } else { line(mut v, "title", t.title, title_w, 13.0, systol.look.TEXT, look.ink) }
+            line(mut v, "by", t.artists, title_w, 12.0, systol.look.TEXT, look.muted)
         }
-        if with_album { v.col("album", ui.Box { w: .Fill }) { mut v => line(mut v, "t", t.album, text_w - title_w, 12.0, sillon.look.TEXT, look.muted) } }
+        if with_album { v.col("album", ui.Box { w: .Fill }) { mut v => line(mut v, "t", t.album, text_w - title_w, 12.0, systol.look.TEXT, look.muted) } }
         symbol(mut v, look, "add", "text.badge.plus", "Add ${t.title} to the queue", 32.0, 14.0, look.muted, .Enqueue { at: i })
-        v.text_box("time", sillon.api.clock(t.duration_ms), .Fixed(TIME_W), .Hug, time)
+        v.text_box("time", systol.api.clock(t.duration_ms), .Fixed(TIME_W), .Hug, time)
     }
 }
 
-priv fn album_row(s: sillon.app.State, i: u64, width: f32, mut v: ui.View<sillon.app.Msg>) {
-    let look = sillon.look.look(s.dark)
+priv fn album_row(s: systol.app.State, i: u64, width: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
     let a = s.albums[i]
     let row = v.style(ui.Style { corners: .Sharp, pad: ui.Insets.xy(8.0, 6.0), hover_bg: .Some(c(look.raised)) })
     v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .Center, gap: 12.0, style: row }) { mut v =>
         v.on_click(.Go { source: .Album(a.clone()) })
         cover(mut v, s, a.art, 40.0, 4.0)
         v.col("what", ui.Box { gap: 2.0 }) { mut v =>
-            line(mut v, "title", a.title, width - 80.0, 13.0, sillon.look.TEXT, look.ink)
-            line(mut v, "by", a.by, width - 80.0, 12.0, sillon.look.TEXT, look.muted)
+            line(mut v, "title", a.title, width - 80.0, 13.0, systol.look.TEXT, look.ink)
+            line(mut v, "by", a.by, width - 80.0, 12.0, systol.look.TEXT, look.muted)
         }
     }
 }
 
-priv fn empty_text(s: sillon.app.State) -> str {
+priv fn empty_text(s: systol.app.State) -> str {
     match s.source {
         .Search { .. } => "Nothing matched. Try fewer words."
         .Albums => "Albums you save in Spotify show up here."
@@ -259,19 +259,19 @@ priv fn empty_text(s: sillon.app.State) -> str {
     }
 }
 
-priv fn shelf(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
-    let look = sillon.look.look(s.dark)
+priv fn shelf(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
     let width = std.num.max(v.width() - SIDE_W - DECK_W - 2.0, 260.0)
     let inner = width - 48.0
     let pad = v.style(ui.Style { pad: ui.Insets { left: 24.0, top: 22.0, right: 24.0, bottom: 0.0 } })
-    let muted = type_style(mut v, 13.0, sillon.look.TEXT, look.muted)
+    let muted = type_style(mut v, 13.0, systol.look.TEXT, look.muted)
     v.col("shelf", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: pad }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
             match s.source {
-                .Liked => line(mut v, "title", "LIKED SONGS", inner, 24.0, sillon.look.HEAD, look.ink)
-                .Albums => line(mut v, "title", "SAVED ALBUMS", inner, 24.0, sillon.look.HEAD, look.ink)
+                .Liked => line(mut v, "title", "LIKED SONGS", inner, 24.0, systol.look.HEAD, look.ink)
+                .Albums => line(mut v, "title", "SAVED ALBUMS", inner, 24.0, systol.look.HEAD, look.ink)
                 // Names keep the letters their owner chose.
-                _ => line(mut v, "title", s.title(), inner, 20.0, sillon.look.TEXT, look.ink)
+                _ => line(mut v, "title", s.title(), inner, 20.0, systol.look.TEXT, look.ink)
             }
         }
         // A new visit is a new list, so it opens at its top.
@@ -294,17 +294,17 @@ priv fn shelf(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
 }
 
 /// A record half out of its sleeve. The lit groove is how much of the song has played.
-priv fn turntable(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
+priv fn turntable(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let out = v.spring("slide", if s.playing() { 80.0 } else { 34.0 }, ui.motion.DRIFT)
     let t = s.track()
     let done = if t is .Some(x) && x.duration_ms > 0 { s.progress().to_f32() / x.duration_ms.to_f32() } else { 0.0 }
     v.stack("table", ui.Box { w: .Fill, h: .Fixed(SLEEVE) }) { mut v =>
-        let r = sillon.ink.DISC_W.to_f32() / 2.0
+        let r = systol.ink.DISC_W.to_f32() / 2.0
         let left = out + SLEEVE - r * 2.0
         let cut = v.style(ui.Style { clip_children: true })
         v.stack("disc", ui.Box { w: .Fixed(SLEEVE + 80.0), h: .Fixed(SLEEVE), pad: ui.Insets { left, top: SLEEVE / 2.0 - r, right: 0.0, bottom: 0.0 }, style: cut }) { mut v =>
             v.decorative()
-            let id = s.cover(sillon.ink.DISC)
+            let id = s.cover(systol.ink.DISC)
             if !id.is_none() { v.image("t", ui.Size { w: r * 2.0, h: r * 2.0 }, id) }
         }
         v.canvas("groove", ui.Size { w: SLEEVE + 80.0, h: SLEEVE }) { mut k, _ =>
@@ -312,21 +312,21 @@ priv fn turntable(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
             k.set_clip(ui.Rect.new(SLEEVE, 0.0, 80.0, SLEEVE))
             let mid = ui.canvas.Pt.new(left + r, SLEEVE / 2.0)
             // The visible edge runs from top to bottom, so the groove fills along it.
-            if done > 0.0 { k.ring(mid, r - 5.0, -1.45, 1.45, done, ui.canvas.StrokeStyle { width: 4.0, ink: c(sillon.look.RED) }) }
+            if done > 0.0 { k.ring(mid, r - 5.0, -1.45, 1.45, done, ui.canvas.StrokeStyle { width: 4.0, ink: c(systol.look.RED) }) }
         }
         v.decorative()
         cover(mut v, s, if t is .Some(x) { x.art_large.clone() } else { "" }, SLEEVE, 8.0)
     }
 }
 
-priv fn controls(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
-    let look = sillon.look.look(s.dark)
-    let p = s.player.clone() ?? sillon.api.Player {}
+priv fn controls(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let p = s.player.clone() ?? systol.api.Player {}
     v.row("keys", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
         symbol(mut v, look, "shuffle", "shuffle", if p.shuffle { "Turn shuffle off" } else { "Turn shuffle on" }, 36.0, 14.0, if p.shuffle { look.red_ink } else { look.muted }, .Shuffle)
         symbol(mut v, look, "prev", "backward.end.fill", "Previous song", 40.0, 17.0, look.ink, .Previous)
         stamp_button(mut v, "play", if p.playing { "Pause" } else { "Play" }, 60.0, 52.0, .TogglePlay) { mut v =>
-            v.system_symbol("s", if p.playing { "pause.fill" } else { "play.fill" }, 40.0, 22.0, 2, .Color { color: c(sillon.look.BLACK) })
+            v.system_symbol("s", if p.playing { "pause.fill" } else { "play.fill" }, 40.0, 22.0, 2, .Color { color: c(systol.look.BLACK) })
         }
         symbol(mut v, look, "next", "forward.end.fill", "Next song", 40.0, 17.0, look.ink, .Next)
         let (icon, say) = match p.repeat { .Off => ("repeat", "Repeat all"), .All => ("repeat", "Repeat this song"), .One => ("repeat.1", "Turn repeat off") }
@@ -335,33 +335,33 @@ priv fn controls(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
 }
 
 /// A heading that opens a panel. The open one is underlined in ink.
-priv fn tab(mut v: ui.View<sillon.app.Msg>, look: sillon.look.Look, key: str, label: str, on: bool, move msg: sillon.app.Msg) {
-    let w = std.f32.ceil(v.measure_text(label, ui.Font.sized(14.0, sillon.look.HEAD)))
+priv fn tab(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, label: str, on: bool, move msg: systol.app.Msg) {
+    let w = std.f32.ceil(v.measure_text(label, ui.Font.sized(14.0, systol.look.HEAD)))
     let st = v.style(ui.Style {
-        font: ui.Font.sized(14.0, sillon.look.HEAD), corners: .Sharp, pad: ui.Insets.xy(0.0, 0.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear())
+        font: ui.Font.sized(14.0, systol.look.HEAD), corners: .Sharp, pad: ui.Insets.xy(0.0, 0.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear())
         color: .Some(c(if on { look.ink } else { look.muted })), hover_color: .Some(c(look.ink))
     })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(28.0) }) { mut v =>
         v.button_box("hit", label, .Fill, .Fill, st, move msg)
         v.canvas_static("rule", ui.Size { w, h: 28.0 }) { mut k =>
-            if on { torn(mut k, w, 23.0, 4.6, 1.6, 3, sillon.look.RED) }
+            if on { torn(mut k, w, 23.0, 4.6, 1.6, 3, systol.look.RED) }
             else { k.line(ui.canvas.Pt.new(0.0, 25.5), ui.canvas.Pt.new(w, 25.5), ui.canvas.StrokeStyle { width: 1.0, ink: c(look.track) }) }
         }
     }
 }
 
 /// A link out of the app.
-priv fn side_link(mut v: ui.View<sillon.app.Msg>, look: sillon.look.Look, key: str, label: str, move msg: sillon.app.Msg) {
+priv fn side_link(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, label: str, move msg: systol.app.Msg) {
     let st = v.style(ui.Style {
-        font: ui.Font.sized(12.0, sillon.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 4.0)
+        font: ui.Font.sized(12.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 4.0)
         color: .Some(c(look.red_ink)), hover_color: .Some(c(look.ink)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear())
     })
     v.button_styled(key, label, st, move msg)
 }
 
-priv fn below(s: sillon.app.State, width: f32, mut v: ui.View<sillon.app.Msg>) {
-    let look = sillon.look.look(s.dark)
-    let muted = type_style(mut v, 12.0, sillon.look.TEXT, look.muted)
+priv fn below(s: systol.app.State, width: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let muted = type_style(mut v, 12.0, systol.look.TEXT, look.muted)
     let row = v.style(ui.Style { corners: .Sharp, pad: ui.Insets.xy(6.0, 5.0), hover_bg: .Some(c(look.raised)) })
     v.row("tabs", ui.Box { gap: 20.0 }) { mut v =>
         tab(mut v, look, "queue", "NEXT UP", s.panel is .Queue, .Show { panel: .Queue })
@@ -377,8 +377,8 @@ priv fn below(s: sillon.app.State, width: f32, mut v: ui.View<sillon.app.Msg>) {
                         v.on_click(.PlayQueued { at: i })
                         cover(mut v, s, t.art_small, 32.0, 4.0)
                         v.col("what", ui.Box { gap: 1.0 }) { mut v =>
-                            line(mut v, "title", t.title, width - 60.0, 13.0, sillon.look.TEXT, look.ink)
-                            line(mut v, "by", t.artists, width - 60.0, 11.0, sillon.look.TEXT, look.muted)
+                            line(mut v, "title", t.title, width - 60.0, 13.0, systol.look.TEXT, look.ink)
+                            line(mut v, "by", t.artists, width - 60.0, 11.0, systol.look.TEXT, look.muted)
                         }
                     }
                 }
@@ -393,7 +393,7 @@ priv fn below(s: sillon.app.State, width: f32, mut v: ui.View<sillon.app.Msg>) {
                         v.on_click(.MoveTo { at: i })
                         let icon = match d.kind { "Smartphone" => "iphone", "Speaker" => "hifispeaker", "TV" => "tv", _ => "laptopcomputer" }
                         v.system_symbol("icon", icon, 24.0, 14.0, 1, .Color { color: c(if d.active { look.red_ink } else { look.muted }) })
-                        line(mut v, "name", if here { "this Mac" } else { d.name.clone() }, width - 60.0, 13.0, sillon.look.TEXT, if d.active { look.red_ink } else { look.ink })
+                        line(mut v, "name", if here { "this Mac" } else { d.name.clone() }, width - 60.0, 13.0, systol.look.TEXT, if d.active { look.red_ink } else { look.ink })
                     }
                 }
             }
@@ -401,10 +401,10 @@ priv fn below(s: sillon.app.State, width: f32, mut v: ui.View<sillon.app.Msg>) {
     }
 }
 
-priv fn deck(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
-    let look = sillon.look.look(s.dark)
+priv fn deck(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
     let bg = v.style(ui.Style { bg: .Some(c(look.ground)), pad: ui.Insets { left: 16.0, top: 22.0, right: 16.0, bottom: 12.0 } })
-    let time = v.style(ui.Style { font: ui.Font.sized(11.0, sillon.look.TEXT), color: .Some(c(look.muted)) })
+    let time = v.style(ui.Style { font: ui.Font.sized(11.0, systol.look.TEXT), color: .Some(c(look.muted)) })
     let w = DECK_W - 32.0
     v.col("deck", ui.Box { w: .Fixed(DECK_W), h: .Fill, gap: 12.0, style: bg }) { mut v =>
         turntable(s, mut v)
@@ -412,8 +412,8 @@ priv fn deck(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
         // Every row keeps its height when it has nothing to show, so no button moves under the pointer.
         v.row("what", ui.Box { h: .Fixed(46.0), align: .Center, gap: 8.0 }) { mut v =>
             v.col("names", ui.Box { gap: 3.0 }) { mut v =>
-                line(mut v, "title", if t is .Some(x) { x.title.clone() } else { "Nothing playing" }, w - 44.0, 16.0, sillon.look.TEXT, look.ink)
-                line(mut v, "by", if t is .Some(x) { x.artists.clone() } else { "Pick a song to start" }, w - 44.0, 13.0, sillon.look.TEXT, look.muted)
+                line(mut v, "title", if t is .Some(x) { x.title.clone() } else { "Nothing playing" }, w - 44.0, 16.0, systol.look.TEXT, look.ink)
+                line(mut v, "by", if t is .Some(x) { x.artists.clone() } else { "Pick a song to start" }, w - 44.0, 13.0, systol.look.TEXT, look.muted)
             }
             if t.is_some() && s.liked is .Some(on) {
                 symbol(mut v, look, "like", if on { "heart.fill" } else { "heart" }, if on { "Remove from liked songs" } else { "Add to liked songs" }, 36.0, 17.0, if on { look.red_ink } else { look.muted }, .Like)
@@ -422,12 +422,12 @@ priv fn deck(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
         let total = if t is .Some(x) { x.duration_ms } else { 0 }
         let at = s.progress()
         v.col("seek", ui.Box { gap: 2.0 }) { mut v =>
-            slider(mut v, s, "bar", "Position in the song", sillon.api.clock(at), if total > 0 { at.to_f32() / total.to_f32() } else { 0.0 }, w, 16.0,
+            slider(mut v, s, "bar", "Position in the song", systol.api.clock(at), if total > 0 { at.to_f32() / total.to_f32() } else { 0.0 }, w, 16.0,
                 .Some(.SeekTo { ms: if at > 5000 { at - 5000 } else { 0 } }), .Some(.SeekTo { ms: std.num.min(at + 5000, total) }),
                 { r => .SeekTo { ms: (total.to_f64() * r.to_f64()).to_u64() } })
             v.row("times", ui.Box { justify: .SpaceBetween }) { mut v =>
-                v.text("at", sillon.api.clock(at), time)
-                v.text("total", sillon.api.clock(total), time)
+                v.text("at", systol.api.clock(at), time)
+                v.text("total", systol.api.clock(total), time)
             }
         }
         controls(s, mut v)
@@ -437,39 +437,39 @@ priv fn deck(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
                 slider(mut v, s, "bar", "Volume", "$vol%", vol.to_f32() / 100.0, w - 30.0, 8.0,
                     .Some(.VolumeTo { percent: if vol > 5 { vol - 5 } else { 0 } }), .Some(.VolumeTo { percent: std.num.min(vol + 5, 100) }),
                     { r => .VolumeTo { percent: (r * 100.0 + 0.5).to_u64() } })
-            } else { line(mut v, "none", if t.is_some() { "Set the volume on the device itself." } else { "No device is playing." }, w, 12.0, sillon.look.TEXT, look.muted) }
+            } else { line(mut v, "none", if t.is_some() { "Set the volume on the device itself." } else { "No device is playing." }, w, 12.0, systol.look.TEXT, look.muted) }
         }
         below(s, w, mut v)
         if t is .Some(_) && !s.demo { side_link(mut v, look, "open", "open in Spotify ↗", .OpenInSpotify) }
-        let credit = type_style(mut v, 10.0, sillon.look.TEXT, look.muted)
+        let credit = type_style(mut v, 10.0, systol.look.TEXT, look.muted)
         v.text("credit", if s.demo { "demo with invented music" } else { "music data and covers from Spotify" }, credit)
     }
 }
 
-priv fn step(mut v: ui.View<sillon.app.Msg>, look: sillon.look.Look, key: str, text: str) {
-    let st = type_style(mut v, 14.0, sillon.look.TEXT, look.ink)
+priv fn step(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, text: str) {
+    let st = type_style(mut v, 14.0, systol.look.TEXT, look.ink)
     v.text(key, text, st)
 }
 
-priv fn field_style(mut v: ui.View<sillon.app.Msg>, look: sillon.look.Look, empty: bool) -> ui.StyleId {
+priv fn field_style(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, empty: bool) -> ui.StyleId {
     v.style(ui.Style {
-        font: ui.Font.sized(14.0, sillon.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(12.0, 9.0), color: .Some(c(if empty { look.muted } else { look.ink }))
+        font: ui.Font.sized(14.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(12.0, 9.0), color: .Some(c(if empty { look.muted } else { look.ink }))
         caret_ink: .Some(c(look.ink))
         bg: .Some(c(look.raised)), border_w: 1.0, border: .Some(c(look.track))
     })
 }
 
 /// Sets up the sound on this Mac. Needed once.
-priv fn setup(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
-    let look = sillon.look.look(s.dark)
-    let title = type_style(mut v, 26.0, sillon.look.HEAD, look.ink)
-    let muted = type_style(mut v, 14.0, sillon.look.TEXT, look.muted)
+priv fn setup(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let title = type_style(mut v, 26.0, systol.look.HEAD, look.ink)
+    let muted = type_style(mut v, 14.0, systol.look.TEXT, look.muted)
     v.col("setup", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
         v.col("card", ui.Box { w: .Fixed(480.0), gap: 16.0 }) { mut v =>
             v.text_box("name", "PLAY ON THIS MAC", .Fill, .Hug, title)
             match s.speaker {
                 .NeedsKey => {
-                    v.text("what", "Sillon plays through Soloist, Spotify's own player without a window. It downloads from Spotify, about 11 MB.", muted)
+                    v.text("what", "Systol plays through Soloist, Spotify's own player without a window. It downloads from Spotify, about 11 MB.", muted)
                     step(mut v, look, "one", "1. Create or copy your key on Spotify's Soloist page.")
                     step(mut v, look, "two", "2. Paste it here. It stays on this Mac.")
                     let field = field_style(mut v, look, s.key.is_empty())
@@ -484,7 +484,7 @@ priv fn setup(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
                 .Unpaired => {
                     v.text("what", "One last step, needed only once.", muted)
                     step(mut v, look, "one", "1. Open Spotify on this Mac. The phone app may not show a new player.")
-                    step(mut v, look, "two", "2. Play a song, open the list of devices and pick “${sillon.speaker.NAME}”.")
+                    step(mut v, look, "two", "2. Play a song, open the list of devices and pick “${systol.speaker.NAME}”.")
                     v.text("grey", "If the devices are greyed out, play another song first.", muted)
                     v.text("then", "This page closes by itself, and you can quit Spotify.", muted)
                     pill(mut v, look, "later", "not now", false, .Later)
@@ -506,11 +506,11 @@ priv fn setup(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
     }
 }
 
-priv fn welcome(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
-    let look = sillon.look.look(s.dark)
-    let title = type_style(mut v, 56.0, sillon.look.WORDMARK, sillon.look.RED)
-    let muted = type_style(mut v, 14.0, sillon.look.TEXT, look.muted)
-    let mono = type_style(mut v, 13.0, sillon.look.TEXT, look.red_ink)
+priv fn welcome(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let title = type_style(mut v, 56.0, systol.look.WORDMARK, systol.look.RED)
+    let muted = type_style(mut v, 14.0, systol.look.TEXT, look.muted)
+    let mono = type_style(mut v, 13.0, systol.look.TEXT, look.red_ink)
     v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
         v.col("card", ui.Box { w: .Fixed(480.0), gap: 16.0 }) { mut v =>
             v.text("name", NAME, title)
@@ -524,7 +524,7 @@ priv fn welcome(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
                     v.text("what", "Browse your Spotify library and control what plays. It plays on this Mac or on any device where Spotify is open. You need a Premium account.", muted)
                     step(mut v, look, "one", "1. Create an app in the Spotify dashboard.")
                     step(mut v, look, "two", "2. Give it this redirect address:")
-                    v.text("uri", sillon.auth.REDIRECT, mono)
+                    v.text("uri", systol.auth.REDIRECT, mono)
                     step(mut v, look, "three", "3. Paste its client ID here.")
                     let field = field_style(mut v, look, s.client_id.is_empty())
                     v.field("client", "Client ID", s.client_id, ui.FieldSpec { h: .Fixed(40.0), style: field }) { move text => .ClientId { text } }
@@ -539,8 +539,8 @@ priv fn welcome(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
     }
 }
 
-pub fn draw(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
-    let look = sillon.look.look(s.dark)
+pub fn draw(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
     let ground = v.style(ui.Style { bg: .Some(c(look.ground)) })
     v.stack("root", ui.Box { h: .Fill, style: ground }) { mut v =>
         if s.account is .In && s.setup { setup(s, mut v) }
@@ -563,8 +563,8 @@ pub fn draw(s: sillon.app.State, mut v: ui.View<sillon.app.Msg>) {
         if !s.notice.is_empty() {
             let above = v.style(ui.Style { overlay: true, blocks_input: false })
             v.col("notice", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets.all(20.0), style: above }) { mut v =>
-                let card = v.style(ui.Style { corners: .Sharp, pad: ui.Insets.xy(16.0, 11.0), bg: .Some(c(sillon.look.STAMP)) })
-                let ink = type_style(mut v, 13.0, sillon.look.TEXT, sillon.look.BLACK)
+                let card = v.style(ui.Style { corners: .Sharp, pad: ui.Insets.xy(16.0, 11.0), bg: .Some(c(systol.look.STAMP)) })
+                let ink = type_style(mut v, 13.0, systol.look.TEXT, systol.look.BLACK)
                 v.row("card", ui.Box { w: .Hug, style: card }) { mut v => v.text("text", s.notice, ink) }
             }
         }

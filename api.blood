@@ -1,5 +1,5 @@
-/// The Spotify Web API as Sillon reads it: wire JSON in, plain domain values out. No I/O here.
-namespace sillon.api
+/// The Spotify Web API as Systol reads it: wire JSON in, plain domain values out. No I/O here.
+namespace systol.api
 
 pub const ROOT: str = "https://api.spotify.com/v1"
 pub const PAGE: u64 = 50

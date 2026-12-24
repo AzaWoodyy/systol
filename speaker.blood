@@ -1,9 +1,9 @@
-/// The sound on this Mac: Spotify Soloist, Spotify's own player without a window. Sillon downloads it
+/// The sound on this Mac: Spotify Soloist, Spotify's own player without a window. Systol downloads it
 /// from Spotify, keeps it running while the window is open, and drives it like any other device.
-namespace sillon.speaker
+namespace systol.speaker
 
 /// The name Spotify's apps show for this Mac.
-pub const NAME: str = "Sillon"
+pub const NAME: str = "Systol"
 pub const KEY_PAGE: str = "https://developer.spotify.com/dashboard/soloist"
 priv const DOWNLOAD: str = "https://soloist-builds.spotifycdn.com/soloist_release_osx_arm64.tar.gz"
 /// A build stops working 90 days after its date, and says so with this exit code.
@@ -35,7 +35,7 @@ pub enum Speaker {
     Failed { why: str }
 }
 
-/// `$1` is Sillon's folder. Only a program signed by Spotify replaces the one in use.
+/// `$1` is Systol's folder. Only a program signed by Spotify replaces the one in use.
 priv const FETCH: str = r#"set -eu
 umask 077
 mkdir -p "$1/bin"
@@ -50,7 +50,7 @@ mv -f "$new/soloist" "$1/bin/soloist"
 /// Reads the key from standard input, so that it never shows in the list of processes.
 priv const SAVE_KEY: str = r#"umask 077; mkdir -p "$1/soloist"; exec "$1/bin/soloist" setup-api-key --data-dir "$1/soloist""#
 
-/// Runs the player until it ends or until standard input closes, which also happens if Sillon crashes.
+/// Runs the player until it ends or until standard input closes, which also happens if Systol crashes.
 priv const PLAY: str = r#"umask 077
 exec 3<&0
 "$1/bin/soloist" --device-name "$2" --data-dir "$1/soloist" --cache-dir "$3" --cache-size 1024 </dev/null 3<&- &
@@ -68,7 +68,7 @@ priv enum End { Exit { code: Option<u8> }, Told { order: Order }, Closing }
 
 priv fn script(text: str, args: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("/bin/sh")
-    for a in ["-c", text.clone(), "sillon"] { std.sys.arg(mut cmd, a) }
+    for a in ["-c", text.clone(), "systol"] { std.sys.arg(mut cmd, a) }
     for a in args { std.sys.arg(mut cmd, a) }
     std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false })?
 }
@@ -109,25 +109,25 @@ pub fn valid_key(key: str) -> bool {
 }
 
 /// Follows orders until the channel closes, and tells the window what became of them.
-pub fn run(home: str, orders: std.sync.Channel<Order>, replies: std.sync.Channel<sillon.worker.Reply>) needs { sillon.mac.Bell, std.sys.Process, std.sys.Fs } {
-    let base = "$home/Library/Application Support/Sillon"
+pub fn run(home: str, orders: std.sync.Channel<Order>, replies: std.sync.Channel<systol.worker.Reply>) needs { systol.mac.Bell, std.sys.Process, std.sys.Fs } {
+    let base = "$home/Library/Application Support/Systol"
     let next: Option<Order> = .None
     loop {
         let order = if next.take() is .Some(o) { o } else { orders.recv() catch { _ => return } }
-        next = obey(base, "$home/Library/Caches/Sillon", order, orders, replies)
+        next = obey(base, "$home/Library/Caches/Systol", order, orders, replies)
     }
 }
 
 priv fn has(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
 
-priv fn tell(replies: std.sync.Channel<sillon.worker.Reply>, move news: News) needs { sillon.mac.Bell } {
+priv fn tell(replies: std.sync.Channel<systol.worker.Reply>, move news: News) needs { systol.mac.Bell } {
     let _ = replies.send(.Speaker { news })
-    sillon.mac.Bell.ring()
+    systol.mac.Bell.ring()
 }
 
 /// Does `order`, and gives back the one that interrupted it.
-priv fn obey(base: str, cache: str, order: Order, orders: std.sync.Channel<Order>, replies: std.sync.Channel<sillon.worker.Reply>) -> Option<Order>
-    needs { sillon.mac.Bell, std.sys.Process, std.sys.Fs }
+priv fn obey(base: str, cache: str, order: Order, orders: std.sync.Channel<Order>, replies: std.sync.Channel<systol.worker.Reply>) -> Option<Order>
+    needs { systol.mac.Bell, std.sys.Process, std.sys.Fs }
 {
     if order is .Forget {
         let _ = try std.sys.Fs.remove_tree("$base/soloist")

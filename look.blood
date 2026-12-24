@@ -1,6 +1,6 @@
 /// The look of blood-lang.org: its red ink, its near-black, and its fonts. The site has no light
 /// version, so LIGHT prints the same ink on paper.
-namespace sillon.look
+namespace systol.look
 
 /// The four fonts in `fonts/`. Only TEXT and BOLD have accented letters: names from Spotify use those.
 pub const TEXT: u8 = ui.FACE_USER

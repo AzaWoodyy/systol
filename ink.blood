@@ -1,6 +1,6 @@
 /// The printed textures of blood-lang.org, held still: dotted red ink, the hatching under it and a
 /// record in halftone. Each is drawn once, off the window's thread, and then shown like a cover.
-namespace sillon.ink
+namespace systol.ink
 
 pub const BLOOD: str = "ink:blood"
 pub const HATCH: str = "ink:hatch"
@@ -63,7 +63,7 @@ pub fn draw(name: str) -> Option<image.Image> {
     for y in 0..h * 2 {
         for x in 0..w * 2 {
             let (rgb, alpha): (u32, u64) = if name == DISC { record(x, y) }
-                else if name == BLOOD { (sillon.look.RED, if 0.5 + 0.6 * pool((x / 2).to_f32(), (y / 2).to_f32()) >= level(x / 2, y / 2) { 255 } else { 0 }) }
+                else if name == BLOOD { (systol.look.RED, if 0.5 + 0.6 * pool((x / 2).to_f32(), (y / 2).to_f32()) >= level(x / 2, y / 2) { 255 } else { 0 }) }
                 // Grey at half strength reads on near-black and on paper.
                 else { (0x808080, if (x + y) % 12 < 2 { 120 } else { 0 }) }
             pixels.push((rgb >> 16 & 255).to_u8())
@@ -86,7 +86,7 @@ priv fn record(x: u64, y: u64) -> (u32, u64) {
     if far > edge - 9.0 { return (0x161616, 255) }
     let (dx, dy) = ((x / 2).to_f32() + 0.5 - edge, (y / 2).to_f32() + 0.5 - edge)
     let r = std.f32.sqrt(dx * dx + dy * dy)
-    if r < 34.0 { return (if r < 32.0 && 0.62 + 0.4 * pool(dx + 98.0, dy + 98.0) >= level(x / 2, y / 2) { sillon.look.RED } else { 0x161616 }, 255) }
+    if r < 34.0 { return (if r < 32.0 && 0.62 + 0.4 * pool(dx + 98.0, dy + 98.0) >= level(x / 2, y / 2) { systol.look.RED } else { 0x161616 }, 255) }
     let turn = (dx * 0.5 - dy * 0.86) / r
     let sheen = turn * turn * turn * turn
     let groove = 0.55 + 0.45 * std.f32.sin(r * 1.55)

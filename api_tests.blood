@@ -1,4 +1,4 @@
-namespace sillon.api
+namespace systol.api
 
 const COVERS: str = r#"[{"url":"https://i/640","width":640},{"url":"https://i/300","width":300},{"url":"https://i/64","width":64}]"#
 

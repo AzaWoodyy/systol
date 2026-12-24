@@ -1,6 +1,6 @@
 /// Everything the window knows and how messages change it. No I/O: work for the background goes
 /// into `outbox` and `covers`, which `main` empties after each message.
-namespace sillon.app
+namespace systol.app
 
 @derive(Eq, Show)
 pub enum Account { Checking, Out, Waiting, In }
@@ -20,7 +20,7 @@ pub enum Msg {
     SearchText { text: str }
     SearchSettled { turn: u64 }
     FocusSearch
-    Go { source: sillon.worker.Source }
+    Go { source: systol.worker.Source }
     More
     MorePlaylists
     PlayRow { at: u64 }
@@ -52,7 +52,7 @@ pub enum Msg {
 
 /// What `main` must do on the window's own thread.
 @derive(Eq, Show)
-pub enum Errand { Browse { url: str }, Keep { client_id: str, refresh: str }, Speaker { order: sillon.speaker.Order } }
+pub enum Errand { Browse { url: str }, Keep { client_id: str, refresh: str }, Speaker { order: systol.speaker.Order } }
 
 pub struct State {
     pub account: Account = .Checking
@@ -64,13 +64,13 @@ pub struct State {
     pub client_id: str = ""
     pub now_ms: u64 = 0
 
-    pub playlists: Vec<sillon.api.Collection> = []
+    pub playlists: Vec<systol.api.Collection> = []
     pub playlists_next: Option<u64> = .None
 
-    pub source: sillon.worker.Source = .Liked
+    pub source: systol.worker.Source = .Liked
     pub visit: u64 = 0
-    pub tracks: Vec<sillon.api.Track> = []
-    pub albums: Vec<sillon.api.Collection> = []
+    pub tracks: Vec<systol.api.Track> = []
+    pub albums: Vec<systol.api.Collection> = []
     pub next: Option<u64> = .None
     pub loading: bool = false
     /// The open list did not load, so an empty shelf says nothing about it.
@@ -78,7 +78,7 @@ pub struct State {
     pub search: str = ""
     pub search_turn: u64 = 0
 
-    pub player: Option<sillon.api.Player> = .None
+    pub player: Option<systol.api.Player> = .None
     /// When `player.progress_ms` was true.
     pub player_at_ms: u64 = 0
     /// Bumped by every command, so a snapshot asked for before it is ignored.
@@ -92,12 +92,12 @@ pub struct State {
     pub volume_turn: u64 = 0
 
     pub panel: Panel = .Queue
-    pub queue: Vec<sillon.api.Track> = []
+    pub queue: Vec<systol.api.Track> = []
     /// The `turn` the queue was last asked for in. Any command may change what comes next.
     pub queue_turn: u64 = 0
-    pub devices: Vec<sillon.api.Device> = []
+    pub devices: Vec<systol.api.Device> = []
 
-    pub speaker: sillon.speaker.Speaker = .Off
+    pub speaker: systol.speaker.Speaker = .Off
     /// The setup page covers the library.
     pub setup: bool = false
     pub key: str = ""
@@ -110,7 +110,7 @@ pub struct State {
     pub notice: str = ""
     pub notice_turn: u64 = 0
 
-    pub outbox: Vec<sillon.worker.Job> = []
+    pub outbox: Vec<systol.worker.Job> = []
     pub errands: Vec<Errand> = []
     /// Jobs sent whose `.Finished` has not come back.
     pub open_jobs: u64 = 0
@@ -139,11 +139,11 @@ priv const PICK_FIRST: str = "Pick a song to start."
 pub fn State.start(demo: bool, client_id: str, refresh: str) -> State {
     let s = State { demo, client_id: client_id.clone() }
     s.ask(.Restore { client_id: client_id.clone(), refresh: refresh.clone() })
-    for name in sillon.ink.ALL { want_cover(mut s, name) }
+    for name in systol.ink.ALL { want_cover(mut s, name) }
     s
 }
 
-pub fn State.ask(mut s: State, move job: sillon.worker.Job) {
+pub fn State.ask(mut s: State, move job: systol.worker.Job) {
     s.outbox.push(job)
     s.open_jobs += 1
 }
@@ -174,7 +174,7 @@ pub fn State.rest_ms(s: State) -> Option<u64> {
 
 pub fn State.playing(s: State) -> bool { if s.player is .Some(p) { p.playing } else { false } }
 
-pub fn State.track(s: State) -> Option<sillon.api.Track> { if s.player is .Some(p) { p.track.clone() } else { .None } }
+pub fn State.track(s: State) -> Option<systol.api.Track> { if s.player is .Some(p) { p.track.clone() } else { .None } }
 
 /// Where playback is now: the last snapshot, moved on by the time since, or the drag in progress.
 pub fn State.progress(s: State) -> u64 {
@@ -215,7 +215,7 @@ pub fn State.drop_covers(mut s: State, keep: u64) -> Vec<ui.ImageId> {
     let out: Vec<ui.ImageId> = []
     if s.art.len() <= keep { return out }
     let shown: Set<str> = Set.new()
-    for name in sillon.ink.ALL { let _ = shown.insert(name.clone()) }
+    for name in systol.ink.ALL { let _ = shown.insert(name.clone()) }
     for t in s.tracks { let _ = shown.insert(t.art_small.clone()) }
     for t in s.queue { let _ = shown.insert(t.art_small.clone()) }
     for c in s.albums { let _ = shown.insert(c.art.clone()) }
@@ -233,7 +233,7 @@ priv fn say(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
     cmds.after(std.time.seconds(6), .Dismiss { turn: s.notice_turn })
 }
 
-priv fn go(mut s: State, move source: sillon.worker.Source) {
+priv fn go(mut s: State, move source: systol.worker.Source) {
     s.source = source
     s.visit += 1
     s.tracks = []
@@ -252,7 +252,7 @@ priv fn poll(mut s: State) {
 
 /// Sends `command`. Its `.Done` sets the next look at the player: one queued right behind the
 /// command could still show the state before it.
-priv fn command(mut s: State, move c: sillon.worker.Command) {
+priv fn command(mut s: State, move c: systol.worker.Command) {
     s.turn += 1
     s.ask(.Do { command: c })
     s.poll_at_ms = s.now_ms + POLL_IDLE_MS
@@ -260,7 +260,7 @@ priv fn command(mut s: State, move c: sillon.worker.Command) {
 
 /// Takes the first `n` songs off the queue, ahead of Spotify's own answer.
 priv fn drop_queued(mut s: State, n: u64) {
-    let rest: Vec<sillon.api.Track> = []
+    let rest: Vec<systol.api.Track> = []
     for i in n..s.queue.len() { rest.push(s.queue[i].clone()) }
     s.queue = rest
 }
@@ -276,10 +276,10 @@ priv fn pin(mut s: State) {
 }
 
 /// Shows `t` as playing from its start, ahead of Spotify's own answer.
-priv fn assume(mut s: State, move t: sillon.api.Track) {
+priv fn assume(mut s: State, move t: systol.api.Track) {
     want_cover(mut s, t.art_large)
-    let was = s.player.take() ?? sillon.api.Player {}
-    s.player = .Some(sillon.api.Player { track: .Some(t), playing: true, progress_ms: 0, ..was })
+    let was = s.player.take() ?? systol.api.Player {}
+    s.player = .Some(systol.api.Player { track: .Some(t), playing: true, progress_ms: 0, ..was })
     s.player_at_ms = s.now_ms
     s.seek = .None
     ask_liked(mut s)
@@ -293,7 +293,7 @@ priv fn ask_liked(mut s: State) {
 
 priv fn play_row(mut s: State, at: u64) {
     let .Some(t) = s.tracks.get_cloned(at) else { return }
-    let c: sillon.worker.Command = match s.source {
+    let c: systol.worker.Command = match s.source {
         .Playlist(c) | .Album(c) => .PlayIn { context: c.uri.clone(), track: t.uri.clone() }
         // Liked songs and results are no context Spotify can play, so send what is on screen.
         _ => {
@@ -444,11 +444,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Later => s.setup = false
         .KeyText { text } => s.key = text.trim()
         .SaveKey => {
-            if !sillon.speaker.valid_key(s.key) { say(mut s, "Paste the key from Spotify's Soloist page first.", mut cmds); return }
+            if !systol.speaker.valid_key(s.key) { say(mut s, "Paste the key from Spotify's Soloist page first.", mut cmds); return }
             s.speaker = .Installing
             s.errands.push(.Speaker { order: .Install { key: std.mem.take(mut s.key) } })
         }
-        .OpenKeyPage => s.errands.push(.Browse { url: sillon.speaker.KEY_PAGE })
+        .OpenKeyPage => s.errands.push(.Browse { url: systol.speaker.KEY_PAGE })
         .ChangeKey => s.speaker = .NeedsKey
         .StartSpeaker => { s.speaker = .Installing; s.errands.push(.Speaker { order: .Start }) }
     }
@@ -470,7 +470,7 @@ pub fn web_link(uri: str) -> Option<str> {
     .Some("https://open.spotify.com/${parts[1]}/${parts[2]}")
 }
 
-priv fn explain(f: sillon.session.Fault) -> str {
+priv fn explain(f: systol.session.Fault) -> str {
     match f {
         .SignedOut => "Your sign-in has ended. Connect again."
         .RateLimited { secs } => "Spotify asked for a break. Trying again in $secs s."
@@ -481,7 +481,7 @@ priv fn explain(f: sillon.session.Fault) -> str {
     }
 }
 
-priv fn failed(mut s: State, fault: sillon.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, mut cmds: ui.Cmds<Msg>) {
+priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, mut cmds: ui.Cmds<Msg>) {
     // Jobs queued behind a sign-out fail this way, and the window already shows it.
     if fault is .SignedOut && s.account is .Out { return }
     if poll { s.polling = false }
@@ -526,7 +526,7 @@ priv fn nothing_plays(mut s: State) {
     s.seek = .None
 }
 
-priv fn see_player(mut s: State, move player: Option<sillon.api.Player>) {
+priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
     let before = if s.track() is .Some(t) { t.uri } else { "" }
     s.player = player
     s.player_at_ms = s.now_ms
@@ -550,7 +550,7 @@ priv fn see_player(mut s: State, move player: Option<sillon.api.Player>) {
     s.poll_at_ms = s.now_ms + wait
 }
 
-priv fn hear(mut s: State, news: sillon.speaker.News) {
+priv fn hear(mut s: State, news: systol.speaker.News) {
     match news {
         .NeedsKey => { s.speaker = .NeedsKey; s.setup = true }
         .Installing => s.speaker = .Installing
@@ -571,7 +571,7 @@ priv fn hear(mut s: State, news: sillon.speaker.News) {
 priv fn find_speaker(mut s: State) {
     if !(s.speaker is .Starting || s.speaker is .Unpaired) { return }
     for d in s.devices {
-        if d.name != sillon.speaker.NAME { continue }
+        if d.name != systol.speaker.NAME { continue }
         s.speaker = .Ready { device: d.id.clone() }
         s.setup = false
         s.ask(.Fallback { device: d.id.clone() })
@@ -589,7 +589,7 @@ priv fn adopt(mut s: State) {
     }
 }
 
-pub fn receive(mut s: State, move r: sillon.worker.Reply, mut cmds: ui.Cmds<Msg>) {
+pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>) {
     match r {
         .SignedIn => {
             s.account = .In
