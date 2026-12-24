@@ -108,6 +108,16 @@ priv fn sight(mut r: ui.app.Runner<ui.app.Main, app.Msg>, list: ui.Id) -> Option
     .Some(seen)
 }
 
+/// Looks at the lists after the window has moved them: a scroll sends no message.
+priv fn nears_end(s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) -> bool {
+    let .Some(at) = r.find_slot(ui.app.MAIN) else { return false }
+    let slot = r.take_slot(at)
+    let .Some(open) = move slot else { return false }
+    let near = systol.view.nears_end(s, open.session.scene)
+    r.restore_slot(at, move open)
+    near
+}
+
 pub fn main() -> u8 {
     provide { mac.MacSys, mac.Bell, http.Client.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live } {
         mac.MacSys.warm_up()
@@ -187,6 +197,7 @@ pub fn main() -> u8 {
                         app.update(mut s, msg, mut cmds)
                     })
                 if !going { break }
+                if s.can_load_ahead() && nears_end(s, mut r) { s.load_ahead(); r.invalidate(ui.app.MAIN) }
                 if !r.is_open(ui.app.MAIN) { code = 2; break }
                 if o.shot is .Some(path) && systol.session.now_ms() > opened_ms + 3000 {
                     let saved = false

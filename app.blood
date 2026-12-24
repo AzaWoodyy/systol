@@ -595,6 +595,22 @@ priv fn go(mut s: State, move source: systol.worker.Source) {
     s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 })
 }
 
+priv fn more_songs(mut s: State) {
+    let .Some(offset) = s.next else { return }
+    if s.loading { return }
+    s.loading = true
+    s.ask(.Open { visit: s.visit, source: s.source.clone(), offset })
+}
+
+/// The open list has more songs, and nothing speaks against asking for them unbidden. After a
+/// failure only the listener asks again.
+pub fn State.can_load_ahead(s: State) -> bool {
+    s.next.is_some() && !s.loading && !s.broken && s.now_ms >= s.break_ms && !(s.source is .Playlists || s.source is .Albums)
+}
+
+/// The listener comes near the end of the open list.
+pub fn State.load_ahead(mut s: State) { if s.can_load_ahead() { more_songs(mut s) } }
+
 /// Asks for the words once they are on screen and the listener agreed.
 priv fn want_words(mut s: State) {
     if !s.lyrics_on || !s.reads() || !(s.words is .Unasked) { return }
@@ -799,10 +815,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let visit = s.visit + 1
             let from = if s.source is .Albums { s.albums.more(visit) } else { s.lists.more(visit) }
             if from is .Some(offset) { s.visit = visit; s.ask(.Open { visit, source: s.source.clone(), offset }) }
-        } else if s.next is .Some(offset) && !s.loading {
-            s.loading = true
-            s.ask(.Open { visit: s.visit, source: s.source.clone(), offset })
-        }
+        } else { more_songs(mut s) }
         .PlayRow { at } => play_row(mut s, at)
         .PlayQueued { at } => {
             let uris: Vec<str> = []

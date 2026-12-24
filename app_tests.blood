@@ -157,6 +157,30 @@ test "a playlist plays in its context, and liked songs as a run from the row" {
     assert s.track() == .Some(tune("z"))
 }
 
+test "the next songs come by themselves, one page at a time, and not after a failure or during a break" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    receive(mut s, .Tracks { visit: 1, offset: 0, page: systol.api.TrackPage { tracks: [tune("x")], next: .Some(50) } }, mut cmds)
+    s.outbox = []
+    s.load_ahead()
+    s.load_ahead()
+    assert s.outbox == [.Open { visit: 1, source: .Liked, offset: 50 }]
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .Some(1), unliked: .None, poll: false }, mut cmds)
+    s.load_ahead()
+    assert s.outbox.len() == 1
+    s.broken = false
+    s.load_ahead()
+    assert s.outbox.len() == 2
+    receive(mut s, .Failed { fault: .RateLimited { secs: 5 }, visit: .Some(1), unliked: .None, poll: false }, mut cmds)
+    s.broken = false
+    s.load_ahead()
+    assert s.outbox.len() == 2
+    s.now_ms = 6000
+    s.load_ahead()
+    assert s.outbox.len() == 3
+}
+
 test "a refused like goes back to what it was" {
     let s = ready(playing("a", 0))
     let cmds = ui.Cmds.new<Msg>()

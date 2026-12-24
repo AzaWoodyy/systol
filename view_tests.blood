@@ -373,3 +373,32 @@ test "every song on screen is there wherever the list is scrolled to, and the en
     systol.app.update(mut s, .Go { source: .Search { text: "a" } }, mut ui.Cmds.new<systol.app.Msg>())
     assert systol.view.first_song(s) == 0
 }
+
+test "a long list says when the listener comes near its end, and not before the first scroll" {
+    let s = house()
+    s.source = .Liked
+    for i in 0..50u64 { s.tracks.push(systol.api.Track { uri: "$i", title: "$i" }) }
+    s.next = .Some(50)
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    assert !systol.view.nears_end(s, w)
+    w.input_with(mut s, .Wheel { x: 700.0, y: 300.0, dy: 500.0 }, systol.view.draw, on)
+    settle(mut w, mut s, mut sh, mut ns)
+    assert !systol.view.nears_end(s, w)
+    w.input_with(mut s, .Wheel { x: 700.0, y: 300.0, dy: 1000.0 }, systol.view.draw, on)
+    settle(mut w, mut s, mut sh, mut ns)
+    assert systol.view.nears_end(s, w)
+    // A short list of results shows its end at once, and still waits for the listener.
+    s.source = .Search { text: "x" }
+    s.visit = 1
+    s.tracks = []
+    for i in 0..13u64 { s.tracks.push(systol.api.Track { uri: "$i", title: "$i" }) }
+    w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    settle(mut w, mut s, mut sh, mut ns)
+    assert !systol.view.nears_end(s, w)
+    w.input_with(mut s, .Wheel { x: 560.0, y: 300.0, dy: 40.0 }, systol.view.draw, on)
+    settle(mut w, mut s, mut sh, mut ns)
+    assert systol.view.nears_end(s, w)
+}

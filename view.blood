@@ -198,6 +198,13 @@ priv fn rows(s: systol.app.State, width: f32, with_cover: bool, mut v: ui.View<s
     }
 }
 
+/// Whether the listener has scrolled the songs to less than a window's height from their end.
+pub fn nears_end(s: systol.app.State, w: ui.Scene<systol.app.Msg>) -> bool {
+    let rows = list_id(s)
+    let .Some(end) = w.rect_of(rows.child("end")) else { return false }
+    w.scroll_of(rows) > 0.0 && end.y < w.vp().h * 2.0
+}
+
 priv fn results(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let look = systol.look.look(s.dark)
     let width = std.num.min(v.width() - SIDE * 2.0, 860.0)
