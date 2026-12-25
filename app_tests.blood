@@ -1382,7 +1382,7 @@ test "a break while the player starts does not take it for one that nobody paire
 
 test "macOS hears of a song once, and again only when something about it changes" {
     let s = ready(playing("a", 10_000))
-    assert s.shown() == .Some(Shown { title: "a", duration_ms: 200_000, at_ms: 10_000, playing: true })
+    assert s.shown() == .Some(Shown { title: "a", duration_ms: 200_000, at_ms: 10_000, playing: true, art: "https://i/a-large" })
     s.now_ms += 60_000
     assert s.shown().is_none()
     let cmds = ui.Cmds.new<Msg>()
@@ -1402,5 +1402,25 @@ test "a media key that asks for what already happens does nothing" {
     let cmds = ui.Cmds.new<Msg>()
     update(mut s, .TogglePlay, mut cmds)
     assert key(s, 1) == .Some(.TogglePlay) && key(s, 2).is_none() && key(s, 3) == .Some(.TogglePlay)
-    assert key(s, 4) == .Some(.Next) && key(s, 5) == .Some(.Previous) && key(s, 6).is_none()
+    assert key(s, 4) == .Some(.Next) && key(s, 5) == .Some(.Previous) && key(s, 7).is_none()
+}
+
+test "Control Center gets the cover once it is loaded, and one load serves the songs of an album" {
+    let s = ready(playing("a", 0))
+    let art = "https://i/a-large"
+    assert (if s.shown() is .Some(t) { t.art == art && !t.face } else { false }) && s.faces == [art.clone()]
+    s.faces = []
+    s.faced = art.clone()
+    assert (if s.shown() is .Some(t) { t.face } else { false }) && s.shown().is_none()
+    let next = tune("b")
+    next.art_large = art
+    s.player = .Some(systol.api.Player { track: .Some(next), playing: true })
+    assert (if s.shown() is .Some(t) { t.title == "b" && t.face } else { false }) && s.faces.is_empty()
+    s.player = .Some(playing("c", 0))
+    assert (if s.shown() is .Some(t) { !t.face } else { false }) && s.faces == ["https://i/c-large"]
+}
+
+test "a place picked in Control Center moves the song there" {
+    let s = ready(playing("a", 0))
+    assert key(s, 90_500 << 3 | 6) == .Some(.SeekTo { ms: 90_500 }) && key(s, 6) == .Some(.SeekTo { ms: 0 })
 }
