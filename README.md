@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="128" alt="">
+
 # Systol
 
 An unofficial macOS client for Spotify, written in [Blood](https://github.com/anomalyco/blood).
@@ -6,10 +8,22 @@ Your playlists and albums fill the window with their covers. What plays sits in 
 
 The look is that of [blood-lang.org](https://blood-lang.org): its red ink, its near-black, its dotted textures and its fonts. It follows the light or dark setting of macOS, also while Systol runs, and its **Reduce motion** setting: the island, the covers and the lyrics then arrive at once, and only fades stay. The site is only dark, so the light version is ours.
 
+![The albums as a wall of covers, and the island with the song that plays](docs/screenshot.png)
+
+*The demo, with invented songs.*
+
+## Get Blood
+
+Systol needs macOS 15 and [Blood](https://github.com/anomalyco/blood). It is built with **Blood 0.0.22**, which `package.blood` pins: a newer Blood downloads that version by itself.
+
+```sh
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
+export PATH="$HOME/.blood/bin:$PATH"
+```
+
 ## Try it without an account
 
 ```sh
-export PATH="$HOME/.blood/bin:$PATH"
 blood build --dev -o ./systol
 ./systol --demo
 ```
@@ -62,6 +76,49 @@ Spotify hands out no lyrics to other apps. Systol can look for them on [LRCLIB](
 | ⌘↑ and ⌘↓ | Volume |
 | Escape | Close the island, then leave the full-screen lyrics |
 
+## Benchmark
+
+![Bars of Systol against Spotifast and against an earlier Systol. The tables below hold the same numbers](docs/benchmark.png)
+
+Medians, with the lowest and highest run and the number of runs. Measured on 25 December 2026 on a MacBook Pro with an M2 Pro and 16 GB, macOS 27.2.1, on power, with the window in sight and the sound muted. Systol 0.1.0 at `9b61c45`, the earlier Systol at `93b5edb`, Spotifast 0.18.0.
+
+**Next to Spotifast.** Opening and idle: neither app had its player. Playing: both had it, but Spotifast was measured a day earlier, on 24 December.
+
+| | Systol | Spotifast | |
+|---|---|---|---|
+| Window on screen | 214 ms (207–217, n=8) | 331 ms (323–357, n=8) | 1.5× less |
+| Calm after | 1.40 s (1.34–1.45, n=8) | 1.57 s (1.41–1.70, n=8) | tie |
+| Processor time to open | 0.75 s (0.64–0.81, n=8) | 0.95 s (0.93–1.02, n=8) | 1.3× less |
+| Memory after opening | 85 MB (84–86, n=8) | 172 MB (169–173, n=8) | 2.0× less |
+| Processor, idle | 0.11 % (0.11–0.11, n=3) | 0.52 % (0.49–0.55, n=3) | 4.7× less |
+| Memory, idle | 87 MB (87–87, n=3) | 157 MB (155–173, n=3) | 1.8× less |
+| Processor, playing | 2.16 % (2.15–2.17, n=3) | 5.51 % (5.45–5.58, n=3) | 2.6× less |
+| Memory, playing | 119 MB (117–120, n=3) | 200 MB (200–204, n=3) | 1.7× less |
+| Power, playing | 2.1 mW (2.1–2.3, n=3) | 8.9 mW (8.7–9.3, n=3) | 4.2× less |
+
+**Next to an earlier Systol.** Both with the player. The sound comes from Spotify's Soloist, which takes nearly all of the processor time while playing.
+
+| | Systol | Earlier | |
+|---|---|---|---|
+| Window on screen | 210 ms (187–227, n=8) | 244 ms (237–252, n=8) | 1.2× less |
+| Calm after | 1.40 s (1.09–1.51, n=8) | 2.00 s (1.77–2.21, n=8) | 1.4× less |
+| Processor time to open | 0.96 s (0.83–1.01, n=8) | 1.06 s (0.89–1.15, n=8) | tie |
+| Memory after opening | 111 MB (107–112, n=8) | 124 MB (119–126, n=8) | 1.1× less |
+| Processor, idle | 0.74 % (0.67–1.25, n=3) | 0.70 % (0.67–0.73, n=3) | tie |
+| Memory, idle | 108 MB (107–108, n=3) | 121 MB (120–124, n=3) | 1.1× less |
+| Processor, playing | 2.16 % (2.15–2.17, n=3) | 2.15 % (2.09–2.17, n=3) | tie |
+| Memory, playing | 119 MB (117–120, n=3) | 133 MB (130–135, n=3) | 1.1× less |
+| Power, playing | 2.1 mW (2.1–2.3, n=3) | 2.2 mW (2.0–2.3, n=3) | tie |
+
+How to read it:
+
+- **Only the last column claims anything.** It says tie when one median lies inside the other app's range, or when the two are closer than what a session moves by itself.
+- **Spotifast was not measured in the same session.** Its quota at Spotify had run out by then. Its opening and idle numbers are one to two hours older, its playing numbers a day older. The same earlier Systol moved by up to 17 % and 41 % between two sessions, so take the ratios while playing as rough.
+- **Playing costs the processor what it did before.** Only the memory went down.
+- **Calm after opening** is a tie with Spotifast. With the player it also depends on how fast Soloist signs in.
+
+The tools and every run used here are in [`bench/`](bench/README.md).
+
 ## Work on it
 
 `blood check`, `blood test` and `blood lint`. `./systol --demo --shot out.png` saves the window as an image after three seconds and quits.
@@ -85,5 +142,10 @@ Spotify hands out no lyrics to other apps. Systol can look for them on [LRCLIB](
 | `demo.blood` | The invented catalogue and player |
 | `main.blood` | Threads, window, keychain |
 | `install.sh`, `systol.icns` | The app in the Applications folder, and its icon |
+| `bench/`, `docs/` | The benchmark with its results, and the pictures of this page |
+
+## License
+
+[MIT](LICENSE). The fonts keep their own license, the SIL Open Font License: [OpenMono](fonts/OpenMono-OFL.txt) and [Anton](fonts/anton-OFL.txt).
 
 Systol is not made or endorsed by Spotify.
