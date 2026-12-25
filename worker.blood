@@ -287,7 +287,7 @@ pub fn run(session: std.sync.Mutex<systol.session.Session>, jobs: std.sync.Chann
     // A page of fifty songs is mostly the same words again.
     provide { http.Client.DecompressWith(http.DecompressConfig { encodings: .gzip_only() }) } {
         loop {
-            let job = jobs.recv() catch { _ => break }
+            let job = jobs.recv() catch { std.sync.ChannelClosed => break }
             let ends = session.with { mut s => s.ends }
             let reply = answer(session, job, jobs, replies) catch {
                 fault => Reply.Failed {
@@ -315,16 +315,16 @@ priv const ART_LIMIT: u64 = 2 * 1024 * 1024
 priv const ART_PATIENCE: http.ClientTimeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 5_000, total_ms: 20_000, idle_ms: 5_000 }
 
 pub fn fetch_art(move url: str) -> Art needs { http.Client } {
-    let resp = http.Client.execute(http.ClientRequest.get(url).with_max_response_bytes(ART_LIMIT).with_timeout(ART_PATIENCE)) catch { _ => return Art { url, image: .None } }
+    let resp = http.Client.execute(http.ClientRequest.get(url).with_max_response_bytes(ART_LIMIT).with_timeout(ART_PATIENCE)) catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => return Art { url, image: .None } }
     if !resp.is_ok() { return Art { url, image: .None, gone: resp.status >= 400 && resp.status < 500 && resp.status != 408 && resp.status != 429 } }
-    let im = image.decode(resp.bytes(), image.Caps.default()) catch { _ => return Art { url, image: .None, gone: true } }
+    let im = image.decode(resp.bytes(), image.Caps.default()) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => return Art { url, image: .None, gone: true } }
     Art { url, image: .Some(im) }
 }
 
 /// Covers load apart from [[run]], so a page of them never holds up a press of Pause.
 pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<Art>) needs { systol.mac.Bell, http.Client } {
     loop {
-        let url = wanted.recv() catch { _ => break }
+        let url = wanted.recv() catch { std.sync.ChannelClosed => break }
         // The window is gone, and what is left in the channel would only delay the exit.
         if wanted.is_closed() { break }
         let got = if systol.ink.draw(url) is .Some(im) { Art { url, image: .Some(im) } } else { fetch_art(move url) }

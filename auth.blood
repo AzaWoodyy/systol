@@ -67,10 +67,10 @@ pub fn read_callback(head: str, state: str) -> Callback {
     let parts = line[0].split(" ")
     if parts.len() != 3 { return .Stranger }
     let query = parts[1].replace("/callback?", "")
-    let got = std.url.query_param(query, "state") catch { _ => return .Stranger }
+    let got = std.url.query_param(query, "state") catch { std.NotFound | std.Malformed { .. } => return .Stranger }
     if !std.crypto.ct_eq(got, state) { return .Stranger }
     if (try std.url.query_param(query, "error")).ok() is .Some(why) { return .Denied(why) }
-    let code = std.url.query_param(query, "code") catch { _ => return .Stranger }
+    let code = std.url.query_param(query, "code") catch { std.NotFound | std.Malformed { .. } => return .Stranger }
     if code.is_empty() { .Stranger } else { .Code(code) }
 }
 
@@ -111,7 +111,8 @@ priv fn hang_up(move c: Caller) needs { std.sys.Net } {
 
 priv fn answer(fd: std.os.Fd, status: str, text: str) needs { std.sys.Net } {
     let page = "<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'><title>Systol</title><body style='font:16px ui-monospace,monospace;background:light-dark(#f6f3ee,#0a0a0a);color:light-dark(#141210,#f2f2f2);display:grid;place-items:center;height:100vh;margin:0'><p>$text"
-    let _ = try std.sys.Net.send(fd, "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nConnection: close\r\n\r\n$page")
+    // The browser may be gone already. The sign-in does not depend on this page.
+    std.sys.Net.send(fd, "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nConnection: close\r\n\r\n$page") catch { std.sys.IoError { .. } => return }
 }
 
 /// Waits for the browser to come back. `stop` is asked between looks at the connections.

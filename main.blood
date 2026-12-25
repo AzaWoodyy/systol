@@ -42,8 +42,7 @@ priv fn consent(home: str) -> str { "$home/Library/Application Support/Systol/ly
 priv fn allow_lyrics(home: str, on: bool) needs { std.sys.Fs, std.sys.Stdio } {
     let path = consent(home)
     let done = if on {
-        let _ = try std.sys.Fs.make_dir_all("$home/Library/Application Support/Systol")
-        (try std.sys.write_text(path, "")).is_ok()
+        (try std.sys.Fs.make_dir_all("$home/Library/Application Support/Systol")).is_ok() && (try std.sys.write_text(path, "")).is_ok()
     } else { (try std.sys.Fs.remove(path)).is_ok() }
     if !done { std.sys.Stdio.eprintln(if on { "systol: the choice about lyrics was not saved, so the next start will ask again" } else { "systol: lyrics stay allowed at the next start, because this file was not deleted: $path" }) }
 }
@@ -51,8 +50,8 @@ priv fn allow_lyrics(home: str, on: bool) needs { std.sys.Fs, std.sys.Stdio } {
 priv const KEYCHAIN: str = "systol"
 
 /// Up to 0.1.1, Systol kept two entries of its own. macOS asks for each a last time.
-priv fn recall_old(account: str) -> str needs { ui.desktop.CredentialHost } {
-    std.text.from_utf8(ui.desktop.CredentialHost.get(KEYCHAIN, account) catch { _ => return "" }) ?? ""
+priv fn recall_old(account: str) -> str needs { ui.desktop.CredentialHost, std.sys.Stdio } {
+    std.text.from_utf8(ui.desktop.CredentialHost.get(KEYCHAIN, account) catch { ui.desktop.CredentialError.NotFound => return "", e => { std.sys.Stdio.eprintln("systol: the keychain did not give the old entry $account ($e)"); return "" } }) ?? ""
 }
 
 priv fn recall() -> keychain.SignIn needs { ui.desktop.CredentialHost, std.sys.Process, std.sys.Stdio } {
@@ -68,7 +67,12 @@ priv fn keep(s: keychain.SignIn) needs { ui.desktop.CredentialHost, std.sys.Proc
         std.sys.Stdio.eprintln("systol: the keychain did not save the sign-in, so the next start will ask again")
         return
     }
-    for account in ["client_id", "refresh_token"] { let _ = try ui.desktop.CredentialHost.delete(KEYCHAIN, account) }
+    for account in ["client_id", "refresh_token"] {
+        ui.desktop.CredentialHost.delete(KEYCHAIN, account) catch {
+            ui.desktop.CredentialError.NotFound => continue
+            e => std.sys.Stdio.eprintln("systol: the keychain still has the old entry $account ($e)")
+        }
+    }
 }
 
 priv fn run_errand(e: app.Errand, demo: bool, home: str, orders: std.sync.Channel<speaker.Order>) needs { mac.MacSys, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost, std.sys.Process, std.sys.Stdio } {
@@ -152,10 +156,10 @@ pub fn main() -> u8 {
             // The keychain answers on this thread only, so its values travel with the messages.
             let saved = if o.demo { keychain.SignIn {} } else { recall() }
             let s = app.State.start(o.demo, saved.client_id, saved.refresh)
-            s.lyrics_on = !o.demo && (std.sys.Fs.exists(consent(home)) catch { _ => false })
+            s.lyrics_on = !o.demo && (std.sys.Fs.exists(consent(home)) catch { std.sys.IoError { .. } => false })
             s.dark = mac.MacSys.is_dark() != 0
             s.calm = mac.MacSys.is_calm() != 0
-            s.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
+            s.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { std.sys.IoError { .. } => 0 }
             let opened_ms = systol.session.now_ms()
             let code: u8 = 0
             loop {
@@ -191,7 +195,7 @@ pub fn main() -> u8 {
                             s.dark = mac.MacSys.is_dark() != 0
                             s.calm = mac.MacSys.is_calm() != 0
                             s.hides(mac.MacSys.is_hidden() != 0)
-                            s.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
+                            s.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { std.sys.IoError { .. } => s.utc_offset }
                             s.fills(mac.MacSys.is_whole() != 0)
                         }
                         while replies.try_recv() is .Ok(reply) { app.receive(mut s, reply, mut cmds) }

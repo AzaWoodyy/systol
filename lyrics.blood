@@ -41,11 +41,11 @@ priv fn moment(s: str) -> Option<u64> {
     if parts.len() != 2 { return .None }
     let secs = parts[1].split(".")
     if secs.len() > 2 { return .None }
-    let m = std.num.parse_u64(parts[0]) catch { _ => return .None }
-    let whole = std.num.parse_u64(secs[0]) catch { _ => return .None }
+    let m = std.num.parse_u64(parts[0]) catch { std.Malformed { .. } | std.Overflow => return .None }
+    let whole = std.num.parse_u64(secs[0]) catch { std.Malformed { .. } | std.Overflow => return .None }
     let part: u64 = 0
     if secs.len() == 2 {
-        let n = std.num.parse_u64(secs[1]) catch { _ => return .None }
+        let n = std.num.parse_u64(secs[1]) catch { std.Malformed { .. } | std.Overflow => return .None }
         part = match secs[1].len() { 1 => n * 100, 2 => n * 10, 3 => n, _ => return .None }
     }
     if m > 600 || whole > 59 { return .None }
@@ -59,7 +59,7 @@ pub fn timed(lrc: str) -> Vec<Line> {
         let rest = raw.trim()
         let starts: Vec<u64> = []
         while rest.starts_with("[") {
-            let end = rest.find("]") catch { _ => break }
+            let end = rest.find("]") catch { std.NotFound => break }
             let .Some(ms) = moment(rest[1..end]) else { break }
             starts.push(ms)
             rest = rest[end + 1..rest.len()].trim()
@@ -82,16 +82,16 @@ pub fn read(json: str) -> Sheet fails { std.json.Bad } {
 }
 
 pub fn fetch(t: systol.api.Track) -> Sheet needs { http.Client } {
-    let resp = http.Client.execute(http.ClientRequest.get(address(t)).with_max_response_bytes(512 * 1024).with_timeout(http.ClientTimeout { total_ms: PATIENCE_MS })) catch { _ => return .Unreachable }
+    let resp = http.Client.execute(http.ClientRequest.get(address(t)).with_max_response_bytes(512 * 1024).with_timeout(http.ClientTimeout { total_ms: PATIENCE_MS })) catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => return .Unreachable }
     if resp.status == 404 { return .Missing }
     if !resp.is_ok() { return .Unreachable }
-    read(resp.text() ?? "") catch { _ => .Unreachable }
+    read(resp.text() ?? "") catch { std.json.Bad { .. } => .Unreachable }
 }
 
 /// Lyrics load apart from the player's requests: LRCLIB can take seconds, and Pause must not wait.
 pub fn run(wanted: std.sync.Channel<systol.api.Track>, replies: std.sync.Channel<systol.worker.Reply>) needs { systol.mac.Bell, http.Client } {
     loop {
-        let t = wanted.recv() catch { _ => break }
+        let t = wanted.recv() catch { std.sync.ChannelClosed => break }
         if wanted.is_closed() { break }
         let _ = replies.send(.Words { uri: t.uri.clone(), sheet: fetch(t) })
         systol.mac.Bell.ring()
