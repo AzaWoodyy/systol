@@ -137,13 +137,13 @@ void systol_woken(void) {
     while (read(ends[0], bytes, sizeof bytes) > 0) {}
 }
 
-// Calls `use` with each layer in the view that shows what the toolkit draws. Returns whether there is one:
+// Calls `use`, if any, with each layer in the view that shows what the toolkit draws. Returns whether there is one:
 // menus and other windows that macOS adds have none.
 static int each_surface(id view, void (*use)(id layer)) {
     int ours = 0;
     id layer = ((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("layer"));
     if (layer && ((BOOL (*)(id, SEL, Class))objc_msgSend)(layer, sel_registerName("isKindOfClass:"), objc_getClass("CAMetalLayer"))) {
-        use(layer);
+        if (use) use(layer);
         ours = 1;
     }
     CFArrayRef inside = (CFArrayRef)((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("subviews"));
@@ -151,12 +151,9 @@ static int each_surface(id view, void (*use)(id layer)) {
     return ours;
 }
 
-// Two window-sized images instead of the toolkit's three. The third only helps a window that draws without pause.
-static void keep_two_images(id layer) { ((void (*)(id, SEL, unsigned long))objc_msgSend)(layer, sel_registerName("setMaximumDrawableCount:"), 2); }
-
-// A new size makes the layer forget the image it is not showing, 13 MB in a window of the first size.
+// A new size makes the layer forget the images it is not showing, 13 MB each in a window of the first size.
 // The old size comes back at once, so the next frame is drawn as usual, into a new image.
-static void drop_spare_image(id layer) {
+static void drop_spare_images(id layer) {
     CGSize size = ((CGSize (*)(id, SEL))objc_msgSend)(layer, sel_registerName("drawableSize"));
     void (*resize)(id, SEL, CGSize) = (void (*)(id, SEL, CGSize))objc_msgSend;
     resize(layer, sel_registerName("setDrawableSize:"), (CGSize){1, 1});
@@ -165,7 +162,7 @@ static void drop_spare_image(id layer) {
 
 // Notes whether anything of the app's own window can be seen. Returns whether `window` is that one.
 static int look_at(const void *window) {
-    if (!each_surface(((id (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("contentView")), keep_two_images)) return 0;
+    if (!each_surface(((id (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("contentView")), NULL)) return 0;
     const unsigned long visible = 1ul << 1; // NSWindowOcclusionStateVisible
     unsigned long state = ((unsigned long (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("occlusionState"));
     atomic_store(&hidden, !(state & visible));
@@ -234,23 +231,32 @@ static void rested(CFRunLoopTimerRef timer, void *info) {
     (void)timer; (void)info;
     CFArrayRef windows = (CFArrayRef)((id (*)(id, SEL))objc_msgSend)(shared_app(), sel_registerName("windows"));
     for (CFIndex i = 0; windows && i < CFArrayGetCount(windows); i++)
-        each_surface(((id (*)(id, SEL))objc_msgSend)((id)CFArrayGetValueAtIndex(windows, i), sel_registerName("contentView")), drop_spare_image);
+        each_surface(((id (*)(id, SEL))objc_msgSend)((id)CFArrayGetValueAtIndex(windows, i), sel_registerName("contentView")), drop_spare_images);
 }
 
-// Call it each time the window is drawn. Two seconds after the last time the spare image goes. While a song
-// plays in sight the clock draws every second, and a new image each time would double that work: so in practice
-// it goes while the window is covered, or nothing plays. After Cmd-H macOS holds on to both images all the same.
-void systol_drawn(void) {
+// Call it after each turn of the window. Two seconds after the last one the spare images go. While a song plays
+// in sight the clock draws every second, and a new image each time would double that work: so one spare stays then.
+// What moves draws on every tick of the screen and fills a third image: with two, a frame would wait until the
+// screen gives one back, and miss its own tick. That third one goes with the first turn after the motion.
+// After Cmd-H macOS holds on to its images all the same.
+void systol_turned(void) {
     static CFRunLoopTimerRef rest;
+    static CFAbsoluteTime last;
+    static int quick;
+    const int motion = 12; // turns, a tenth of a second at 120 Hz: a tick of the clock takes fewer
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - last < 0.05) quick++;
+    else { if (quick >= motion) rested(NULL, NULL); quick = 0; }
+    last = now;
     const double never = 1e10;
     if (!rest) {
         rest = CFRunLoopTimerCreate(NULL, never, never, 0, 0, rested, NULL);
         CFRunLoopAddTimer(CFRunLoopGetMain(), rest, kCFRunLoopCommonModes);
-        CFRunLoopTimerRef once = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + 1.0, 0, 0, 0, opened, NULL);
+        CFRunLoopTimerRef once = CFRunLoopTimerCreate(NULL, now + 1.0, 0, 0, 0, opened, NULL);
         CFRunLoopAddTimer(CFRunLoopGetMain(), once, kCFRunLoopCommonModes);
         CFRelease(once);
     }
-    CFRunLoopTimerSetNextFireDate(rest, CFAbsoluteTimeGetCurrent() + 2.0);
+    CFRunLoopTimerSetNextFireDate(rest, now + 2.0);
 }
 
 static BOOL no(id self, SEL name) { (void)self; (void)name; return 0; }

@@ -182,10 +182,7 @@ pub fn main() -> u8 {
                 for id in dropped { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(id) } }
                 // What was last described, also out of sight, names them still, and the next cover may take their place.
                 if !dropped.is_empty() { r.invalidate(ui.app.MAIN) }
-                let going = r.next(mut s, { s, mut sh => shell(s, wakes, o.shot, mut sh) }, { _, s, mut v =>
-                        mac.MacSys.drawn()
-                        systol.view.draw(s, mut v)
-                    },
+                let going = r.next(mut s, { s, mut sh => shell(s, wakes, o.shot, mut sh) }, { _, s, mut v => systol.view.draw(s, mut v) },
                     { mut s, move msg, mut cmds =>
                         s.now_ms = systol.session.now_ms()
                         if msg is .Drain {
@@ -199,6 +196,7 @@ pub fn main() -> u8 {
                         app.update(mut s, msg, mut cmds)
                     })
                 if !going { break }
+                mac.MacSys.turned()
                 if s.can_load_ahead() && nears_end(s, mut r) { s.load_ahead(); r.invalidate(ui.app.MAIN) }
                 if !r.is_open(ui.app.MAIN) { code = 2; break }
                 if o.shot is .Some(path) && systol.session.now_ms() > opened_ms + 3000 {
