@@ -191,6 +191,8 @@ pub struct State {
     /// Something got lost because Spotify could not be reached or wanted a break. The lists it broke
     /// are asked for again, and never sooner than `catch_ms`.
     pub behind: bool = false
+    /// A question about the song that plays, its heart or its queue, may have got lost.
+    pub unheard: bool = false
     pub catch_ms: u64 = 0
 
     /// The panel the island shows, also while it closes over it.
@@ -342,18 +344,21 @@ pub fn State.rest_ms(s: State) -> Option<u64> {
     if at is .Some(ms) { .Some(std.num.max(ms.saturating_sub(s.now_ms), 20)) } else { .None }
 }
 
-/// The lyrics are on screen.
-priv fn State.reads(s: State) -> bool { s.full || s.open && s.panel is .Lyrics }
+/// The lyrics are on screen. The page that sets up the player covers them.
+priv fn State.reads(s: State) -> bool { !s.setup && (s.full || s.open && s.panel is .Lyrics) }
 
 /// The next songs are on screen.
 priv fn State.lists_next(s: State) -> bool { s.open && s.panel is .Queue }
 
 /// When the next line of the open lyrics starts.
 priv fn State.next_line_ms(s: State) -> Option<u64> {
-    if !(s.reads() && s.playing()) { return .None }
+    // Under a hand on the groove the clock stands still.
+    if !(s.reads() && s.playing()) || s.seek.is_some() { return .None }
     let .Here { sheet: .Timed { lines } } = s.words else { return .None }
+    let .Some(t) = s.track() else { return .None }
     let at = s.progress()
-    for l in lines { if l.at_ms > at { return .Some(s.now_ms + l.at_ms - at) } }
+    // A line stamped past the end of the song never comes.
+    for l in lines { if l.at_ms > at { return if l.at_ms < t.duration_ms { .Some(s.now_ms + l.at_ms - at) } else { .None } } }
     .None
 }
 
@@ -566,8 +571,9 @@ priv fn shelve(mut s: State, move shelf: Shelf) {
     if s.shelves.len() > SHELVES { let _ = try s.shelves.remove(0) }
 }
 
-/// Leaves the open list and keeps its songs.
+/// Leaves the open list and keeps its songs. A page still on its way comes for nobody.
 priv fn put_back(mut s: State) {
+    s.loading = false
     let tracks = std.mem.take(mut s.tracks)
     if !(s.source is .Playlists || s.source is .Albums) { shelve(mut s, Shelf { source: s.source.clone(), tracks, next: s.next, total: s.total }) }
     s.next = .None
@@ -626,6 +632,9 @@ priv fn want_words(mut s: State) {
     if s.track() is .Some(t) { s.words = .Loading; s.asking = true; s.unsung.push(t) }
 }
 
+/// The songs whose words were not asked for yet stay on this Mac.
+priv fn unask(mut s: State) { if !s.unsung.is_empty() { s.unsung = []; s.asking = false } }
+
 priv fn forget_words(mut s: State) {
     s.words = .Unasked
     s.reading = .None
@@ -654,10 +663,13 @@ priv fn show(mut s: State, move panel: Panel) {
     }
 }
 
+/// Closes the island, also under a hand that holds it.
+priv fn shut(mut s: State) { s.open = false; s.hold = .None }
+
 /// Opens the lyrics over the whole screen, or closes them. A window that filled the screen before stays so.
 priv fn turn_full(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.full = !s.full
-    s.open = false
+    shut(mut s)
     s.reading = .None
     if s.full {
         s.took = !s.whole
@@ -685,8 +697,8 @@ priv fn take_off(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.flying.is_some() { cmds.after(std.time.millis(FLIGHT_MS), .Land { flight: s.flight }) }
 }
 
-/// Spotify answers again: asks once more for the lists that got lost. Their first page is enough: a
-/// list that has more keeps it, and goes on from there.
+/// Spotify answers again: asks once more for what got lost: the heart, the queue and the lists. The first page
+/// of a list is enough: one that has more keeps it, and goes on from there.
 priv fn catch_up(mut s: State) {
     // A look that left before a break may still come back during it.
     if !s.behind || s.now_ms < std.num.max(s.catch_ms, s.break_ms) { return }
@@ -694,6 +706,11 @@ priv fn catch_up(mut s: State) {
     s.catch_ms = s.now_ms + POLL_IDLE_MS
     if s.lists.broken { s.lists.loading = true; s.lists.broken = false; s.ask(.Open { visit: s.lists.visit, source: .Playlists, offset: 0 }) }
     if s.albums.broken { s.albums.loading = true; s.albums.broken = false; s.ask(.Open { visit: s.albums.visit, source: .Albums, offset: 0 }) }
+    if s.unheard && s.track().is_some() {
+        if s.liked.is_none() { ask_liked(mut s) }
+        s.ask(.Queue)
+    }
+    s.unheard = false
     if s.broken && !(s.source is .Playlists || s.source is .Albums) { s.loading = true; s.broken = false; s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 }) }
 }
 
@@ -786,6 +803,8 @@ priv fn Msg.commands(m: Msg) -> bool {
 }
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // A press that comes with the end of the sign-in.
+    if s.account is .Out && (msg.commands() || msg is .Go { .. } || msg is .Show { .. }) { return }
     // It would be refused, and the window would show it as done until the break is over.
     if s.now_ms < s.break_ms && msg.commands() {
         say(mut s, explain(.RateLimited { secs: (s.break_ms - s.now_ms + 999) / 1000 }), mut cmds)
@@ -808,7 +827,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.account = .Waiting
             s.ask(.SignIn { client_id: s.client_id.clone() })
         }
-        .CancelConnect => { s.account = .Out; s.ask(.Interrupt) }
+        // The yes of the browser may have come just before.
+        .CancelConnect => if s.account is .Waiting { s.account = .Out; s.ask(.Interrupt) }
         .OpenDashboard => s.errands.push(.Browse { url: DASHBOARD })
         .SignOut => { s.errands.push(.Speaker { order: .Forget }); s.ask(.SignOut) }
         .SearchText { text } => {
@@ -828,7 +848,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !(source is .Search { .. }) { s.search = "" }
             s.search_turn += 1
             // The tabs are outside the island too.
-            s.open = false
+            shut(mut s)
             go(mut s, source)
             take_off(mut s, mut cmds)
         }
@@ -923,10 +943,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.liked = .Some(!on)
             s.ask(.Like { uri: t.uri, on: !on })
         }
-        .Show { panel } => if s.full && panel is .Lyrics { turn_full(mut s, mut cmds) } else if s.open && s.panel == panel { s.open = false } else { show(mut s, panel) }
+        .Show { panel } => if s.full && panel is .Lyrics { turn_full(mut s, mut cmds) } else if s.open && s.panel == panel { shut(mut s) } else { show(mut s, panel) }
         // The lyrics it would open are already there.
         .Tap => if !s.open && !s.full { show(mut s, .Lyrics) }
-        .Close => s.open = false
+        .Close => shut(mut s)
         .Full => turn_full(mut s, mut cmds)
         .Grab { height } => if s.open || !s.full {
             s.hold = .Some(Hold { from: height, at_ms: s.now_ms })
@@ -948,7 +968,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.open = h.from + h.up + speed * GLIDE_S > (ISLE_H + most) / 2.0
         }
         .AllowLyrics => { s.lyrics_on = true; s.words = .Unasked; s.errands.push(.AllowLyrics { on: true }); want_words(mut s) }
-        .ForbidLyrics => { s.lyrics_on = false; s.words = .Unasked; s.errands.push(.AllowLyrics { on: false }) }
+        .ForbidLyrics => { s.lyrics_on = false; s.words = .Unasked; unask(mut s); s.errands.push(.AllowLyrics { on: false }) }
         .ReadAt { to } => {
             s.reading = .Some(to)
             s.reading_turn += 1
@@ -967,7 +987,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Dismiss { turn } => if turn == s.notice_turn { s.notice = "" }
         .SetUp => s.setup = true
-        .Later => s.setup = false
+        .Later => { s.setup = false; want_words(mut s) }
         .KeyText { text } => s.key = text.trim()
         .SaveKey => {
             if !systol.speaker.valid_key(s.key) { say(mut s, "Paste the key from Spotify's Soloist page first.", mut cmds); return }
@@ -1008,16 +1028,20 @@ priv fn explain(f: systol.session.Fault) -> str {
 }
 
 priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, mut cmds: ui.Cmds<Msg>) {
+    if poll { s.polling = false }
     // Jobs queued behind a sign-out fail this way, and the window already shows it.
     if fault is .SignedOut && s.account is .Out { return }
-    if poll { s.polling = false; s.misses += 1 }
+    if poll { s.misses += 1 }
     if visit is .Some(n) {
         if n == s.visit { s.loading = false; s.broken = true }
         s.lists.lost(n)
         s.albums.lost(n)
     }
+    // The slider goes back, and the same volume can be asked for again.
+    if !poll && visit.is_none() && unliked.is_none() && s.volume == s.volume_told && !(fault is .RateLimited { .. }) { s.volume = .None }
     if unliked is .Some(was) && s.track() is .Some(t) && t.uri == was.0 { s.liked = .Some(was.1) }
     s.poll_at_ms = s.now_ms + if s.misses < MISSES { POLL_PLAYING_MS } else { POLL_IDLE_MS }
+    if !poll && visit.is_none() { s.unheard = true }
     match fault {
         .SignedOut => signed_out(mut s, mut cmds)
         .RateLimited { secs } => {
@@ -1054,6 +1078,7 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.polling = false
     s.misses = 0
     s.behind = false
+    s.unheard = false
     s.broken = false
     s.search = ""
     s.search_turn += 1
@@ -1065,11 +1090,14 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.tracks = []
     s.shelves = []
     s.source = .Playlists
-    s.open = false
+    s.key = ""
+    shut(mut s)
     s.words = .Unasked
     s.queue = []
     s.devices = []
     s.liked = .None
+    // Their places go too, or nobody would ask for these covers after the next sign-in.
+    for url in s.lost.keys_view() { let _ = s.art.remove(url) }
     s.lost = Map.new()
     s.crowded = true
 }
@@ -1133,6 +1161,7 @@ priv fn find_speaker(mut s: State) {
         if d.name != systol.speaker.NAME { continue }
         s.speaker = .Ready { device: d.id.clone() }
         s.setup = false
+        want_words(mut s)
         s.ask(.Fallback { device: d.id.clone() })
         break
     }

@@ -301,7 +301,7 @@ test "no song goes to LRCLIB before the listener agrees, nor while the lyrics ar
     update(mut s, .Next, mut cmds)
     update(mut s, .ForbidLyrics, mut cmds)
     receive(mut s, .Words { uri: "spotify:track:b", sheet: .Missing }, mut cmds)
-    assert s.words is .Unasked && s.unsung.len() == 2
+    assert s.words is .Unasked && s.unsung.is_empty()
 }
 
 test "open lyrics follow the song, wake the window for each line, and wait while the listener reads" {
@@ -992,4 +992,191 @@ test "the covers of the next songs load once their panel is open, not before" {
     assert s.covers == ["https://i/d"]
     update(mut s, .Close, mut cmds)
     assert s.take_covers().is_empty() && !s.art.contains("https://i/d")
+}
+
+test "no song goes to LRCLIB while the setup page covers the lyrics" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.lyrics_on = true
+    update(mut s, .Tap, mut cmds)
+    receive(mut s, .Words { uri: "spotify:track:a", sheet: .Missing }, mut cmds)
+    s.unsung = []
+    receive(mut s, .Speaker { news: .Stopped { why: "the player stopped" } }, mut cmds)
+    assert s.setup
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("b", 0)) }, mut cmds)
+    assert s.unsung.is_empty()
+}
+
+test "no song goes to LRCLIB in the turn that takes the consent back" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.lyrics_on = true
+    update(mut s, .Tap, mut cmds)
+    receive(mut s, .Words { uri: "spotify:track:a", sheet: .Missing }, mut cmds)
+    s.unsung = []
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("b", 0)) }, mut cmds)
+    update(mut s, .ForbidLyrics, mut cmds)
+    assert s.unsung.is_empty()
+}
+
+test "the island does not open on the lyrics while they fill the window" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Grab { height: 76.0 }, mut cmds)
+    update(mut s, .Full, mut cmds)
+    s.now_ms = 1500
+    update(mut s, .Pull { up: 400.0 }, mut cmds)
+    s.now_ms = 2000
+    update(mut s, .Release { most: 560.0 }, mut cmds)
+    assert !(s.full && s.open && s.panel is .Lyrics)
+}
+
+test "the heart comes back after the question about it failed" {
+    let s = State { account: .In, now_ms: 1000 }
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Player { turn: 0, player: .Some(playing("a", 0)) }, mut cmds)
+    assert s.outbox.contains(.IsLiked { uri: "spotify:track:a" })
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    s.outbox = []
+    // The song goes on, and every later look at the player finds it.
+    s.now_ms = 60_000
+    receive(mut s, .Player { turn: 0, player: .Some(playing("a", 59_000)) }, mut cmds)
+    assert s.liked.is_some() || s.outbox.contains(.IsLiked { uri: "spotify:track:a" })
+}
+
+test "signing out lets go of a Soloist key that was typed and not saved" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .KeyText { text: "key_1" }, mut cmds)
+    update(mut s, .Later, mut cmds)
+    receive(mut s, .SignedOut { client_id: "" }, mut cmds)
+    assert s.key == ""
+}
+
+test "a cover that failed before a sign-out is asked for again after the next sign-in" {
+    let s = State { account: .In, now_ms: 1000 }
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Covers { visit: 0, offset: 0, page: hung(["p1"], .None) }, mut cmds)
+    assert s.take_covers().contains("https://i/p1")
+    s.hang("https://i/p1", ui.ImageId.none(), 0)
+    receive(mut s, .SignedOut { client_id: "" }, mut cmds)
+    let _ = s.drop_covers(COVERS_WEIGH)
+    receive(mut s, .SignedIn, mut cmds)
+    receive(mut s, .Covers { visit: s.lists.visit, offset: 0, page: hung(["p1"], .None) }, mut cmds)
+    s.now_ms += 600_000
+    assert s.take_covers().contains("https://i/p1")
+}
+
+test "a line stamped past the end of the song does not keep the window awake" {
+    let s = ready(systol.api.Player { track: .Some(tune("a", 10_000)), playing: true, progress_ms: 9_000 })
+    let cmds = ui.Cmds.new<Msg>()
+    s.lyrics_on = true
+    update(mut s, .Tap, mut cmds)
+    receive(mut s, .Words { uri: "spotify:track:a", sheet: .Timed { lines: [systol.lyrics.Line { at_ms: 10_005, text: "la" }] } }, mut cmds)
+    // The song is over, and the look at the player is on its way.
+    s.now_ms += 3_000
+    s.polling = true
+    assert s.rest_ms() != .Some(20)
+}
+
+test "a cancel that comes with the sign-in leaves nobody half signed in" {
+    let id = "0123456789abcdef0123456789abcdef"
+    let s = State.start(false, id.clone(), "")
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .SignedOut { client_id: id.clone() }, mut cmds)
+    receive(mut s, .Finished { lane: .Library }, mut cmds)
+    update(mut s, .Connect, mut cmds)
+    receive(mut s, .SignedIn, mut cmds)
+    s.outbox = []
+    update(mut s, .CancelConnect, mut cmds)
+    receive(mut s, .Covers { visit: s.lists.visit, offset: 0, page: hung(["p1"], .None) }, mut cmds)
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("mine", 0)) }, mut cmds)
+    let gone = s.lists.items.is_empty() && s.player.is_none()
+    assert s.account == .In || gone && s.outbox.contains(.SignOut)
+}
+
+test "a look that failed with nobody signed in does not keep the next sign-in from looking" {
+    let id = "0123456789abcdef0123456789abcdef"
+    let s = State.start(false, id.clone(), "")
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .SignedOut { client_id: id.clone() }, mut cmds)
+    receive(mut s, .Finished { lane: .Library }, mut cmds)
+    update(mut s, .Connect, mut cmds)
+    receive(mut s, .SignedIn, mut cmds)
+    update(mut s, .CancelConnect, mut cmds)
+    receive(mut s, .Failed { fault: .SignedOut, visit: .None, unliked: .None, poll: true }, mut cmds)
+    s.outbox = []
+    update(mut s, .Connect, mut cmds)
+    receive(mut s, .SignedIn, mut cmds)
+    assert s.outbox.contains(.Player { turn: s.turn })
+}
+
+test "a press that comes with the sign-out asks nothing of Spotify" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .SignedOut { client_id: "" }, mut cmds)
+    s.outbox = []
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    update(mut s, .Next, mut cmds)
+    assert s.outbox.is_empty() && !s.loading
+}
+
+test "a sign-out lets go of the island under the hand" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Grab { height: 76.0 }, mut cmds)
+    update(mut s, .Pull { up: 400.0 }, mut cmds)
+    receive(mut s, .Failed { fault: .SignedOut, visit: .None, unliked: .None, poll: true }, mut cmds)
+    assert s.hold.is_none()
+}
+
+test "a volume asked again after its command failed is sent again" {
+    let s = ready(systol.api.Player { device: .Some(systol.api.Device { id: "d", name: "D", volume: .Some(20) }), ..playing("a", 0) })
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .VolumeTo { percent: 75 }, mut cmds)
+    assert s.outbox.contains(.Do { command: .Volume { percent: 75 } })
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    s.outbox = []
+    s.now_ms += 1000
+    update(mut s, .VolumeRested, mut cmds)
+    update(mut s, .VolumeTo { percent: 75 }, mut cmds)
+    update(mut s, .VolumeRested, mut cmds)
+    assert s.outbox.contains(.Do { command: .Volume { percent: 75 } })
+}
+
+test "the queue is asked for again after the question about it failed" {
+    let s = State { account: .In, now_ms: 1000 }
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Player { turn: 0, player: .Some(playing("a", 0)) }, mut cmds)
+    assert s.outbox.contains(.Queue)
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    s.outbox = []
+    s.now_ms = 60_000
+    receive(mut s, .Player { turn: 0, player: .Some(playing("a", 59_000)) }, mut cmds)
+    assert s.outbox.contains(.Queue)
+}
+
+test "`loading` ends when the list it was for is left" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    let old = s.visit
+    update(mut s, .Go { source: .Playlists }, mut cmds)
+    receive(mut s, .Tracks { visit: old, offset: 0, page: systol.api.TrackPage { tracks: [tune("a")] } }, mut cmds)
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: hung(["p1"], .None) }, mut cmds)
+    assert !s.loading
+}
+
+test "an island closed under the hand stays closed when the hand lets go" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Show { panel: .Queue }, mut cmds)
+    update(mut s, .Grab { height: 560.0 }, mut cmds)
+    update(mut s, .Close, mut cmds)
+    s.now_ms += 500
+    update(mut s, .Pull { up: -20.0 }, mut cmds)
+    s.now_ms += 500
+    update(mut s, .Release { most: 560.0 }, mut cmds)
+    assert !s.open
 }
