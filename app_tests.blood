@@ -1249,3 +1249,23 @@ test "a request that fails behind a sign-out leaves the next sign-in alone" {
     receive(mut s, .Failed { fault: .Nobody, visit: .None, unliked: .None, poll: true }, mut cmds)
     assert s.account is .Waiting && s.notice.is_empty() && !s.polling
 }
+
+test "a song added just before the queue opens is in it after the look" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.tracks = [tune("n")]
+    update(mut s, .Enqueue { at: 0 }, mut cmds)
+    receive(mut s, .Done, mut cmds)
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    s.outbox = []
+    // Spotify may not list the song yet, so opening the panel leaves the question to the look.
+    update(mut s, .Show { panel: .Queue }, mut cmds)
+    assert s.outbox.is_empty()
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("a", 0)) }, mut cmds)
+    assert s.outbox == [.Queue]
+    // With no command since, the panel asks by itself.
+    s.outbox = []
+    update(mut s, .Show { panel: .Devices }, mut cmds)
+    update(mut s, .Show { panel: .Queue }, mut cmds)
+    assert s.outbox == [.Devices, .Queue]
+}

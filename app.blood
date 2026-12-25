@@ -658,7 +658,7 @@ priv fn show(mut s: State, move panel: Panel) {
         .Queue => {
             want_queue(mut s)
             // The look after a command asks for it, and until then the queue shown is the newer one.
-            if s.open_presses == 0 { ask_queue(mut s) }
+            if s.open_presses == 0 && (s.queue_turn == s.turn || s.track().is_none()) { ask_queue(mut s) }
         }
         .Devices => s.ask(.Devices)
     }
@@ -709,7 +709,8 @@ priv fn catch_up(mut s: State) {
     if s.albums.broken { s.albums.loading = true; s.albums.broken = false; s.ask(.Open { visit: s.albums.visit, source: .Albums, offset: 0 }) }
     if s.unheard && s.track().is_some() {
         if s.liked.is_none() { ask_liked(mut s) }
-        ask_queue(mut s)
+        // Otherwise the next look asks.
+        if s.queue_turn == s.turn { ask_queue(mut s) }
     }
     s.unheard = false
     if s.broken && !(s.source is .Playlists || s.source is .Albums) { s.loading = true; s.broken = false; s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 }) }
