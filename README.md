@@ -146,7 +146,7 @@ The tools and every run used here are in [`bench/`](bench/README.md).
 
 `blood check`, `blood test` and `blood lint`. `blood build --dev -o ./systol` makes a program to try, and `./systol --demo --shot out.png` saves its window as an image after three seconds and quits.
 
-A release is what `./install.sh` puts in the Applications folder, zipped with `ditto -c -k --keepParent /Applications/Systol.app Systol.zip`.
+A release is what `./install.sh` puts in the Applications folder, zipped with `ditto -c -k --norsrc --noextattr --keepParent /Applications/Systol.app Systol.zip`.
 
 | File | Holds |
 |---|---|
