@@ -803,3 +803,20 @@ test "with less motion asked for, no cover takes off" {
     update(mut s, .Back, mut cmds)
     assert s.flying.is_none() && s.source == .Playlists
 }
+
+test "the covers of the next songs load once their panel is open, not before" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.covers = []
+    receive(mut s, .Queue { tracks: [tune("b"), tune("c")] }, mut cmds)
+    assert s.queue.len() == 2 && s.covers.is_empty() && !s.art.contains("https://i/b")
+    update(mut s, .Show { panel: .Queue }, mut cmds)
+    assert s.covers == ["https://i/b", "https://i/c"]
+    let loading = s.take_covers()
+    assert loading.contains("https://i/b") && loading.contains("https://i/c")
+    receive(mut s, .Queue { tracks: [tune("c"), tune("d")] }, mut cmds)
+    // One that waits for a loader is forgotten when the panel closes.
+    assert s.covers == ["https://i/d"]
+    update(mut s, .Close, mut cmds)
+    assert s.take_covers().is_empty() && !s.art.contains("https://i/d")
+}

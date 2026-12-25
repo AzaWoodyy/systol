@@ -328,6 +328,9 @@ pub fn State.rest_ms(s: State) -> Option<u64> {
 /// The lyrics are on screen.
 priv fn State.reads(s: State) -> bool { s.full || s.open && s.panel is .Lyrics }
 
+/// The next songs are on screen.
+priv fn State.lists_next(s: State) -> bool { s.open && s.panel is .Queue }
+
 /// When the next line of the open lyrics starts.
 priv fn State.next_line_ms(s: State) -> Option<u64> {
     if !(s.reads() && s.playing()) { return .None }
@@ -424,7 +427,7 @@ priv fn State.needed(s: State) -> Vec<str> {
     if s.track() is .Some(t) { out.push(t.art_large.clone()); if s.full { out.push(t.art_big.clone()) } }
     match s.source { .Playlist(c) | .Album(c) => out.push(c.art.clone()), _ => {} }
     for url in s.near() { out.push(url.clone()) }
-    for t in s.queue { out.push(t.art_small.clone()) }
+    if s.lists_next() { for t in s.queue { out.push(t.art_small.clone()) } }
     out
 }
 
@@ -586,12 +589,20 @@ priv fn forget_words(mut s: State) {
     want_words(mut s)
 }
 
+/// The covers of the next songs, once their panel is open. Until then nobody sees them.
+priv fn want_queue(mut s: State) {
+    if !s.lists_next() { return }
+    s.crowded = true
+    let urls = s.queue.map({ t => t.art_small.clone() })
+    for url in urls { want_cover(mut s, url) }
+}
+
 priv fn show(mut s: State, move panel: Panel) {
     s.open = true
     s.panel = panel
     match s.panel {
         .Lyrics => { s.reading = .None; want_words(mut s) }
-        .Queue => s.ask(.Queue)
+        .Queue => { want_queue(mut s); s.ask(.Queue) }
         .Devices => s.ask(.Devices)
     }
 }
@@ -1082,8 +1093,8 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
             if turn == s.turn { see_player(mut s, player); adopt(mut s) }
         }
         .Queue { tracks } => {
-            for t in tracks { want_cover(mut s, t.art_small) }
             s.queue = tracks
+            want_queue(mut s)
         }
         .Devices { all } => { s.devices = all; find_speaker(mut s) }
         .Speaker { news } => if s.account is .In { hear(mut s, news) }
