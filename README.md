@@ -63,7 +63,7 @@ Soloist runs only while Systol is open. A build works for 90 days, and Systol th
 
 ## Lyrics
 
-Spotify hands out no lyrics to other apps. Systol can look for them on [LRCLIB](https://lrclib.net), a free library, and asks you first. If you say yes, it sends LRCLIB the title, first artist, album and length of the song that plays, only while the lyrics are open, in the island or in full screen, and nothing about your account. **stop asking it**, under the lyrics, takes that back.
+Lyrics are off until you turn them on. Spotify hands out none to other apps, so Systol can look for them on [LRCLIB](https://lrclib.net), a free library, and asks you first. If you say yes, it sends LRCLIB the title, first artist, album and length of the song that plays, only while the lyrics are open, in the island or in full screen, and nothing about your account. **stop asking it**, under the lyrics, takes that back.
 
 ## Shortcuts
 
@@ -164,4 +164,11 @@ The tools and every run used here are in [`bench/`](bench/README.md).
 
 [MIT](LICENSE). The fonts keep their own license, the SIL Open Font License: [OpenMono](fonts/OpenMono-OFL.txt) and [Anton](fonts/anton-OFL.txt).
 
-Systol is not made or endorsed by Spotify.
+## Spotify
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/spotify-white.svg">
+  <img src="docs/spotify-black.svg" width="140" alt="Spotify">
+</picture>
+
+The music, the covers and the names of songs, albums and artists come from Spotify. Its name and logo are its trademarks, and the MIT license does not cover them. Systol is not made or endorsed by Spotify.
