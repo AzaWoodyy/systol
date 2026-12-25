@@ -33,6 +33,15 @@ python3 play.py login && python3 play.py state
 rm token.json
 ```
 
+A signed-in build uses the request quota of your developer account, which all your dashboard apps share. To try something that needs no real music, build with `fake` instead. That build needs no account and talks to `fake.py`, a pretend Spotify on this Mac that counts the requests:
+
+```sh
+python3 build.py .. systol-fake fake
+python3 fake.py &                        # or `fake.py limit 0 7200`, a quota that is used up for two hours
+./systol-fake
+curl http://127.0.0.1:43118/counts
+```
+
 `python3 report.py results chart.html` prints the tables and draws the chart from `results/`.
 
 Watch what the other app does, too. One that ran out of Spotify's request quota opens an empty window and looks fast. Such runs are not in `results/`.

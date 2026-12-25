@@ -1,17 +1,20 @@
-"""Builds Systol for a measurement: build.py SOURCE NAME [alone]
+"""Builds Systol for a measurement: build.py SOURCE NAME [alone|fake]
 
 SOURCE is a checkout of Systol. NAME, such as systol-now, becomes the program and its own keychain entry, so
 the Systol you use is left alone. `alone` never starts Soloist, the player. Sign the build in once with
 `./NAME --connect CLIENT_ID`: it prints the page to open instead of opening it.
+
+`fake` is `alone` and talks to fake.py instead of Spotify: no account, no sign-in, and nothing off your quota.
 """
 import pathlib, shutil, subprocess, sys
-source, name, alone = pathlib.Path(sys.argv[1]), sys.argv[2], "alone" in sys.argv[3:]
+source, name, fake = pathlib.Path(sys.argv[1]), sys.argv[2], "fake" in sys.argv[3:]
+alone = fake or "alone" in sys.argv[3:]
 here = pathlib.Path(__file__).resolve().parent
 work = here / "build" / name
 shutil.rmtree(work, ignore_errors=True)
 work.mkdir(parents=True)
 for f in source.glob("*.blood"):
-    if not f.name.endswith("_tests.blood"): shutil.copy(f, work)
+    if f.is_file() and not f.name.endswith("_tests.blood"): shutil.copy(f, work)
 for f in ("package.lock", "mac.c"): shutil.copy(source / f, work)
 shutil.copytree(source / "fonts", work / "fonts")
 
@@ -31,4 +34,10 @@ change("main.blood", "            let opened_ms", """            let args = std.
             let opened_ms""")
 change("main.blood", "(try ui.desktop.Host.open_url(url)).is_err()", '{ std.sys.Stdio.eprintln("Open $url"); false }')
 if alone: change("app.blood", "            if !s.demo { s.errands.push(.Speaker { order: .Start }) }\n", "")
+if fake:
+    change("api.blood", "https://api.spotify.com/v1", "http://127.0.0.1:43118/v1")
+    change("auth.blood", "https://accounts.spotify.com/api/token", "http://127.0.0.1:43118/api/token")
+    # The toolkit talks neither without TLS nor to this Mac unless told so.
+    change("main.blood", "mac.Bell, http.Client.Host,", "mac.Bell, std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)),")
+    change("main.blood", 'recall("client_id"), recall("refresh_token")', '"pretend", "pretend"')
 sys.exit(subprocess.run(["blood", "build", "--release", "-o", here / name], cwd=work).returncode)
