@@ -6,6 +6,8 @@ An unofficial macOS client for Spotify, written in [Blood](https://github.com/an
 
 Your playlists and albums fill the window with their covers. What plays sits in an island at the bottom, which opens on the lyrics, the next songs or the devices: press its icons, or pull it up. A press beside it closes it. The lyrics can also fill the screen. It also searches songs and controls play, seek, volume, shuffle, repeat, queue and likes. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
 
+While a song plays, it takes 16 times less processor and 6.5 times less memory than Spotify's own app: see the [benchmark](#benchmark).
+
 The look is that of [blood-lang.org](https://blood-lang.org): its red ink, its near-black, its dotted textures and its fonts. It follows the light or dark setting of macOS, also while Systol runs, and its **Reduce motion** setting: the island, the covers and the lyrics then arrive at once, and only fades stay. The site is only dark, so the light version is ours.
 
 ![The playlists as a wall of covers, and the island with the song that plays](docs/screenshot.png)
@@ -78,9 +80,23 @@ Spotify hands out no lyrics to other apps. Systol can look for them on [LRCLIB](
 
 ## Benchmark
 
-![Bars of Systol against Spotifast and against an earlier Systol. The tables below hold the same numbers](docs/benchmark.png)
+![Bars of Systol against Spotify, Spotifast and an earlier Systol. The tables below hold the same numbers](docs/benchmark.png)
 
-Medians, with the lowest and highest run and the number of runs. Measured on 25 December 2026 on a MacBook Pro with an M2 Pro and 16 GB, macOS 27.2.1, on power, with the window in sight and the sound muted. Systol 0.1.0 at `9b61c45`, the earlier Systol at `93b5edb`, Spotifast 0.18.0.
+Medians, with the lowest and highest run and the number of runs. Measured on 25 December 2026 on a MacBook Pro with an M2 Pro and 16 GB, macOS 27.2.1, on power, with the window in sight and the sound muted. Systol 0.1.0 at `9b61c45` (`5f9a4fb` next to Spotify's app), the earlier Systol at `93b5edb`, Spotifast 0.18.0, Spotify 1.3.14.3042.
+
+**Next to Spotify's app.** Both with their player, in the same hour. Systol was a few fixes older here than below.
+
+| | Systol | Spotify | |
+|---|---|---|---|
+| Window on screen | 210 ms (198–217, n=8) | 452 ms (424–485, n=8) | 2.1× less |
+| Calm after | 1.60 s (0.99–2.50, n=8) | 5.96 s (4.65–7.00, n=8) | 3.7× less |
+| Processor time to open | 0.93 s (0.81–1.04, n=8) | 7.30 s (7.00–8.35, n=8) | 7.9× less |
+| Memory after opening | 118 MB (117–132, n=8) | 984 MB (968–1043, n=8) | 8.3× less |
+| Processor, idle | 0.87 % (0.82–2.71, n=3) | 4.55 % (3.94–4.58, n=3) | 5.2× less |
+| Memory, idle | 113 MB (111–114, n=3) | 848 MB (827–868, n=3) | 7.5× less |
+| Processor, playing | 2.88 % (2.85–2.99, n=3) | 45.16 % (45.02–46.09, n=3) | 16× less |
+| Memory, playing | 138 MB (136–139, n=3) | 906 MB (895–912, n=3) | 6.5× less |
+| Power, playing | 3.3 mW (3.3–3.4, n=3) | 186.5 mW (182.4–189.9, n=3) | 57× less |
 
 **Next to Spotifast.** Opening and idle: neither app had its player. Playing: both had it, but Spotifast was measured a day earlier, on 24 December.
 
@@ -112,7 +128,7 @@ Medians, with the lowest and highest run and the number of runs. Measured on 25 
 
 How to read it:
 
-- **Only the last column claims anything.** It says tie when one median lies inside the other app's range, or when the two are closer than what a session moves by itself.
+- **Only the last column claims anything.** It says tie, and the chart draws a full gray bar, when one median lies inside the other app's range, or when the two are closer than what a session moves by itself.
 - **Spotifast was not measured in the same session.** Its quota at Spotify had run out by then. Its opening and idle numbers are one to two hours older, its playing numbers a day older. The same earlier Systol moved by up to 17 % and 41 % between two sessions, so take the ratios while playing as rough.
 - **Playing costs the processor what it did before.** Only the memory went down.
 - **Calm after opening** is a tie with Spotifast. With the player it also depends on how fast Soloist signs in.

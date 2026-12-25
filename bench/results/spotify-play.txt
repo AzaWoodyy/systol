@@ -1,0 +1,7 @@
+# Spotify 1.3.14.3042 and Systol 5f9a4fb (here Then), in turn, 25 December 2026, 02:13 to 02:46
+play 1 Spotify cpu%=46.09 mem=894.6 peak=1031.9 wake/s=368.7 mW=182.4 procs=6 threads=173 window_on_screen=59/59 covered=0.00 sound=Spotify
+play 1 Then cpu%=2.99 mem=138.8 peak=144.7 wake/s=141.8 mW=3.4 procs=5 threads=41 window_on_screen=59/59 covered=0.00 sound=soloist
+play 2 Then cpu%=2.88 mem=135.5 peak=140.8 wake/s=141.9 mW=3.3 procs=5 threads=40 window_on_screen=59/59 covered=0.00 sound=soloist
+play 2 Spotify cpu%=45.16 mem=912.0 peak=1055.9 wake/s=371.4 mW=186.5 procs=6 threads=174 window_on_screen=59/59 covered=0.00 sound=Spotify
+play 3 Then cpu%=2.85 mem=138.4 peak=142.7 wake/s=141.0 mW=3.3 procs=5 threads=42 window_on_screen=59/59 covered=0.00 sound=soloist
+play 3 Spotify cpu%=45.02 mem=905.8 peak=1042.8 wake/s=369.0 mW=189.9 procs=6 threads=176 window_on_screen=59/59 covered=0.00 sound=Spotify

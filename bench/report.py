@@ -12,6 +12,8 @@ IDLE = [("processor, idle", "idle", "cpu%", 1, "%", 2), ("memory, idle", "idle",
 PLAY = [("processor, playing", "play", "cpu%", 1, "%", 2), ("memory, playing", "play", "mem", 1, "MB", 0), ("power, playing", "play", "mW", 1, "mW", 1)]
 # Title, the other app, and rows of (metric, our name, their name, how close is a tie), named as run.sh wrote them.
 PANELS = [
+    ("Next to Spotify's app", "Spotify", [(m, "Then", "Spotify", 1.05) for m in LAUNCH + IDLE + PLAY],
+     "Both with their player, in the same hour. Systol was a few fixes older here than below."),
     ("Next to Spotifast", "Spotifast", [(m, "Alone", "Spotifast", 1.2) for m in LAUNCH + IDLE] + [(m, "Systol", "Spotifast", 1.5) for m in PLAY],
      "Opening and idle: neither app had its player. Playing: both had it, but Spotifast was measured a day earlier, on 24 December."),
     ("Next to an earlier Systol", "earlier", [(m, "Systol", "Before", 1.05) for m in LAUNCH + IDLE + PLAY],
@@ -56,7 +58,7 @@ def main(results, chart, panels=PANELS):
         out += f'<h2>{html.escape(title)}</h2><div class="r hd"><span></span><span class="k"><i>Systol</i><span>{other} (100 %)</span></span><span></span><span>Systol</span><span>{other}</span></div>'
         for r in rows:
             word = verdict(r)
-            out += f'<div class="r"><b>{r["label"]}</b><canvas data-part="{r["x"] / r["y"]}"></canvas><em{"" if word.endswith("less") else " class=m"}>{word}</em><b>{show(r["x"], r)}</b><span>{show(r["y"], r)}</span></div>'
+            out += f'<div class="r{" t" if r["tie"] else ""}"><b>{r["label"]}</b><canvas data-part="{1 if r["tie"] else r["x"] / r["y"]}"></canvas><em{"" if word.endswith("less") else " class=m"}>{word}</em><b>{show(r["x"], r)}</b><span>{show(r["y"], r)}</span></div>'
         out += f"<p>{html.escape(note)}</p>"
     pathlib.Path(chart).write_text(page.replace("@@ROWS", out))
 
