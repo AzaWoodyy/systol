@@ -326,7 +326,7 @@ priv fn State.poll_due_ms(s: State) -> Option<u64> {
     if !p.playing { return .None }
     let left = if p.track is .Some(t) { t.duration_ms.saturating_sub(p.progress_ms) } else { 0 }
     // Counted from the last news of the player: counted from now, a song that is over would never be due.
-    .Some(std.num.max(s.poll_at_ms, s.player_at_ms + left + AFTER_SONG_MS))
+    .Some(std.num.max(std.num.max(s.poll_at_ms, s.break_ms), s.player_at_ms + left + AFTER_SONG_MS))
 }
 
 /// After “Not now”, only the list of devices looks for the player.
@@ -449,7 +449,8 @@ priv fn State.needed(s: State) -> Vec<str> {
     if s.track() is .Some(t) { out.push(t.art_large.clone()); if s.full { out.push(t.art_big.clone()) } }
     match s.source { .Playlist(c) | .Album(c) => out.push(c.art.clone()), _ => {} }
     for url in s.near() { out.push(url.clone()) }
-    if s.lists_next() { for t in s.queue { out.push(t.art_small.clone()) } }
+    // The panel is still drawn while the island closes over it.
+    if s.panel is .Queue { for t in s.queue { out.push(t.art_small.clone()) } }
     out
 }
 
@@ -657,7 +658,7 @@ priv fn show(mut s: State, move panel: Panel) {
         .Queue => {
             want_queue(mut s)
             // The look after a command asks for it, and until then the queue shown is the newer one.
-            if s.open_presses == 0 { s.ask(.Queue) }
+            if s.open_presses == 0 { ask_queue(mut s) }
         }
         .Devices => s.ask(.Devices)
     }
@@ -708,7 +709,7 @@ priv fn catch_up(mut s: State) {
     if s.albums.broken { s.albums.loading = true; s.albums.broken = false; s.ask(.Open { visit: s.albums.visit, source: .Albums, offset: 0 }) }
     if s.unheard && s.track().is_some() {
         if s.liked.is_none() { ask_liked(mut s) }
-        s.ask(.Queue)
+        ask_queue(mut s)
     }
     s.unheard = false
     if s.broken && !(s.source is .Playlists || s.source is .Albums) { s.loading = true; s.broken = false; s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 }) }
@@ -759,6 +760,11 @@ priv fn assume(mut s: State, move t: systol.api.Track) {
     if new { forget_words(mut s) }
 }
 
+priv fn ask_queue(mut s: State) {
+    s.queue_turn = s.turn
+    s.ask(.Queue)
+}
+
 priv fn ask_liked(mut s: State) {
     s.liked = .None
     let .Some(t) = s.track() else { return }
@@ -802,9 +808,17 @@ priv fn Msg.commands(m: Msg) -> bool {
     }
 }
 
+/// What still means something with nobody signed in: the welcome page, the window and the timers.
+priv fn Msg.outside(m: Msg) -> bool {
+    match m {
+        .Tick | .Drain | .ClientId { .. } | .Connect | .CancelConnect | .OpenDashboard | .MoveWindow { .. } | .Land { .. } | .VolumeRested | .Dismiss { .. } => true
+        _ => false
+    }
+}
+
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // A press that comes with the end of the sign-in.
-    if s.account is .Out && (msg.commands() || msg is .Go { .. } || msg is .Show { .. }) { return }
+    if s.account is .Out && !msg.outside() { return }
     // It would be refused, and the window would show it as done until the break is over.
     if s.now_ms < s.break_ms && msg.commands() {
         say(mut s, explain(.RateLimited { secs: (s.break_ms - s.now_ms + 999) / 1000 }), mut cmds)
@@ -1046,8 +1060,8 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
         .SignedOut => signed_out(mut s, mut cmds)
         .RateLimited { secs } => {
             s.behind = true
-            s.poll_at_ms = s.now_ms + std.num.max(secs, 1) * 1000
-            s.break_ms = s.poll_at_ms
+            s.break_ms = std.num.max(s.break_ms, s.now_ms + std.num.max(secs, 1) * 1000)
+            s.poll_at_ms = s.break_ms
             s.speaker_look_ms = s.poll_at_ms
             // The volume may be what was refused. It goes out again after the break.
             s.volume_told = .None
@@ -1096,8 +1110,8 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.queue = []
     s.devices = []
     s.liked = .None
-    // Their places go too, or nobody would ask for these covers after the next sign-in.
-    for url in s.lost.keys_view() { let _ = s.art.remove(url) }
+    // Their places go too, or nobody would ask for these covers after the next sign-in. A loader still has the others.
+    for url in s.lost.keys_view() { if !s.trying.contains(url) { let _ = s.art.remove(url) } }
     s.lost = Map.new()
     s.crowded = true
 }
@@ -1129,7 +1143,7 @@ priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
         let at = s.progress()
         if s.playing() && t.duration_ms > at { wait = std.num.min(wait, t.duration_ms - at + AFTER_SONG_MS) }
         if t.uri != before { ask_liked(mut s); forget_words(mut s) }
-        if t.uri != before || s.queue_turn != s.turn { s.queue_turn = s.turn; s.ask(.Queue) }
+        if t.uri != before || s.queue_turn != s.turn { ask_queue(mut s) }
     } else {
         nothing_plays(mut s)
         if s.adopted_ms is .Some(at) && s.now_ms < at + ADOPTED_WITHIN_MS { wait = LOOK_MS }
@@ -1204,6 +1218,8 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
             catch_up(mut s)
         }
         .Queue { tracks } => {
+            // From before the last command, it would bring back a song that left the queue. The look after it asks again.
+            if s.queue_turn != s.turn { return }
             s.queue = tracks
             want_queue(mut s)
         }

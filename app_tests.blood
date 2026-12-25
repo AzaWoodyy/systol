@@ -988,9 +988,13 @@ test "the covers of the next songs load once their panel is open, not before" {
     let loading = s.take_covers()
     assert loading.contains("https://i/b") && loading.contains("https://i/c")
     receive(mut s, .Queue { tracks: [tune("c"), tune("d")] }, mut cmds)
-    // One that waits for a loader is forgotten when the panel closes.
     assert s.covers == ["https://i/d"]
+    // They stay while the island closes over them, and leave when another panel takes their place.
+    s.hang("https://i/b", ui.ImageId { raw: 2 }, 100)
+    s.hang("https://i/c", ui.ImageId { raw: 3 }, 100)
     update(mut s, .Close, mut cmds)
+    assert s.drop_covers(0) == [ui.ImageId { raw: 2 }]
+    update(mut s, .Show { panel: .Devices }, mut cmds)
     assert s.take_covers().is_empty() && !s.art.contains("https://i/d")
 }
 
@@ -1179,4 +1183,62 @@ test "an island closed under the hand stays closed when the hand lets go" {
     s.now_ms += 500
     update(mut s, .Release { most: 560.0 }, mut cmds)
     assert !s.open
+}
+
+test "a cover tried again during a sign-out is loaded once and weighed once" {
+    let s = State { account: .In, now_ms: 1000 }
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Covers { visit: 0, offset: 0, page: hung(["p1"], .None) }, mut cmds)
+    let _ = s.take_covers()
+    s.hang("https://i/p1", ui.ImageId.none(), 0)
+    s.now_ms += 60_000
+    assert s.take_covers() == ["https://i/p1"]
+    receive(mut s, .SignedOut { client_id: "" }, mut cmds)
+    receive(mut s, .SignedIn, mut cmds)
+    receive(mut s, .Covers { visit: s.lists.visit, offset: 0, page: hung(["p1"], .None) }, mut cmds)
+    assert !s.take_covers().contains("https://i/p1")
+    s.hang("https://i/p1", ui.ImageId { raw: 2 }, 100)
+    assert s.weight == 100 && s.cover("https://i/p1") == ui.ImageId { raw: 2 }
+}
+
+test "the longest break counts, also behind a hidden window" {
+    let s = ready(systol.api.Player { track: .Some(tune("a", 2_000)), playing: true })
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Failed { fault: .RateLimited { secs: 30 }, visit: .Some(9), unliked: .None, poll: false }, mut cmds)
+    receive(mut s, .Failed { fault: .RateLimited { secs: 2 }, visit: .Some(9), unliked: .None, poll: false }, mut cmds)
+    s.hidden = true
+    s.poll_at_ms = 0
+    s.outbox = []
+    s.now_ms = 30_000
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox.is_empty()
+    s.now_ms = 31_000
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox == [.Player { turn: s.turn }]
+}
+
+test "a queue asked for before Next does not bring the song that plays back into it" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Queue { tracks: [tune("b"), tune("c")] }, mut cmds)
+    update(mut s, .Show { panel: .Queue }, mut cmds)
+    update(mut s, .Next, mut cmds)
+    receive(mut s, .Queue { tracks: [tune("b"), tune("c")] }, mut cmds)
+    assert s.queue == [tune("c")]
+    s.outbox = []
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("b", 0)) }, mut cmds)
+    assert s.outbox.contains(.Queue)
+    receive(mut s, .Queue { tracks: [tune("d")] }, mut cmds)
+    assert s.queue == [tune("d")]
+}
+
+test "the welcome page does not follow presses meant for the window before it" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .SignedOut { client_id: "" }, mut cmds)
+    s.outbox = []
+    s.errands = []
+    let late: Vec<Msg> = [.Full, .Back, .Tap, .Grab { height: 76.0 }, .SetUp, .StartSpeaker, .TogglePlay]
+    for msg in move late { update(mut s, msg, mut cmds) }
+    assert !s.full && !s.open && !s.setup && s.hold.is_none() && s.outbox.is_empty() && s.errands.is_empty() && s.notice.is_empty()
 }

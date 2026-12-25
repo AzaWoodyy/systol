@@ -178,7 +178,10 @@ pub fn main() -> u8 {
                     if systol.view.first_song(s) != first { r.invalidate(ui.app.MAIN) }
                 }
                 for url in s.take_covers() { let _ = wanted.send(url.clone()) }
-                for id in s.drop_covers(app.COVERS_WEIGH) { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(id) } }
+                let dropped = s.drop_covers(app.COVERS_WEIGH)
+                for id in dropped { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(id) } }
+                // What was last described, also out of sight, names them still, and the next cover may take their place.
+                if !dropped.is_empty() { r.invalidate(ui.app.MAIN) }
                 let going = r.next(mut s, { s, mut sh => shell(s, wakes, o.shot, mut sh) }, { _, s, mut v =>
                         mac.MacSys.drawn()
                         systol.view.draw(s, mut v)
