@@ -402,3 +402,36 @@ test "a long list says when the listener comes near its end, and not before the 
     settle(mut w, mut s, mut sh, mut ns)
     assert systol.view.nears_end(s, w)
 }
+
+test "the end of the list stays full when the list gets shorter or the window taller" {
+    let s = house()
+    s.source = .Liked
+    s.tracks = songs(200)
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 620.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    let list = systol.view.list_id(s)
+    w.input_with(mut s, .Wheel { x: 700.0, y: 300.0, dy: 1_000_000.0 }, systol.view.draw, on)
+    s.look(systol.app.Sight { y: w.eph.scroll_of(list), w: 1120.0, h: 620.0 })
+    settle(mut w, mut s, mut sh, mut ns)
+    // Both move the scroll back while the state still holds the old one.
+    w.input_with(mut s, .Resize { width: 1120.0, height: 1400.0 }, systol.view.draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, systol.view.draw)
+    full(w, list, 200, 1400.0)
+    s.tracks = songs(60)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, systol.view.draw)
+    full(w, list, 60, 1400.0)
+}
+
+/// Every place on screen where one of the `n` songs of `list` belongs has it.
+fn full(w: ui.Scene<systol.app.Msg>, list: ui.Id, n: u64, tall: f32) {
+    let y = w.eph.scroll_of(list)
+    let seen: u64 = 0
+    for i in 0..n {
+        let at = 58.0 + i.to_f32() * 54.0 - y
+        if at > -54.0 && at < tall { seen += 1; assert w.rect_of(list.index(i)) is .Some(r) && std.f32.abs(r.y - at) < 0.1 }
+    }
+    assert seen > 5
+}

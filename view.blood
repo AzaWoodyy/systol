@@ -184,8 +184,10 @@ priv fn rows(s: systol.app.State, width: f32, with_cover: bool, mut v: ui.View<s
     let pad = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: UNDER } })
     let all = s.tracks.len()
     let first = first_song(s)
-    let from = std.num.min(first.saturating_sub(SPARE), all)
-    let to = std.num.min(first + STEP + (v.height() / ROW_H).to_u64() + SPARE, all)
+    let seen = (v.height() / ROW_H).to_u64() + SPARE
+    // A taller window or a shorter list moves the scroll back only after this: the last screenful is there for it.
+    let from = std.num.min(first.saturating_sub(SPARE), all.saturating_sub(seen))
+    let to = std.num.min(first + STEP + seen, all)
     // A new visit is a new list, so it opens at its top.
     v.scroll("rows${s.visit}", ui.Box { w: .Fixed(width), h: .Fill, style: pad }) { mut v =>
         if from > 0 { v.spacer("above", .Fill, .Fixed(from.to_f32() * ROW_H)) }
