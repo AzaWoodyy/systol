@@ -1094,7 +1094,7 @@ test "a line stamped past the end of the song does not keep the window awake" {
 
 test "a cancel that comes with the sign-in leaves nobody half signed in" {
     let id = "0123456789abcdef0123456789abcdef"
-    let s = State.start(false, id.clone(), "")
+    let s = State.start(false, id, "")
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .SignedOut { client_id: id.clone() }, mut cmds)
     receive(mut s, .Finished { lane: .Library }, mut cmds)
@@ -1106,7 +1106,7 @@ test "a cancel that comes with the sign-in leaves nobody half signed in" {
 
 test "a look still on its way at a sign-out does not keep the next sign-in from looking" {
     let id = "0123456789abcdef0123456789abcdef"
-    let s = State.start(false, id.clone(), "r")
+    let s = State.start(false, id, "r")
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .SignedIn, mut cmds)
     assert s.polling
@@ -1266,7 +1266,7 @@ test "a song added just before the queue opens is in it after the look" {
 
 test "a second sign-in opens no browser once the first one got its yes" {
     let id = "0123456789abcdef0123456789abcdef"
-    let s = State.start(false, id.clone(), "")
+    let s = State.start(false, id, "")
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .SignedOut { client_id: id }, mut cmds)
     update(mut s, .Connect, mut cmds)

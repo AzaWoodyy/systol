@@ -3,10 +3,10 @@
 /// `main` empties them after each message.
 namespace systol.app
 
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum Account { Checking, Out, Waiting, In }
 
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum Panel { Lyrics, Queue, Devices }
 
 @derive(Eq, Show)
@@ -584,7 +584,7 @@ priv fn shelve(mut s: State, move shelf: Shelf) {
     if shelf.tracks.is_empty() || shelf.source is .Search { .. } { return }
     s.shelves.retain { old => old.source != shelf.source }
     s.shelves.push(shelf)
-    if s.shelves.len() > SHELVES { let _ = try s.shelves.remove(0) }
+    if s.shelves.len() > SHELVES { let _ = s.shelves.remove(0) catch { std.NotFound => return } }
 }
 
 /// Leaves the open list and keeps its songs. A page still on its way comes for nobody.
@@ -599,7 +599,7 @@ priv fn put_back(mut s: State) {
 /// The songs of the open list leave their shelf, so nothing is copied. They go back with [[put_back]].
 priv fn take_down(mut s: State) {
     let .Some(at) = s.shelves.find_index { old => old.source == s.source } else { return }
-    let old = s.shelves.remove(at) catch { _ => return }
+    let old = s.shelves.remove(at) catch { std.NotFound => return }
     s.next = old.next
     s.total = old.total
     s.tracks = old.tracks

@@ -78,7 +78,7 @@ fn Stage.advance(mut g: Stage, now: u64) {
 
 fn Stage.skip(mut g: Stage) {
     if g.queue.is_empty() { g.queue = songs(0, 12) }
-    let t = g.queue.remove(0) catch { _ => return }
+    let t = g.queue.remove(0) catch { std.NotFound => return }
     g.start(move t)
 }
 
@@ -95,7 +95,7 @@ fn Stage.obey(mut g: Stage, c: systol.worker.Command) {
         .PlayIn { track, .. } => g.play_from(track)
         .PlayTracks { uris } => if uris.len() > 0 { g.play_from(uris[0]) }
         .MoveTo { device } => { g.phone = device == "phone"; g.player.device = .Some(speaker(g.phone)) }
-        .Enqueue { uri } => { let _ = try g.queue.insert(0, song(number(uri))) }
+        .Enqueue { uri } => g.queue.insert(0, song(number(uri))) catch { std.NotFound => return }
     }
 }
 
@@ -151,7 +151,7 @@ fn Stage.answer(mut g: Stage, job: systol.worker.Job) -> systol.worker.Reply {
 pub fn run(jobs: std.sync.Channel<systol.worker.Job>, replies: std.sync.Channel<systol.worker.Reply>) needs { systol.mac.Bell, std.sys.Clock } {
     let g = Stage.new(systol.session.now_ms())
     loop {
-        let job = jobs.recv() catch { _ => break }
+        let job = jobs.recv() catch { std.sync.ChannelClosed => break }
         std.sys.Clock.sleep(std.time.millis(60))
         g.advance(systol.session.now_ms())
         let _ = replies.send(g.answer(job))
@@ -190,7 +190,7 @@ pub fn draw_cover(n: u64) -> image.Image {
 
 pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<systol.worker.Art>) needs { systol.mac.Bell } {
     loop {
-        let url = wanted.recv() catch { _ => break }
+        let url = wanted.recv() catch { std.sync.ChannelClosed => break }
         let got = if systol.ink.draw(url) is .Some(im) { im } else { draw_cover(std.num.parse_u64(url.replace("demo:", "")) ?? 0) }
         let _ = ready.send(systol.worker.Art { url, image: .Some(got) })
         systol.mac.Bell.ring()
@@ -199,7 +199,7 @@ pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<systol.wor
 
 pub fn run_lyrics(wanted: std.sync.Channel<systol.api.Track>, replies: std.sync.Channel<systol.worker.Reply>) needs { systol.mac.Bell } {
     loop {
-        let t = wanted.recv() catch { _ => break }
+        let t = wanted.recv() catch { std.sync.ChannelClosed => break }
         let lines: Vec<systol.lyrics.Line> = []
         // The salt song has no words, to show what that looks like.
         if t.title != "Salt" { for i in 0..t.duration_ms / 4000 { lines.push(systol.lyrics.Line { at_ms: i * 4000 + 2000, text: VERSE[i % 12].clone() }) } }

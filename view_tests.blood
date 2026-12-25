@@ -175,6 +175,7 @@ test "the empty part of the bar moves the window, and the tabs in it still answe
 }
 
 /// Says whether what fills `at` was painted as under the pointer.
+@derive(Copy)
 struct Lamp { at: ui.Rect, lit: bool = false }
 
 impl ui.engine.Backend for Lamp {
@@ -250,6 +251,7 @@ test "Play stays above the island in a low window, under a title of any length" 
 }
 
 /// Whether a ring shows where the keyboard is.
+@derive(Copy)
 struct Ring { shown: bool = false }
 
 impl ui.engine.Backend for Ring {

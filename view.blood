@@ -116,8 +116,7 @@ priv fn wall(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let (cols, side) = columns(v.width() - SIDE * 2.0)
     let albums = s.source is .Albums
     let w = if albums { s.albums } else { s.lists }
-    let pad = v.style(ui.Style { pad: ui.Insets { left: SIDE, top: 6.0, right: SIDE, bottom: UNDER } })
-    v.scroll(if albums { "albums" } else { "lists" }, ui.Box { h: .Fill, gap: 26.0, style: pad }) { mut v =>
+    v.scroll(if albums { "albums" } else { "lists" }, ui.Box { h: .Fill, gap: 26.0, style: v.style(ui.Style { pad: ui.Insets { left: SIDE, top: 6.0, right: SIDE, bottom: UNDER } }) }) { mut v =>
         for r in 0..(w.items.len() + cols - 1) / cols {
             // Lower rows take longer to land, so the wall fills from the top.
             let spring = ui.motion.Spring { duration: 0.35 + std.num.min(r, 4).to_f32() * 0.12, bounce: 0.0 }
@@ -423,8 +422,7 @@ pub fn draw(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
         } else { welcome(s, mut v) }
         if !s.notice.is_empty() {
             // Over the header for a few seconds: there it covers neither the island nor a list. Presses go through.
-            let above = v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true, fade_exit: true, enter_dy: -12.0 })
-            v.col("notice", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 20.0, top: 7.0, right: 20.0, bottom: 0.0 }, style: above }) { mut v =>
+            v.col("notice", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 20.0, top: 7.0, right: 20.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true, fade_exit: true, enter_dy: -12.0 }) }) { mut v =>
                 let card = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(16.0, 11.0), bg: .Some(c(systol.look.STAMP)) })
                 let ink = type_style(mut v, 13.0, systol.look.TEXT, systol.look.BLACK)
                 v.row("card", ui.Box { w: .Hug, style: card }) { mut v => v.text("text", s.notice, ink) }

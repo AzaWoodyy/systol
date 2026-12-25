@@ -293,7 +293,7 @@ pub fn queue(json: str) -> Vec<Track> fails { std.json.Bad } {
 
 /// `(reason, message)` from an error body, empty when it isn't one.
 pub fn error_of(json: str) -> (str, str) {
-    let w = std.json.decode<WireError>(json) catch { _ => return ("", "") }
+    let w = std.json.decode<WireError>(json) catch { std.json.Bad { .. } => return ("", "") }
     let .Some(e) = w.error else { return ("", "") }
     (e.reason.clone() ?? "", e.message.clone() ?? "")
 }

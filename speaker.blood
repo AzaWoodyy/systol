@@ -92,7 +92,7 @@ priv fn watch(mut child: std.sys.IoChild, orders: std.sync.Channel<Order>, every
             .Err(.Closed) => return .Closing
             .Err(.Timeout) => {}
         }
-        let ended = child.wait_within(0) catch { _ => return .Exit { code: .None } }
+        let ended = child.wait_within(0) catch { std.sys.IoError { .. } => return .Exit { code: .None } }
         if ended is .Some(e) { return .Exit { code: if e is .Code { code } { .Some(code) } else { .None } } }
     }
 }
@@ -100,13 +100,13 @@ priv fn watch(mut child: std.sys.IoChild, orders: std.sync.Channel<Order>, every
 /// Lets the player close by itself, which takes it off the account's list of active devices.
 priv fn stop(move child: std.sys.IoChild) needs { std.sys.Process } {
     child.close_stdin()
-    let _ = try child.wait_within(3_000_000_000)
+    let _ = child.wait_within(3_000_000_000) catch { std.sys.IoError { .. } => .None }
     child.abort()
 }
 
 /// Runs a short script, with `input` as a line on its standard input.
 priv fn finish(text: str, args: Vec<str>, input: str, orders: std.sync.Channel<Order>) -> End needs { std.sys.Process } {
-    let child = script(text, args) catch { _ => return .Exit { code: .None } }
+    let child = script(text, args) catch { std.sys.IoError { .. } => return .Exit { code: .None } }
     if !input.is_empty() && (try child.write_all(std.bytes.of_str("$input\n"))).is_err() { child.abort(); return .Exit { code: .None } }
     let end = watch(mut child, orders, 200)
     child.abort()
@@ -124,12 +124,12 @@ pub fn run(home: str, orders: std.sync.Channel<Order>, replies: std.sync.Channel
     let base = "$home/Library/Application Support/Systol"
     let next: Option<Order> = .None
     loop {
-        let order = if next.take() is .Some(o) { o } else { orders.recv() catch { _ => return } }
+        let order = if next.take() is .Some(o) { o } else { orders.recv() catch { std.sync.ChannelClosed => return } }
         next = obey(base, "$home/Library/Caches/Systol", order, orders, replies)
     }
 }
 
-priv fn has(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+priv fn has(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false } }
 
 priv fn tell(replies: std.sync.Channel<systol.worker.Reply>, move news: News) needs { systol.mac.Bell } {
     let _ = replies.send(.Speaker { news })
@@ -151,23 +151,23 @@ priv fn obey(base: str, cache: str, order: Order, orders: std.sync.Channel<Order
         tell(replies, .Installing)
         match finish(FETCH, [base.clone(), DOWNLOAD], "", orders) {
             .Exit { code } => if code != .Some(0) { tell(replies, .Stopped { why: "the player did not download" }); return .None }
-            .Told { order } => return .Some(order)
+            .Told { order: later } => return .Some(later)
             .Closing => return .None
         }
     }
     if order is .Install { key } {
         match finish(SAVE_KEY, [base.clone()], key, orders) {
             .Exit { code } => if code != .Some(0) { tell(replies, .Stopped { why: "the key was not saved" }); return .None }
-            .Told { order } => return .Some(order)
+            .Told { order: later } => return .Some(later)
             .Closing => return .None
         }
     }
-    let child = script(PLAY, [base.clone(), NAME, cache.clone()]) catch { _ => { tell(replies, .Stopped { why: "the player did not start" }); return .None } }
+    let child = script(PLAY, [base.clone(), NAME, cache.clone()]) catch { std.sys.IoError { .. } => { tell(replies, .Stopped { why: "the player did not start" }); return .None } }
     tell(replies, .Running)
     let end = watch(mut child, orders, 2_000)
     stop(move child)
     match end {
-        .Told { order } => .Some(order)
+        .Told { order: later } => .Some(later)
         .Closing => .None
         .Exit { code } => {
             if code == .Some(EXPIRED) && !fresh && (try std.sys.Fs.remove_tree(program)).is_ok() { return .Some(.Start) }
