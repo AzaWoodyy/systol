@@ -89,22 +89,25 @@ pub fn open_listener() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoErro
     fd
 }
 
-/// The request head a client sends, or what arrived of it before it stalled.
-priv fn read_head(fd: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
-    let got = std.bytes.Bytes.new()
-    let until = std.sys.Clock.now() + HEAD_WAIT_NS
-    while got.len() < HEAD_LIMIT && std.sys.Clock.now() < until {
-        let n = std.sys.Net.recv_upto(fd, mut got, HEAD_LIMIT - got.len()) catch {
-            std.sys.IoError { kind, .. } => {
-                if !(kind is .WouldBlock) { break }
-                std.sys.Clock.sleep(std.time.millis(10))
-                continue
-            }
-        }
-        if n == 0 { break }
-        if (got.to_str() ?? "").contains("\r\n\r\n") { break }
+/// A connection whose request has not all arrived.
+priv linear struct Caller { fd: std.os.Fd, got: std.bytes.Bytes, until: u64 }
+
+/// How many connections may be silent at once. More wait their turn in the listener's queue.
+priv const MOST_CALLERS: u64 = 16
+
+/// Reads what `c` sent since the last look. True once its request can be judged: the head is whole, the
+/// other side closed, the head is too long, or its time is up.
+priv fn Caller.heard(mut c: Caller) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let late = std.sys.Clock.now() >= c.until
+    let n = std.sys.Net.recv_upto(c.fd, mut c.got, HEAD_LIMIT - c.got.len()) catch {
+        std.sys.IoError { kind, .. } => return late || !(kind is .WouldBlock)
     }
-    got.to_str() ?? ""
+    late || n == 0 || (c.got.to_str() ?? "").contains("\r\n\r\n")
+}
+
+priv fn hang_up(move c: Caller) needs { std.sys.Net } {
+    let Caller { fd, .. } = move c
+    std.sys.Net.close_quiet(move fd)
 }
 
 priv fn answer(fd: std.os.Fd, status: str, text: str) needs { std.sys.Net } {
@@ -112,30 +115,42 @@ priv fn answer(fd: std.os.Fd, status: str, text: str) needs { std.sys.Net } {
     let _ = try std.sys.Net.send(fd, "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nConnection: close\r\n\r\n$page")
 }
 
-/// Waits for the browser to come back. `stop` is asked between connections.
+/// Waits for the browser to come back. `stop` is asked between looks at the connections.
 pub fn await_code(listener: std.os.Fd, state: str, stop: () -> bool) -> Outcome needs { std.sys.Net, std.sys.Clock } {
     let until = std.sys.Clock.now() + SIGN_IN_WAIT_NS
+    // A browser opens connections ahead of time and may say nothing on them for a while. They wait side by
+    // side, so that a silent one never holds up the one that carries the answer.
+    let callers = Vec.new_linear<Caller>()
+    let outcome = Outcome.TimedOut
     while std.sys.Clock.now() < until {
-        if stop() { return .Cancelled }
-        // Nothing yet, or a browser that opened a connection early and dropped it. Neither ends the wait.
-        let conn = std.sys.Net.accept_nonblocking(listener) catch {
-            _ => {
-                std.sys.Clock.sleep(std.time.millis(80))
-                continue
+        if stop() { outcome = .Cancelled; break }
+        while callers.len_linear() < MOST_CALLERS {
+            let fd = std.sys.Net.accept_nonblocking(listener) catch { std.sys.IoError { .. } => break }
+            callers.push_linear(Caller { fd, got: std.bytes.Bytes.new(), until: std.sys.Clock.now() + HEAD_WAIT_NS })
+        }
+        let done = false
+        let before = std.mem.replace(mut callers, Vec.new_linear<Caller>())
+        Vec.drain_with(move before) { move c =>
+            if done || !c.heard() { callers.push_linear(move c) } else {
+                match read_callback(c.got.to_str() ?? "", state) {
+                    .Code(code) => {
+                        answer(c.fd, "200 OK", "Spotify said yes. Close this tab and go back to Systol, which finishes the sign-in.")
+                        outcome = .Code(code)
+                        done = true
+                    }
+                    .Denied(why) => {
+                        answer(c.fd, "200 OK", "Sign-in was cancelled. Close this tab and go back to Systol.")
+                        outcome = .Denied(why)
+                        done = true
+                    }
+                    .Stranger => answer(c.fd, "404 Not Found", "Nothing here.")
+                }
+                hang_up(move c)
             }
         }
-        defer std.sys.Net.close_quiet(move conn)
-        match read_callback(read_head(conn), state) {
-            .Code(code) => {
-                answer(conn, "200 OK", "Spotify said yes. Close this tab and go back to Systol, which finishes the sign-in.")
-                return .Code(code)
-            }
-            .Denied(why) => {
-                answer(conn, "200 OK", "Sign-in was cancelled. Close this tab and go back to Systol.")
-                return .Denied(why)
-            }
-            .Stranger => answer(conn, "404 Not Found", "Nothing here.")
-        }
+        if done { break }
+        std.sys.Clock.sleep(std.time.millis(if callers.is_empty_linear() { 80 } else { 10 }))
     }
-    .TimedOut
+    Vec.drain_with(move callers) { move c => hang_up(move c) }
+    outcome
 }
