@@ -155,6 +155,7 @@ pub fn main() -> u8 {
             s.lyrics_on = !o.demo && (std.sys.Fs.exists(consent(home)) catch { _ => false })
             s.dark = mac.MacSys.is_dark() != 0
             s.calm = mac.MacSys.is_calm() != 0
+            s.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
             let opened_ms = systol.session.now_ms()
             let code: u8 = 0
             loop {
@@ -189,7 +190,8 @@ pub fn main() -> u8 {
                             mac.MacSys.woken()
                             s.dark = mac.MacSys.is_dark() != 0
                             s.calm = mac.MacSys.is_calm() != 0
-                            s.hidden = mac.MacSys.is_hidden() != 0
+                            s.hides(mac.MacSys.is_hidden() != 0)
+                            s.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
                             s.fills(mac.MacSys.is_whole() != 0)
                         }
                         while replies.try_recv() is .Ok(reply) { app.receive(mut s, reply, mut cmds) }

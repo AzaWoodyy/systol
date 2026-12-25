@@ -70,7 +70,7 @@ fn Stage.start(mut g: Stage, move t: systol.api.Track) {
 
 /// Moves the pretend player to `now`, on to the next song when this one has ended.
 fn Stage.advance(mut g: Stage, now: u64) {
-    if g.player.playing { g.player.progress_ms += now - g.at_ms }
+    if g.player.playing { g.player.progress_ms += now.saturating_sub(g.at_ms) }
     g.at_ms = now
     let over = if g.player.track is .Some(t) { g.player.progress_ms >= t.duration_ms } else { false }
     if over { g.skip() }

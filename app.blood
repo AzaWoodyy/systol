@@ -178,6 +178,8 @@ pub struct State {
     pub polling: bool = false
     /// When the last look at the player left.
     pub asked_ms: u64 = 0
+    /// How many looks at the player in a row brought no news. Each makes the next one wait longer.
+    pub calm_looks: u64 = 0
     /// How many looks at the player failed in a row.
     pub misses: u64 = 0
     pub liked: Option<bool> = .None
@@ -189,6 +191,8 @@ pub struct State {
     pub volume_rests: bool = false
     /// Until when Spotify asked for a break.
     pub break_ms: u64 = 0
+    /// How far the clock of this Mac is ahead of UTC, in seconds.
+    pub utc_offset: i64 = 0
     /// Something got lost because Spotify could not be reached or wanted a break. The lists it broke
     /// are asked for again, and never sooner than `catch_ms`.
     pub behind: bool = false
@@ -260,6 +264,8 @@ pub const DASHBOARD: str = "https://developer.spotify.com/dashboard"
 priv const SETTLE_MS: u64 = 700
 /// Spotify moves to the next song a little after the end of this one.
 priv const AFTER_SONG_MS: u64 = 400
+/// Spotify counts every request of a developer account and stops it for hours past an amount it does not tell. So
+/// the looks spread out, up to four times this, while they bring no news.
 priv const POLL_PLAYING_MS: u64 = 5_000
 priv const POLL_IDLE_MS: u64 = 15_000
 /// A look that fails is soon tried again without a word. This many in a row mean that something is wrong.
@@ -269,6 +275,9 @@ priv const RESTART_MS: u64 = 3_000
 /// A paired player shows up among the devices well before this.
 priv const PAIRED_WITHIN_MS: u64 = 8_000
 priv const LOOK_MS: u64 = 2_000
+priv const LOOK_MOST_MS: u64 = 30_000
+/// The place in a song may be off by this much without anyone having moved it.
+priv const DRIFT_MS: u64 = 3_000
 /// A player that just started takes about three seconds to bring back the last song.
 priv const ADOPTED_WITHIN_MS: u64 = 10_000
 priv const TRACKS_AT_ONCE: u64 = 100
@@ -327,8 +336,8 @@ priv fn State.poll_due_ms(s: State) -> Option<u64> {
     .Some(std.num.max(std.num.max(s.poll_at_ms, s.break_ms), s.player_at_ms + left + AFTER_SONG_MS))
 }
 
-/// After “Not now”, only the list of devices looks for the player.
-priv fn State.seeks_speaker(s: State) -> bool { s.speaker is .Starting || s.speaker is .Unpaired && s.setup }
+/// After “Not now”, only the list of devices looks for the player. Whoever pairs it comes back to the window.
+priv fn State.seeks_speaker(s: State) -> bool { s.speaker is .Starting || s.speaker is .Unpaired && s.setup && !s.hidden }
 
 /// How long the window can sleep, or `.None` until something wakes it.
 pub fn State.rest_ms(s: State) -> Option<u64> {
@@ -687,6 +696,16 @@ pub fn State.fills(mut s: State, whole: bool) {
     s.whole = whole
 }
 
+/// macOS says whether anything of the window can be seen. Back in sight, it catches up with what it missed.
+pub fn State.hides(mut s: State, hidden: bool) {
+    if s.hidden && !hidden {
+        s.calm_looks = 0
+        s.poll_at_ms = std.num.min(s.poll_at_ms, s.asked_ms + POLL_PLAYING_MS)
+        s.speaker_look_ms = s.break_ms
+    }
+    s.hidden = hidden
+}
+
 /// The cover of the open playlist or album leaves for its new place. It lands by the clock alone:
 /// a visit that starts meanwhile, such as the next page of the wall, must not keep it in the air.
 priv fn take_off(mut s: State, mut cmds: ui.Cmds<Msg>) {
@@ -725,6 +744,7 @@ priv fn poll(mut s: State) {
 /// command could still show the state before it.
 priv fn command(mut s: State, move c: systol.worker.Command) {
     s.turn += 1
+    s.calm_looks = 0
     s.ask(.Do { command: c })
 }
 
@@ -819,7 +839,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if s.account is .Out && !msg.outside() { return }
     // It would be refused, and the window would show it as done until the break is over.
     if s.now_ms < s.break_ms && msg.commands() {
-        say(mut s, explain(.RateLimited { secs: (s.break_ms - s.now_ms + 999) / 1000 }), mut cmds)
+        let secs = (s.break_ms - s.now_ms + 999) / 1000
+        say(mut s, explain(s, .RateLimited { secs }), mut cmds)
         return
     }
     match msg {
@@ -827,7 +848,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.poll_due_ms() is .Some(at) && s.now_ms >= at { poll(mut s) }
             if s.seeks_speaker() && s.now_ms >= s.speaker_look_ms {
                 if s.speaker is .Starting && s.now_ms >= s.speaker_since_ms + PAIRED_WITHIN_MS { s.speaker = .Unpaired; s.setup = true }
-                s.speaker_look_ms = s.now_ms + LOOK_MS
+                // Pairing can take the listener a while, and the page may stay open for hours.
+                s.speaker_look_ms = s.now_ms + std.num.clamp(s.now_ms.saturating_sub(s.speaker_since_ms) / 10, LOOK_MS, LOOK_MOST_MS)
                 s.ask(.Devices)
             }
         }
@@ -998,7 +1020,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if web_link(t.uri) is .Some(url) { s.errands.push(.Browse { url }) }
         }
         .Dismiss { turn } => if turn == s.notice_turn { s.notice = "" }
-        .SetUp => s.setup = true
+        .SetUp => { s.setup = true; s.speaker_since_ms = s.now_ms }
         .Later => { s.setup = false; want_words(mut s) }
         .KeyText { text } => s.key = text.trim()
         .SaveKey => {
@@ -1028,10 +1050,24 @@ pub fn web_link(uri: str) -> Option<str> {
     .Some("https://open.spotify.com/${parts[1]}/${parts[2]}")
 }
 
-priv fn explain(f: systol.session.Fault) -> str {
+priv fn State.local_minute(s: State, ms: u64) -> i64 { (ms / 60_000).to_i64() + s.utc_offset / 60 }
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// When the break ends, by the clock of this Mac: `at 13:51`. `.None` when that is less than a minute away, or over.
+pub fn State.back(s: State) -> Option<str> {
+    if s.break_ms < s.now_ms + 60_000 { return .None }
+    // Rounded up, so that it is over by then.
+    let end = s.local_minute(s.break_ms + 59_999)
+    let days = end / 1440 - s.local_minute(s.now_ms) / 1440
+    let at = "at ${two(end / 60 % 24)}:${two(end % 60)}"
+    .Some(if days == 0 { at } else if days == 1 { "tomorrow $at" } else { "in $days days" })
+}
+
+priv fn explain(s: State, f: systol.session.Fault) -> str {
     match f {
         .SignedOut | .Nobody => "Your sign-in has ended. Connect again."
-        .RateLimited { secs } => "Spotify asked for a break of $secs s."
+        .RateLimited { secs } => if s.back() is .Some(when) { "Spotify is limiting Systol. Back $when." } else { "Spotify is limiting Systol. Back in $secs s." }
         .NoDevice => "No device can play yet. Set up this Mac under Devices, or open Spotify on another device."
         .NeedsPremium => "Spotify only lets Premium accounts control playback."
         .Refused { why } => "That did not work: $why."
@@ -1061,6 +1097,8 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
             s.break_ms = std.num.max(s.break_ms, s.now_ms + std.num.max(secs, 1) * 1000)
             s.poll_at_ms = s.break_ms
             s.speaker_look_ms = s.poll_at_ms
+            // Nobody could see the player start meanwhile, so it still has its time after the break.
+            s.speaker_since_ms = s.break_ms
             // The volume may be what was refused. It goes out again after the break.
             s.volume_told = .None
             tell_volume(mut s, mut cmds)
@@ -1076,9 +1114,10 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
         }
     }
     if s.account is .Waiting { s.account = .Out }
-    // Nobody pressed anything.
-    if poll && s.misses != MISSES && !(fault is .SignedOut) { return }
-    say(mut s, explain(fault), mut cmds)
+    // Nobody pressed anything. A long break still needs a word: the window stands still until it is over.
+    if poll && s.misses != MISSES && !(fault is .SignedOut) && s.back().is_none() { return }
+    let text = explain(s, fault)
+    say(mut s, text, mut cmds)
 }
 
 priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
@@ -1122,7 +1161,17 @@ priv fn nothing_plays(mut s: State) {
     s.words = .Unasked
 }
 
+/// Whether `player` is what the window shows already.
+priv fn State.knows(s: State, player: Option<systol.api.Player>) -> bool {
+    let .Some(new) = player else { return s.player.is_none() }
+    let .Some(old) = s.player else { return false }
+    let at = s.progress()
+    new.playing == old.playing && new.shuffle == old.shuffle && new.repeat == old.repeat && new.device == old.device && new.track == old.track
+        && std.num.max(new.progress_ms, at) - std.num.min(new.progress_ms, at) < DRIFT_MS
+}
+
 priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
+    s.calm_looks = if s.knows(player) { std.num.min(s.calm_looks + 1, 2) } else { 0 }
     let before = if s.track() is .Some(t) { t.uri } else { "" }
     s.player = player
     s.player_at_ms = s.now_ms
@@ -1132,19 +1181,20 @@ priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
     for d in mut s.devices { d.active = d.id == device }
     // Counted from the last look, not from its answer: the next one then leaves with a tick of the clock
     // and wakes the window no more often.
-    let wait = if s.playing() { std.num.max(POLL_PLAYING_MS.saturating_sub(s.now_ms.saturating_sub(s.asked_ms)), 1000) } else { POLL_IDLE_MS }
+    let pace = (if s.playing() { POLL_PLAYING_MS } else { POLL_IDLE_MS }) * (1 << s.calm_looks)
+    let wait = if s.playing() { std.num.max(pace.saturating_sub(s.now_ms.saturating_sub(s.asked_ms)), 1000) } else { pace }
     if s.track() is .Some(t) {
         want_playing(mut s, t)
         // A drag along the last song means nothing in this one.
         if t.uri != before { s.seek = .None }
-        // Look again just after the song ends, not up to five seconds later.
+        // Look again just after the song ends, not up to twenty seconds later.
         let at = s.progress()
         if s.playing() && t.duration_ms > at { wait = std.num.min(wait, t.duration_ms - at + AFTER_SONG_MS) }
         if t.uri != before { ask_liked(mut s); forget_words(mut s) }
         if t.uri != before || s.queue_turn != s.turn { ask_queue(mut s) }
     } else {
         nothing_plays(mut s)
-        if s.adopted_ms is .Some(at) && s.now_ms < at + ADOPTED_WITHIN_MS { wait = LOOK_MS }
+        if s.adopted_ms is .Some(at) && s.now_ms < at + ADOPTED_WITHIN_MS { wait = LOOK_MS; s.calm_looks = 0 }
     }
     s.poll_at_ms = s.now_ms + wait
 }
@@ -1155,8 +1205,8 @@ priv fn hear(mut s: State, news: systol.speaker.News) {
         .Installing => s.speaker = .Installing
         .Running => {
             s.speaker = .Starting
-            s.speaker_since_ms = s.now_ms
-            s.speaker_look_ms = 0
+            s.speaker_since_ms = std.num.max(s.now_ms, s.break_ms)
+            s.speaker_look_ms = s.break_ms
         }
         .Stopped { why } => {
             s.speaker = .Failed { why: why.clone() }
