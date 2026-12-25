@@ -9,6 +9,7 @@ here=/Applications/Systol.app
 trap 'rm -rf "$made" "$here.new"' EXIT
 app="$made/Systol.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+blood pkg fetch
 blood build --release -o "$app/Contents/MacOS/systol"
 cp systol.icns "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<'PLIST'
