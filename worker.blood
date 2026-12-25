@@ -88,6 +88,8 @@ pub enum Reply {
     Failed { fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool }
     /// Sent by [[systol.speaker.run]], so no `.Finished` follows it.
     Speaker { news: systol.speaker.News }
+    /// A sign-out could not delete the player's key and account. Comes from there too, before or after `.SignedOut`.
+    PlayerKept
     /// Sent by [[systol.lyrics.run]], so no `.Finished` follows it either.
     Words { uri: str, sheet: systol.lyrics.Sheet }
     Finished { lane: Lane }

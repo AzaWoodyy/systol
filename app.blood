@@ -1272,6 +1272,7 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
         }
         .Devices { all } => { s.devices = all; find_speaker(mut s) }
         .Speaker { news } => if s.account is .In { hear(mut s, news) }
+        .PlayerKept => say(mut s, "The player's key is still on this Mac. Delete ~/Library/Application Support/Systol/soloist", mut cmds)
         .Tracks { visit, offset, page } => {
             if visit == AHEAD_LIKED {
                 // Opened in the meantime, it has its own request.

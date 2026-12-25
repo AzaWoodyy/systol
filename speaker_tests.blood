@@ -1,0 +1,40 @@
+namespace systol.speaker
+
+/// What the window hears after a sign-out when the player's files are in `home`.
+fn forget(home: str) -> Vec<systol.worker.Reply> needs { systol.mac.Bell, std.sys.Process, std.sys.Fs } {
+    let orders = std.sync.Channel.new<Order>(0)
+    let replies = std.sync.Channel.new<systol.worker.Reply>(0)
+    let _ = orders.send(.Forget)
+    std.sync.Channel.close(orders)
+    run(home, orders, replies)
+    let heard: Vec<systol.worker.Reply> = []
+    while replies.try_recv() is .Ok(r) { heard.push(r) }
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move replies)
+    heard
+}
+
+fn allow(mode: str, dir: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/bin/chmod")
+    for a in [mode.clone(), dir.clone()] { std.sys.arg(mut cmd, a) }
+    let _ = std.sys.Process.run(cmd)?
+}
+
+test "a sign-out deletes the player's key, and says so when it cannot" {
+    provide { systol.mac.Bell, std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer t.close_quiet()
+        let home = t.path().clone()
+        // Nothing to delete is no failure.
+        assert forget(home).is_empty()
+        let kept = "$home/Library/Application Support/Systol/soloist"
+        std.sys.Fs.make_dir_all("$kept/credentials")?
+        std.sys.write_text("$kept/credentials/api_key", "k")?
+        allow("500", "$kept/credentials")?
+        let heard = forget(home)
+        assert has("$kept/credentials/api_key")
+        assert heard.len() == 1 && heard[0] is .PlayerKept
+        allow("700", "$kept/credentials")?
+        assert forget(home).is_empty() && !has(kept)
+    }
+}
