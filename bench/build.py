@@ -39,5 +39,5 @@ if fake:
     change("auth.blood", "https://accounts.spotify.com/api/token", "http://127.0.0.1:43118/api/token")
     # The toolkit talks neither without TLS nor to this Mac unless told so.
     change("main.blood", "mac.Bell, http.Client.Host,", "mac.Bell, std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)),")
-    change("main.blood", 'recall("client_id"), recall("refresh_token")', '"pretend", "pretend"')
+    change("main.blood", 'else { recall() }', 'else { keychain.SignIn { client_id: "pretend", refresh: "pretend" } }')
 sys.exit(subprocess.run(["blood", "build", "--release", "-o", here / name], cwd=work).returncode)

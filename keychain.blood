@@ -1,0 +1,47 @@
+/// The sign-in, in the macOS keychain. Apple's `security` program keeps it, and not Systol itself: macOS knows Systol,
+/// which no Apple certificate signs, by its exact bytes. So each new version was a stranger to the entry of the last
+/// one and asked for the password of the Mac, and once it had written there, nobody could read it without asking.
+namespace systol.keychain
+
+pub struct SignIn { client_id: str = "", refresh: str = "" }
+
+priv const TOOL: str = "/usr/bin/security"
+priv const ACCOUNT: str = "sign-in"
+/// What `security` answers when there is no such entry.
+priv const ABSENT: u8 = 44
+
+/// One line for `security -i`, which reads it from a pipe: other programs can see the arguments of a command. In
+/// hexadecimal no letter of the value means anything to it.
+pub fn line(service: str, s: SignIn) -> str {
+    let hex: Vec<u8> = []
+    for b in std.bytes.of_str("${s.client_id} ${s.refresh}") { hex.push_hex(b.to_u64(), 2, .Lower) }
+    "add-generic-password -U -s $service -a $ACCOUNT -X ${std.text.from_utf8(hex) ?? ""}\n"
+}
+
+pub fn parse(text: str) -> SignIn {
+    let parts = text.trim().split(" ")
+    SignIn { client_id: parts[0].clone(), refresh: if parts.len() > 1 { parts[1].clone() } else { "" } }
+}
+
+/// `.None` when nothing was saved yet.
+pub fn read(service: str) -> Option<SignIn> needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(TOOL)
+    for a in ["find-generic-password", "-s", service.clone(), "-a", ACCOUNT, "-w"] { std.sys.arg(mut cmd, a) }
+    let out = std.sys.Process.run_status(cmd)?
+    match out.status {
+        .Code { code } if code == 0 => .Some(parse(out.stdout))
+        .Code { code } if code == ABSENT => .None
+        _ => fail std.sys.io(.Denied, TOOL)
+    }
+}
+
+pub fn write(service: str, s: SignIn) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(TOOL)
+    std.sys.arg(mut cmd, "-i")
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false })?
+    if (try child.write_all(std.bytes.of_str(line(service, s)))).is_err() { child.abort(); fail std.sys.io(.BrokenPipe, TOOL) }
+    match child.close_exit()? {
+        .Code { code } if code == 0 => {}
+        _ => fail std.sys.io(.Denied, TOOL)
+    }
+}

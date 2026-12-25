@@ -1,0 +1,13 @@
+namespace systol.keychain
+
+test "what goes into the keychain comes back, with or without a sign-in" {
+    let full = SignIn { client_id: "0123456789abcdef0123456789abcdef", refresh: "AQ-x_9" }
+    let back = parse("0123456789abcdef0123456789abcdef AQ-x_9\n")
+    assert back.client_id == full.client_id && back.refresh == full.refresh
+    // After signing out, the client ID stays.
+    assert parse("0123 \n").client_id == "0123" && parse("0123 \n").refresh == ""
+}
+
+test "a value cannot give orders to the program that keeps it" {
+    assert line("systol", SignIn { client_id: "a", refresh: "\"\nb" }) == "add-generic-password -U -s systol -a sign-in -X 6120220a62\n"
+}

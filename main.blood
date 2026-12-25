@@ -50,34 +50,33 @@ priv fn allow_lyrics(home: str, on: bool) needs { std.sys.Fs, std.sys.Stdio } {
 
 priv const KEYCHAIN: str = "systol"
 
-priv fn recall(account: str) -> str needs { ui.desktop.CredentialHost, std.sys.Stdio } {
-    let raw = ui.desktop.CredentialHost.get(KEYCHAIN, account) catch {
-        ui.desktop.CredentialError.NotFound => return ""
-        e => { std.sys.Stdio.eprintln("systol: the keychain did not give the saved sign-in ($e)"); return "" }
-    }
-    std.text.from_utf8(raw) ?? ""
+/// Up to 0.1.1, Systol kept two entries of its own. macOS asks for each a last time.
+priv fn recall_old(account: str) -> str needs { ui.desktop.CredentialHost } {
+    std.text.from_utf8(ui.desktop.CredentialHost.get(KEYCHAIN, account) catch { _ => return "" }) ?? ""
 }
 
-priv fn keep(client_id: str, refresh: str) needs { ui.desktop.CredentialHost } fails { ui.desktop.CredentialError } {
-    if refresh.is_empty() {
-        ui.desktop.CredentialHost.delete(KEYCHAIN, "refresh_token") catch {
-            ui.desktop.CredentialError.NotFound => {}
-            e => fail e
-        }
+priv fn recall() -> keychain.SignIn needs { ui.desktop.CredentialHost, std.sys.Process, std.sys.Stdio } {
+    let saved = keychain.read(KEYCHAIN) catch { e => { std.sys.Stdio.eprintln("systol: the keychain did not give the saved sign-in ($e)"); return keychain.SignIn {} } }
+    if saved is .Some(s) { return s }
+    let old = keychain.SignIn { client_id: recall_old("client_id"), refresh: recall_old("refresh_token") }
+    if !old.client_id.is_empty() && !old.refresh.is_empty() { keep(old) }
+    old
+}
+
+priv fn keep(s: keychain.SignIn) needs { ui.desktop.CredentialHost, std.sys.Process, std.sys.Stdio } {
+    if (try keychain.write(KEYCHAIN, s)).is_err() {
+        std.sys.Stdio.eprintln("systol: the keychain did not save the sign-in, so the next start will ask again")
         return
     }
-    ui.desktop.CredentialHost.set(KEYCHAIN, "client_id", client_id)?
-    ui.desktop.CredentialHost.set(KEYCHAIN, "refresh_token", refresh)?
+    for account in ["client_id", "refresh_token"] { let _ = try ui.desktop.CredentialHost.delete(KEYCHAIN, account) }
 }
 
-priv fn run_errand(e: app.Errand, demo: bool, home: str, orders: std.sync.Channel<speaker.Order>) needs { mac.MacSys, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost, std.sys.Stdio } {
+priv fn run_errand(e: app.Errand, demo: bool, home: str, orders: std.sync.Channel<speaker.Order>) needs { mac.MacSys, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost, std.sys.Process, std.sys.Stdio } {
     match e {
         .Browse { url } => if (try ui.desktop.Host.open_url(url)).is_err() {
             std.sys.Stdio.eprintln("systol: no browser opened for the sign-in")
         }
-        .Keep { client_id, refresh } => if (try keep(client_id, refresh)).is_err() {
-            std.sys.Stdio.eprintln("systol: the keychain did not save the sign-in, so the next start will ask again")
-        }
+        .Keep { client_id, refresh } => keep(keychain.SignIn { client_id: client_id.clone(), refresh: refresh.clone() })
         .Speaker { order } => { let _ = orders.send(order.clone()) }
         .MoveWindow { twice } => mac.MacSys.drag_window(if twice { 1 } else { 0 })
         .AllowLyrics { on } => if !demo { allow_lyrics(home, on) }
@@ -151,7 +150,8 @@ pub fn main() -> u8 {
             if mac.MacSys.add_fonts() < look.FONTS.len().to_i32() { std.sys.Stdio.eprintln("systol: macOS refused one of the app's fonts") }
             for (face, name) in look.FONTS { r.font(face, name) }
             // The keychain answers on this thread only, so its values travel with the messages.
-            let s = if o.demo { app.State.start(true, "", "") } else { app.State.start(false, recall("client_id"), recall("refresh_token")) }
+            let saved = if o.demo { keychain.SignIn {} } else { recall() }
+            let s = app.State.start(o.demo, saved.client_id, saved.refresh)
             s.lyrics_on = !o.demo && (std.sys.Fs.exists(consent(home)) catch { _ => false })
             s.dark = mac.MacSys.is_dark() != 0
             s.calm = mac.MacSys.is_calm() != 0
