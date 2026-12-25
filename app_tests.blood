@@ -636,7 +636,7 @@ test "a press during a break changes nothing and says why" {
     receive(mut s, .Failed { fault: .RateLimited { secs: 5 }, visit: .Some(9), unliked: .None, poll: false }, mut cmds)
     s.now_ms = 3500
     update(mut s, .TogglePlay, mut cmds)
-    assert s.playing() && s.outbox.is_empty() && s.notice == "Spotify asked for a break of 3 s."
+    assert s.playing() && s.outbox.is_empty() && s.notice == "Spotify is limiting Systol. Back in 3 s."
     // An answer that comes late must not bring the next look forward into the break.
     receive(mut s, .Done, mut cmds)
     s.now_ms = 4900
@@ -833,7 +833,7 @@ test "this Mac takes over once, paused, when no device plays" {
     assert s.poll_at_ms == s.now_ms + 2000
     s.now_ms += 10_000
     receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
-    assert s.poll_at_ms == s.now_ms + 15_000
+    assert s.poll_at_ms == s.now_ms + 30_000
 }
 
 test "a device that already plays keeps playing" {
@@ -900,14 +900,14 @@ test "a look at the player leaves with a tick of the clock, and a slow answer do
     assert s.polling
     s.now_ms = 7300
     receive(mut s, .Player { turn: 0, player: .Some(playing("a", 6000)) }, mut cmds)
-    s.now_ms = 11_002
+    s.now_ms = 16_002
     assert s.rest_ms() == .Some(998)
-    s.now_ms = 12_000
+    s.now_ms = 17_000
     update(mut s, .Tick, mut cmds)
     assert s.polling
-    s.now_ms = 21_000
-    receive(mut s, .Player { turn: 0, player: .Some(playing("a", 20_000)) }, mut cmds)
-    assert s.poll_at_ms == 22_000
+    s.now_ms = 47_000
+    receive(mut s, .Player { turn: 0, player: .Some(playing("a", 46_000)) }, mut cmds)
+    assert s.poll_at_ms == 48_000
 }
 
 test "the window sleeps until something changes on it, and until the end of the song when nobody sees it" {
@@ -1266,4 +1266,101 @@ test "a second sign-in opens no browser once the first one got its yes" {
     receive(mut s, .SignedIn, mut cmds)
     receive(mut s, .OpenBrowser { url: "two" }, mut cmds)
     assert s.account == .In && !s.errands.contains(.Browse { url: "two" })
+}
+
+/// Lets `secs` pass, a tick each second, with a Spotify that always answers `now`. Returns how many looks at the player left.
+priv fn looks(mut s: State, secs: u64, song_ms: u64) -> u64 {
+    let cmds = ui.Cmds.new<Msg>()
+    let sent: u64 = 0
+    let from = s.now_ms
+    for _i in 0..secs {
+        s.now_ms += 1000
+        update(mut s, .Tick, mut cmds)
+        for job in std.mem.take(mut s.outbox) { if job is .Player { .. } {
+            sent += 1
+            let at = s.now_ms - from
+            receive(mut s, .Player { turn: s.turn, player: .Some(systol.api.Player { track: .Some(tune("t${at / song_ms}", song_ms)), playing: s.playing(), progress_ms: at % song_ms }) }, mut cmds)
+        } }
+    }
+    sent
+}
+
+test "while nothing changes, looks at the player spread out, and a press or a change brings them back" {
+    let s = ready(systol.api.Player { track: .Some(tune("t0", 200_000)), playing: true })
+    // Every five seconds, this took 720.
+    assert looks(mut s, 3600, 200_000) < 240
+    let cmds = ui.Cmds.new<Msg>()
+    s = ready(systol.api.Player { track: .Some(tune("t0", 200_000)), playing: true })
+    let _ = looks(mut s, 60, 200_000)
+    assert s.calm_looks == 2
+    update(mut s, .TogglePlay, mut cmds)
+    assert s.calm_looks == 0
+    // Someone moved the song on another device.
+    s = ready(systol.api.Player { track: .Some(tune("a", 200_000)), playing: true })
+    s.now_ms = 6000
+    receive(mut s, .Player { turn: 0, player: .Some(systol.api.Player { track: .Some(tune("a", 200_000)), playing: true, progress_ms: 5_200 }) }, mut cmds)
+    assert s.calm_looks == 1
+    receive(mut s, .Player { turn: 0, player: .Some(systol.api.Player { track: .Some(tune("a", 200_000)), playing: true, progress_ms: 90_000 }) }, mut cmds)
+    assert s.calm_looks == 0
+}
+
+test "a window that comes back in sight looks at once, but not during a break" {
+    let s = ready(playing("a", 0))
+    s.asked_ms = 1000
+    s.calm_looks = 2
+    s.poll_at_ms = 21_000
+    s.hides(true)
+    s.now_ms = 9000
+    s.hides(false)
+    let cmds = ui.Cmds.new<Msg>()
+    s.break_ms = 10_000
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox.is_empty()
+    s.now_ms = 10_000
+    update(mut s, .Tick, mut cmds)
+    assert s.polling
+}
+
+test "the search for a player nobody pairs slows down, and rests while the window is out of sight" {
+    let s = State { account: .In, speaker: .Unpaired, setup: true, poll_at_ms: 90_000_000 }
+    let cmds = ui.Cmds.new<Msg>()
+    let asked: u64 = 0
+    for _i in 0..600 {
+        s.now_ms += 1000
+        update(mut s, .Tick, mut cmds)
+        asked += s.outbox.len()
+        s.outbox = []
+    }
+    // Every two seconds, this took 300.
+    assert asked > 20 && asked < 60
+    s.hides(true)
+    s.now_ms += 60_000
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox.is_empty()
+    s.hides(false)
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox.contains(.Devices)
+}
+
+test "a long break says when it ends, by the clock on the wall" {
+    // 25 December 2026, 11:44:12 in Paris.
+    let s = State { account: .In, now_ms: 1_798_195_452_000, utc_offset: 3600 }
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Failed { fault: .RateLimited { secs: 7616 }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    assert s.notice == "Spotify is limiting Systol. Back at 13:52."
+    s.break_ms = s.now_ms + 13 * 3_600_000
+    assert s.back() == .Some("tomorrow at 00:45")
+    s.break_ms = s.now_ms + 48 * 3_600_000
+    assert s.back() == .Some("in 2 days")
+    s.break_ms = s.now_ms + 59_000
+    assert s.back().is_none()
+}
+
+test "a break while the player starts does not take it for one that nobody paired" {
+    let s = silent()
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Failed { fault: .RateLimited { secs: 100 }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    s.now_ms = s.break_ms + 1000
+    update(mut s, .Tick, mut cmds)
+    assert s.speaker == .Starting && !s.setup
 }

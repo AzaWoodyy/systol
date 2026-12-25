@@ -59,6 +59,8 @@ There is no client secret to copy: the sign-in uses PKCE. The client ID and the 
 
 Spotify ends a sign-in after 180 days. Systol then asks you to connect again. A dashboard app of this kind serves its owner and up to five other people.
 
+Spotify limits how many requests a developer account may send, over all its dashboard apps together, and does not say how many. When it refuses, Systol says when it will be back, sends nothing until then, and carries on by itself. To stay under the limit it asks what is playing every 5 to 20 seconds during a song and every 15 to 60 seconds otherwise. A change made on another device can take that long to show, or shows at once when you come back to the window.
+
 ## Play on this Mac
 
 The sound comes from [Soloist](https://developer.spotify.com/documentation/soloist), Spotify's own player without a window. It needs an Apple Silicon Mac. Systol sets it up after the first sign-in:

@@ -82,6 +82,7 @@ priv fn tail(s: systol.app.State, empty: bool, loading: bool, broken: bool, more
     let look = systol.look.look(s.dark)
     let muted = type_style(mut v, 13.0, systol.look.TEXT, look.muted)
     if loading { if empty || more { v.text("wait", "Loading…", muted) } }
+    else if broken && s.back() is .Some(when) { v.text("limited", "Spotify is limiting Systol. This list comes back by itself $when.", muted) }
     else if broken {
         v.text("lost", if empty { "This list did not load." } else { "The rest did not load." }, muted)
         pill(mut v, look, "again", "Try again", false, if more { .More } else { .Go { source: s.source.clone() } })

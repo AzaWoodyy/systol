@@ -43,7 +43,9 @@ priv struct WireToken { access_token: str, expires_in: u64, refresh_token: Optio
 @derive(std.Json)
 priv struct WireTokenError { error: Option<str> }
 
-pub fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+/// The time of day and not the time since the Mac started: that one stops while the Mac sleeps, and a break of two
+/// hours would then go on for two more after the lid opens.
+pub fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / 1_000_000 }
 
 pub fn Session.new() -> Session { Session {} }
 
