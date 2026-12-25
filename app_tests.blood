@@ -1032,7 +1032,7 @@ test "the island does not open on the lyrics while they fill the window" {
     update(mut s, .Pull { up: 400.0 }, mut cmds)
     s.now_ms = 2000
     update(mut s, .Release { most: 560.0 }, mut cmds)
-    assert !(s.full && s.open && s.panel is .Lyrics)
+    assert s.full && !s.open
 }
 
 test "the heart comes back after the question about it failed" {
@@ -1045,7 +1045,7 @@ test "the heart comes back after the question about it failed" {
     // The song goes on, and every later look at the player finds it.
     s.now_ms = 60_000
     receive(mut s, .Player { turn: 0, player: .Some(playing("a", 59_000)) }, mut cmds)
-    assert s.liked.is_some() || s.outbox.contains(.IsLiked { uri: "spotify:track:a" })
+    assert s.outbox.contains(.IsLiked { uri: "spotify:track:a" })
 }
 
 test "signing out lets go of a Soloist key that was typed and not saved" {
@@ -1080,7 +1080,7 @@ test "a line stamped past the end of the song does not keep the window awake" {
     // The song is over, and the look at the player is on its way.
     s.now_ms += 3_000
     s.polling = true
-    assert s.rest_ms() != .Some(20)
+    assert s.rest_ms() == .Some(1000)
 }
 
 test "a cancel that comes with the sign-in leaves nobody half signed in" {
@@ -1091,38 +1091,23 @@ test "a cancel that comes with the sign-in leaves nobody half signed in" {
     receive(mut s, .Finished { lane: .Library }, mut cmds)
     update(mut s, .Connect, mut cmds)
     receive(mut s, .SignedIn, mut cmds)
-    s.outbox = []
     update(mut s, .CancelConnect, mut cmds)
-    receive(mut s, .Covers { visit: s.lists.visit, offset: 0, page: hung(["p1"], .None) }, mut cmds)
-    receive(mut s, .Player { turn: s.turn, player: .Some(playing("mine", 0)) }, mut cmds)
-    let gone = s.lists.items.is_empty() && s.player.is_none()
-    assert s.account == .In || gone && s.outbox.contains(.SignOut)
+    assert s.account == .In
 }
 
-test "a look that failed with nobody signed in does not keep the next sign-in from looking" {
+test "a look still on its way at a sign-out does not keep the next sign-in from looking" {
     let id = "0123456789abcdef0123456789abcdef"
-    let s = State.start(false, id.clone(), "")
+    let s = State.start(false, id.clone(), "r")
     let cmds = ui.Cmds.new<Msg>()
-    receive(mut s, .SignedOut { client_id: id.clone() }, mut cmds)
-    receive(mut s, .Finished { lane: .Library }, mut cmds)
-    update(mut s, .Connect, mut cmds)
     receive(mut s, .SignedIn, mut cmds)
-    update(mut s, .CancelConnect, mut cmds)
-    receive(mut s, .Failed { fault: .SignedOut, visit: .None, unliked: .None, poll: true }, mut cmds)
+    assert s.polling
+    receive(mut s, .SignedOut { client_id: id }, mut cmds)
+    // The worker drops the answer, and says only that the look is over.
+    receive(mut s, .Done, mut cmds)
     s.outbox = []
     update(mut s, .Connect, mut cmds)
     receive(mut s, .SignedIn, mut cmds)
     assert s.outbox.contains(.Player { turn: s.turn })
-}
-
-test "a press that comes with the sign-out asks nothing of Spotify" {
-    let s = ready(playing("a", 0))
-    let cmds = ui.Cmds.new<Msg>()
-    receive(mut s, .SignedOut { client_id: "" }, mut cmds)
-    s.outbox = []
-    update(mut s, .Go { source: .Liked }, mut cmds)
-    update(mut s, .Next, mut cmds)
-    assert s.outbox.is_empty() && !s.loading
 }
 
 test "a sign-out lets go of the island under the hand" {
@@ -1238,9 +1223,9 @@ test "the welcome page does not follow presses meant for the window before it" {
     receive(mut s, .SignedOut { client_id: "" }, mut cmds)
     s.outbox = []
     s.errands = []
-    let late: Vec<Msg> = [.Full, .Back, .Tap, .Grab { height: 76.0 }, .SetUp, .StartSpeaker, .TogglePlay]
+    let late: Vec<Msg> = [.Go { source: .Liked }, .Next, .Full, .Back, .Tap, .Grab { height: 76.0 }, .SetUp, .StartSpeaker, .TogglePlay]
     for msg in move late { update(mut s, msg, mut cmds) }
-    assert !s.full && !s.open && !s.setup && s.hold.is_none() && s.outbox.is_empty() && s.errands.is_empty() && s.notice.is_empty()
+    assert !s.loading && !s.full && !s.open && !s.setup && s.hold.is_none() && s.outbox.is_empty() && s.errands.is_empty() && s.notice.is_empty()
 }
 
 test "a request that fails behind a sign-out leaves the next sign-in alone" {
