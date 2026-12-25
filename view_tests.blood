@@ -435,3 +435,22 @@ fn full(w: ui.Scene<systol.app.Msg>, list: ui.Id, n: u64, tall: f32) {
     }
     assert seen > 5
 }
+
+test "covers that arrive in sight on a scrolled wall land there" {
+    let s = house()
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    w.input_with(mut s, .Wheel { x: 700.0, y: 300.0, dy: 1_000_000.0 }, systol.view.draw, on)
+    s.look(systol.app.Sight { y: w.eph.scroll_of(systol.view.list_id(s)), w: 1120.0, h: 760.0 })
+    settle(mut w, mut s, mut sh, mut ns)
+    for i in 40..60u64 { s.lists.items.push(systol.api.Collection { id: "$i", uri: "", title: "$i" }) }
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, systol.view.draw)
+    let (near, far) = (stage().child("lists").index(8), stage().child("lists").index(11))
+    let (near_y, far_y) = (top_of(w, near), top_of(w, far))
+    settle(mut w, mut s, mut sh, mut ns)
+    assert near_y < 760.0 && near_y - top_of(w, near) > 5.0
+    assert far_y > 760.0 && far_y == top_of(w, far)
+}
