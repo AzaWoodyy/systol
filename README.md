@@ -55,7 +55,7 @@ You need Spotify Premium, and an app of your own in Spotify's dashboard:
 2. Add the redirect address `http://127.0.0.1:43117/callback`.
 3. Open Systol, paste the app's client ID and choose **Connect to Spotify**.
 
-There is no client secret to copy: the sign-in uses PKCE. The client ID and the refresh token go to the macOS keychain, under `systol`. **Sign out** deletes the token from this Mac. To withdraw access altogether, remove the app on your Spotify account page.
+There is no client secret to copy: the sign-in uses PKCE. The client ID and the refresh token go to the macOS keychain, under `systol`, through Apple's `security` program. That way macOS does not ask for your password after each update of Systol. It also means that another program running under your account could read them there without a question. **Sign out** deletes the token from this Mac. To withdraw access altogether, remove the app on your Spotify account page.
 
 Spotify ends a sign-in after 180 days. Systol then asks you to connect again. A dashboard app of this kind serves its owner and up to five other people.
 
@@ -167,7 +167,8 @@ A release is what `./install.sh` puts in the Applications folder, zipped with `d
 | `fonts/` | OpenMono and Anton, under the SIL Open Font License. They are built into the program. `openmono-kinky-400-no-gap.woff2` is the site's file with its line gap folded into the ascent and descent. All four name Latin as their script in a `meta` table: without one, macOS loads 3 MB of language data to find out |
 | `mac.blood`, `mac.c` | What macOS tells the app: light or dark, window in view or not, full screen or not. Also the fonts, the pipe that wakes the window, moving it by its bar, and the pointer under see-through windows of other apps |
 | `demo.blood` | The invented catalogue and player |
-| `main.blood` | Threads, window, keychain |
+| `keychain.blood` | The saved sign-in |
+| `main.blood` | Threads and window |
 | `install.sh`, `systol.icns` | The app in the Applications folder, and its icon |
 | `bench/`, `docs/` | The benchmark with its results, and the pictures of this page |
 
