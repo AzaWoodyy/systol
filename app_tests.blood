@@ -14,7 +14,6 @@ fn ready(move player: systol.api.Player) -> State {
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .Player { turn: 0, player: .Some(player) }, mut cmds)
     s.outbox = []
-    s.open_jobs = 0
     s
 }
 
@@ -695,7 +694,6 @@ test "the volume follows the hand a few times a second, ends on its last value, 
     receive(mut s, .Player { turn: s.turn, player: .Some(playing("a", 0)) }, mut cmds)
     assert s.volume_now() == .Some(60)
     s.outbox = []
-    s.open_jobs = 0
     s.open_presses = 0
     s.now_ms = 11_000
     update(mut s, .VolumeRested, mut cmds)
@@ -1253,4 +1251,19 @@ test "a song added just before the queue opens is in it after the look" {
     update(mut s, .Show { panel: .Devices }, mut cmds)
     update(mut s, .Show { panel: .Queue }, mut cmds)
     assert s.outbox == [.Devices, .Queue]
+}
+
+test "a second sign-in opens no browser once the first one got its yes" {
+    let id = "0123456789abcdef0123456789abcdef"
+    let s = State.start(false, id.clone(), "")
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .SignedOut { client_id: id }, mut cmds)
+    update(mut s, .Connect, mut cmds)
+    receive(mut s, .OpenBrowser { url: "one" }, mut cmds)
+    assert s.errands.contains(.Browse { url: "one" })
+    update(mut s, .CancelConnect, mut cmds)
+    update(mut s, .Connect, mut cmds)
+    receive(mut s, .SignedIn, mut cmds)
+    receive(mut s, .OpenBrowser { url: "two" }, mut cmds)
+    assert s.account == .In && !s.errands.contains(.Browse { url: "two" })
 }

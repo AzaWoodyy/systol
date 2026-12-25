@@ -199,7 +199,6 @@ priv fn open(session: std.sync.Mutex<systol.session.Session>, replies: std.sync.
 priv fn sign_in(session: std.sync.Mutex<systol.session.Session>, client_id: str, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
     needs { systol.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { systol.session.Fault }
 {
-    session.with { mut s => s.client_id = client_id.clone() }
     let pkce = systol.auth.Pkce.new() catch { _ => fail .Refused { why: "this Mac gave no random bytes" } }
     let listener = systol.auth.open_listener() catch { _ => fail .Refused { why: "no local port is free for the sign-in" } }
     defer std.sys.Net.close_quiet(move listener)
@@ -208,10 +207,11 @@ priv fn sign_in(session: std.sync.Mutex<systol.session.Session>, client_id: str,
     systol.mac.Bell.ring()
     let outcome = systol.auth.await_code(listener, pkce.state) { => jobs.len() > 0 || jobs.is_closed() }
     match outcome {
-        .Code(code) => { session.with { mut s => s.redeem(code, pkce.verifier, systol.auth.redirect_uri(port))? }; .SignedIn }
+        .Code(code) => { session.with { mut s => s.client_id = client_id.clone(); s.redeem(code, pkce.verifier, systol.auth.redirect_uri(port))? }; .SignedIn }
         .Denied(_) => fail .Refused { why: "Spotify did not grant access" }
         .TimedOut => fail .Refused { why: "the sign-in took too long" }
-        .Cancelled => .SignedOut { client_id: client_id.clone() }
+        // Another job waits: the window knows, or an earlier sign-in got its yes meanwhile.
+        .Cancelled => .Done
     }
 }
 

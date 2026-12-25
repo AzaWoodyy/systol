@@ -235,9 +235,7 @@ pub struct State {
     pub unsung: Vec<systol.api.Track> = []
     /// LRCLIB still owes an answer. Songs wait here and not behind it, where a refusal could not reach them.
     pub asking: bool = false
-    /// Jobs sent whose `.Finished` has not come back.
-    pub open_jobs: u64 = 0
-    /// Those of them that change something at Spotify.
+    /// Jobs sent that change something at Spotify, whose `.Finished` has not come back.
     pub open_presses: u64 = 0
     /// Covers that wait for a free loader. See [[State.take_covers]].
     pub covers: Vec<str> = []
@@ -315,7 +313,6 @@ pub fn State.start(demo: bool, client_id: str, refresh: str) -> State {
 pub fn State.ask(mut s: State, move job: systol.worker.Job) {
     if job.lane() is .Presses { s.open_presses += 1 }
     s.outbox.push(job)
-    s.open_jobs += 1
 }
 
 /// When to ask Spotify what plays. Behind a hidden window only the end of a song matters, so that the next one shows at once.
@@ -1205,12 +1202,11 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
             if !s.demo { s.errands.push(.Speaker { order: .Start }) }
         }
         .SignedOut { client_id } => {
-            // A cancelled sign-in answers late. By then another one may be waiting.
-            if s.open_jobs > 1 && s.account is .Waiting { return }
             if !client_id.is_empty() { s.client_id = client_id }
             signed_out(mut s, mut cmds)
         }
-        .OpenBrowser { url } => s.errands.push(.Browse { url })
+        // An earlier sign-in may have got its yes after this one was asked for.
+        .OpenBrowser { url } => if !(s.account is .In) { s.errands.push(.Browse { url }) }
         .Keep { client_id, refresh } => s.errands.push(.Keep { client_id, refresh })
         .Player { turn, player } => {
             s.polling = false
@@ -1258,6 +1254,6 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
         .Done => s.poll_at_ms = s.now_ms + SETTLE_MS
         .Liked { uri, on } => if s.track() is .Some(t) && t.uri == uri { s.liked = .Some(on) }
         .Failed { fault, visit, unliked, poll } => failed(mut s, fault, visit, unliked, poll, mut cmds)
-        .Finished { lane } => { s.open_jobs -= 1; if lane is .Presses { s.open_presses -= 1 } }
+        .Finished { lane } => if lane is .Presses { s.open_presses -= 1 }
     }
 }

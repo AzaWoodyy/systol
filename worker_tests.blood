@@ -310,3 +310,21 @@ test "coming back with a sign-in Spotify has ended says so" {
         std.sync.Channel.release(move replies)
     }
 }
+
+test "a sign-in given up for the next job signs nobody out" {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live } {
+        let jobs = std.sync.Channel.new<Job>(0)
+        let replies = std.sync.Channel.new<Reply>(0)
+        // An earlier one got its yes in the meantime, so the session has its tokens.
+        let session = signed_in()
+        let _ = jobs.send(.SignIn { client_id: "other" })
+        let _ = jobs.send(.Interrupt)
+        std.sync.Channel.close(jobs)
+        run(session, jobs, replies)
+        assert replies.try_recv() is .Ok(.OpenBrowser { .. })
+        assert replies.try_recv() is .Ok(.Done)
+        assert std.sync.Mutex.into_inner(move session).client_id == "id"
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+    }
+}
