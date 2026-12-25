@@ -101,6 +101,8 @@ int32_t systol_add_fonts(void) {
     return taken;
 }
 
+static id shared_app(void) { return ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("NSApplication"), sel_registerName("sharedApplication")); }
+
 static int ends[2] = {-1, -1};
 static atomic_int hidden;
 static int whole;
@@ -161,15 +163,27 @@ static void drop_spare_image(id layer) {
     resize(layer, sel_registerName("setDrawableSize:"), size);
 }
 
+// Notes whether anything of the app's own window can be seen. Returns whether `window` is that one.
+static int look_at(const void *window) {
+    if (!each_surface(((id (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("contentView")), keep_two_images)) return 0;
+    const unsigned long visible = 1ul << 1; // NSWindowOcclusionStateVisible
+    unsigned long state = ((unsigned long (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("occlusionState"));
+    atomic_store(&hidden, !(state & visible));
+    return 1;
+}
+
 static void changed(CFNotificationCenterRef from, void *self, CFNotificationName name, const void *window, CFDictionaryRef info) {
     (void)from; (void)name; (void)info;
-    if (self) {
-        if (!each_surface(((id (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("contentView")), keep_two_images)) return;
-        const unsigned long visible = 1ul << 1; // NSWindowOcclusionStateVisible
-        unsigned long state = ((unsigned long (*)(const void *, SEL))objc_msgSend)(window, sel_registerName("occlusionState"));
-        atomic_store(&hidden, !(state & visible));
-    }
+    if (self && !look_at(window)) return;
     systol_ring();
+}
+
+// macOS says when a window comes into sight or leaves it, but not that it opened behind the others.
+static void opened(CFRunLoopTimerRef timer, void *info) {
+    (void)timer; (void)info;
+    CFArrayRef windows = (CFArrayRef)((id (*)(id, SEL))objc_msgSend)(shared_app(), sel_registerName("windows"));
+    for (CFIndex i = 0; windows && i < CFArrayGetCount(windows); i++) look_at(CFArrayGetValueAtIndex(windows, i));
+    if (atomic_load(&hidden)) systol_ring();
 }
 
 // The empty toolbar is there to make room for the window buttons. A window that fills the screen has
@@ -184,7 +198,6 @@ static void resized(CFNotificationCenterRef from, void *self, CFNotificationName
     if (bar) ((void (*)(id, SEL, BOOL))objc_msgSend)(bar, sel_registerName("setVisible:"), !whole);
 }
 
-static id shared_app(void) { return ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("NSApplication"), sel_registerName("sharedApplication")); }
 
 // Like `from`, but of another type and in one of our windows.
 static id pointer_event(id from, unsigned long type, CGPoint at, long window) {
@@ -234,6 +247,9 @@ void systol_drawn(void) {
     if (!rest) {
         rest = CFRunLoopTimerCreate(NULL, never, never, 0, 0, rested, NULL);
         CFRunLoopAddTimer(CFRunLoopGetMain(), rest, kCFRunLoopCommonModes);
+        CFRunLoopTimerRef once = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + 1.0, 0, 0, 0, opened, NULL);
+        CFRunLoopAddTimer(CFRunLoopGetMain(), once, kCFRunLoopCommonModes);
+        CFRelease(once);
     }
     CFRunLoopTimerSetNextFireDate(rest, CFAbsoluteTimeGetCurrent() + 2.0);
 }
