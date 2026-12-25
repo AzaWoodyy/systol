@@ -4,7 +4,6 @@ namespace systol.auth
 
 /// The port in the redirect URI registered with Spotify. PKCE lets the real one differ.
 pub const PORT: u16 = 43117
-pub const REDIRECT: str = "http://127.0.0.1:43117/callback"
 pub const AUTHORIZE: str = "https://accounts.spotify.com/authorize"
 pub const TOKEN: str = "https://accounts.spotify.com/api/token"
 pub const SCOPES: str = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative user-library-read user-library-modify"

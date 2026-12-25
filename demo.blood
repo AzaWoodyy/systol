@@ -87,7 +87,7 @@ fn Stage.obey(mut g: Stage, c: systol.worker.Command) {
         .Resume => g.player.playing = true
         .Pause => g.player.playing = false
         .Next => g.skip()
-        .Previous | .Seek { ms: 0 } => g.player.progress_ms = 0
+        .Previous => g.player.progress_ms = 0
         .Seek { ms } => g.player.progress_ms = ms
         .Volume { percent } => if g.player.device.take() is .Some(d) { d.volume = .Some(percent); g.player.device = .Some(d) }
         .Shuffle { on } => g.player.shuffle = on

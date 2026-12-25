@@ -17,8 +17,7 @@ pub struct Look {
     pub ground: u32
     /// Buttons, fields and the row under the pointer.
     pub raised: u32
-    pub line: u32
-    /// Field borders and the rule under a closed tab, which need more contrast than a plain line.
+    /// Field borders.
     pub track: u32
     pub ink: u32
     pub muted: u32
@@ -37,11 +36,11 @@ pub const STAMP: u32 = 0xe8324c
 pub const BLACK: u32 = 0x0a0a0a
 
 priv const LIGHT: Look = Look {
-    ground: 0xf6f3ee, raised: 0xebe6de, line: 0xddd7cd, track: 0x8a8378, ink: 0x141210, muted: 0x625d56, red_ink: 0xbd1730, glass: 0xf6f3ee, glass_a: 0.82
+    ground: 0xf6f3ee, raised: 0xebe6de, track: 0x8a8378, ink: 0x141210, muted: 0x625d56, red_ink: 0xbd1730, glass: 0xf6f3ee, glass_a: 0.82
 }
 
 priv const DARK: Look = Look {
-    ground: 0x0a0a0a, raised: 0x181614, line: 0x262626, track: 0x666666, ink: 0xf2f2f2, muted: 0xa2a2a2, red_ink: 0xf4475f, glass: 0x1a1817, glass_a: 0.94
+    ground: 0x0a0a0a, raised: 0x181614, track: 0x666666, ink: 0xf2f2f2, muted: 0xa2a2a2, red_ink: 0xf4475f, glass: 0x1a1817, glass_a: 0.94
 }
 
 pub fn look(dark: bool) -> Look { if dark { DARK } else { LIGHT } }

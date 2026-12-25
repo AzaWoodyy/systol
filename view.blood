@@ -353,7 +353,7 @@ priv fn welcome(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
                     v.text("what", "Browse your Spotify library and control what plays. It plays on this Mac or on any device where Spotify is open. You need a Premium account.", muted)
                     step(mut v, look, "one", "1. Create an app in the Spotify dashboard.")
                     step(mut v, look, "two", "2. Give it this redirect address:")
-                    v.text("uri", systol.auth.REDIRECT, mono)
+                    v.text("uri", systol.auth.redirect_uri(systol.auth.PORT), mono)
                     step(mut v, look, "three", "3. Paste its client ID here.")
                     let field = field_style(mut v, look, s.client_id.is_empty())
                     v.field("client", "Client ID", s.client_id, ui.FieldSpec { h: .Fixed(40.0), style: field }) { move text => .ClientId { text } }

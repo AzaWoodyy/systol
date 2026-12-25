@@ -99,7 +99,7 @@ pub struct Art { pub url: str, pub image: Option<image.Image>, pub gone: bool = 
 
 priv fn garbled() -> systol.session.Fault { .Refused { why: "Spotify sent something unreadable" } }
 
-priv fn encoded(s: str) -> str {
+pub fn encoded(s: str) -> str {
     let out = ""
     std.url.encode_component(mut out, s)
     out

@@ -28,17 +28,11 @@ priv struct WireSheet {
     plain: Option<str>
 }
 
-priv fn encoded(s: str) -> str {
-    let out = ""
-    std.url.encode_component(mut out, s)
-    out
-}
-
 /// What is sent: the title, the first artist, the album and the length, and nothing about the account.
 pub fn address(t: systol.api.Track) -> str {
     // LRCLIB files a song under its first artist.
     let artist: view str = t.artists[0..if t.lead > 0 { t.lead } else { t.artists.len() }]
-    "https://$SITE/api/get?track_name=${encoded(t.title)}&artist_name=${encoded(artist)}&album_name=${encoded(t.album)}&duration=${(t.duration_ms + 500) / 1000}"
+    "https://$SITE/api/get?track_name=${systol.worker.encoded(t.title)}&artist_name=${systol.worker.encoded(artist)}&album_name=${systol.worker.encoded(t.album)}&duration=${(t.duration_ms + 500) / 1000}"
 }
 
 /// `mm:ss.xx` in milliseconds. Some files leave the fraction out or give it three digits.

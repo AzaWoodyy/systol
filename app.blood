@@ -728,7 +728,6 @@ priv fn poll(mut s: State) {
 priv fn command(mut s: State, move c: systol.worker.Command) {
     s.turn += 1
     s.ask(.Do { command: c })
-    s.poll_at_ms = s.now_ms + POLL_IDLE_MS
 }
 
 /// Takes the first `n` songs off the queue, ahead of Spotify's own answer.

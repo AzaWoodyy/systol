@@ -129,8 +129,8 @@ priv fn volume(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let .Some(now) = s.volume_now() else { return }
     let look = systol.look.on_glass(s.dark)
     v.system_symbol("icon", if now == 0 { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, 24.0, 13.0, 0, .Color { color: c(look.muted) })
-    slider(mut v, s, "bar", "Volume", "$now%", now.to_f32() / 100.0, VOLUME_W, 8.0,
-        .Some(.VolumeTo { percent: now.saturating_sub(5) }), .Some(.VolumeTo { percent: std.num.min(now + 5, 100) }),
+    slider(mut v, s, "bar", "Volume", "$now%", now.to_f32() / 100.0, VOLUME_W,
+        .VolumeTo { percent: now.saturating_sub(5) }, .VolumeTo { percent: std.num.min(now + 5, 100) },
         { r => .VolumeTo { percent: (r * 100.0 + 0.5).to_u64() } })
 }
 
@@ -266,7 +266,6 @@ priv fn verses(s: systol.app.State, lines: Vec<systol.lyrics.Line>, timed: bool,
     v.stack("verses", ui.Box { w: .Fill, h: .Fixed(tall) }) { mut v =>
         v.list("lines", ui.Box { w: .Fill, h: .Fill }, ui.ListAt { first, end, anchor: eye, top, sticky: .None, count: n }) { mut v =>
             let y = start
-            let now = s.line()
             for (i, w) in words {
                 let h = verse_tall(w, p)
                 // In steps that keep the number of styles small.

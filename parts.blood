@@ -97,29 +97,26 @@ priv fn symbol(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str,
     }
 }
 
-/// The two buttons that matter most are stamps. `mark` draws what is on them.
-priv fn stamp_button(mut v: ui.View<systol.app.Msg>, key: str, label: str, w: f32, h: f32, move msg: systol.app.Msg, mark: |mut ui.View<systol.app.Msg>| -> ()) {
-    // Lighter, not darker: the black words on it must stay readable.
-    let shade = c(0xffffff)
-    let hit = v.style(ui.Style {
-        font: ui.Font.sized(0.0, 0), corners: .Sharp, focus_for: v.scope_id().child(key).child("press").child("hit")
-        bg: .Some(ui.Color.clear()), hover_bg: .Some(shade.with_alpha(0.16)), pressed_bg: .Some(shade.with_alpha(0.3))
-    })
-    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-        v.canvas_static("ink", ui.Size { w, h }) { mut k => torn(mut k, w, 0.0, h, 2.6, 5, systol.look.STAMP) }
-        v.row("press", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, 2.0) }) { mut v => v.button_box("hit", label, .Fill, .Fill, hit, move msg) }
-        v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.decorative()
-            mark(mut v)
-        }
-    }
-}
-
+/// A button with words on it. A `strong` one is a stamp.
 priv fn pill(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, label: str, strong: bool, move msg: systol.app.Msg) {
     if strong {
         let ink = type_style(mut v, 13.0, systol.look.BOLD, systol.look.BLACK)
         let w = std.f32.ceil(v.measure_text(label, ui.Font.sized(13.0, systol.look.BOLD))) + 32.0
-        stamp_button(mut v, key, label, w, 34.0, move msg) { mut v => v.text("t", label, ink) }
+        let h: f32 = 34.0
+        // Lighter, not darker: the black words on it must stay readable.
+        let shade = c(0xffffff)
+        let hit = v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0), corners: .Sharp, focus_for: v.scope_id().child(key).child("press").child("hit")
+            bg: .Some(ui.Color.clear()), hover_bg: .Some(shade.with_alpha(0.16)), pressed_bg: .Some(shade.with_alpha(0.3))
+        })
+        v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            v.canvas_static("ink", ui.Size { w, h }) { mut k => torn(mut k, w, 0.0, h, 2.6, 5, systol.look.STAMP) }
+            v.row("press", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, 2.0) }) { mut v => v.button_box("hit", label, .Fill, .Fill, hit, move msg) }
+            v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.decorative()
+                v.text("t", label, ink)
+            }
+        }
         return
     }
     let st = v.style(ui.Style {
@@ -168,8 +165,9 @@ priv fn para(mut v: ui.View<systol.app.Msg>, key: str, text: str, width: f32, si
     }
 }
 
-/// A slider that fills a hatched bar `tall` points high with red ink. `pick` gets 0.0 to 1.0.
-priv fn slider(mut v: ui.View<systol.app.Msg>, s: systol.app.State, key: str, label: str, value: str, ratio: f32, width: f32, tall: f32, back: Option<systol.app.Msg>, ahead: Option<systol.app.Msg>, pick: f32 -> systol.app.Msg) {
+/// A slider that fills a hatched bar with red ink. `pick` gets 0.0 to 1.0.
+priv fn slider(mut v: ui.View<systol.app.Msg>, s: systol.app.State, key: str, label: str, value: str, ratio: f32, width: f32, move back: systol.app.Msg, move ahead: systol.app.Msg, pick: f32 -> systol.app.Msg) {
+    let tall: f32 = 8.0
     let r = ui.clamp01(ratio)
     let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), focus_for: inside(v, key) })
     v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(20.0) }) { mut v =>
@@ -178,8 +176,8 @@ priv fn slider(mut v: ui.View<systol.app.Msg>, s: systol.app.State, key: str, la
         v.on_drag({ ev =>
             if ev.kind is .Cancel || !(ev.rect.w > 0.0) { Option<systol.app.Msg>.None } else { Option.Some(pick(ui.clamp01((ev.x - ev.rect.x) / ev.rect.w))) }
         })
-        if back is .Some(m) { v.on_key(.Left, ui.Mods {}, m.clone()) }
-        if ahead is .Some(m) { v.on_key(.Right, ui.Mods {}, m.clone()) }
+        v.on_key(.Left, ui.Mods {}, move back)
+        v.on_key(.Right, ui.Mods {}, move ahead)
         v.stack("paint", ui.Box { w: .Fixed(width), h: .Fixed(20.0), pad: ui.Insets.xy(0.0, (20.0 - tall) / 2.0) }) { mut v =>
             v.decorative()
             texture(mut v, s, "hatch", systol.ink.HATCH, width, tall)
@@ -209,4 +207,3 @@ priv fn side_link(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: s
     })
     v.button_styled(key, label, st, move msg)
 }
-
