@@ -14,7 +14,9 @@
 
 extern id MTLCreateSystemDefaultDevice(void);
 extern const CFStringRef MPMediaItemPropertyTitle, MPMediaItemPropertyArtist, MPMediaItemPropertyPlaybackDuration,
-    MPNowPlayingInfoPropertyElapsedPlaybackTime, MPNowPlayingInfoPropertyPlaybackRate;
+    MPNowPlayingInfoPropertyElapsedPlaybackTime, MPNowPlayingInfoPropertyPlaybackRate, MPMediaItemPropertyArtwork;
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *pool);
 
 static const uint8_t font_wordmark[] = {
 #embed "fonts/anton.woff2"
@@ -263,25 +265,31 @@ void systol_turned(void) {
 
 static int keys[2] = {-1, -1};
 
-int32_t systol_pressed(void) {
-    char key;
-    return read(keys[0], &key, 1) == 1 ? key : 0;
+int64_t systol_pressed(void) {
+    int64_t key;
+    return read(keys[0], &key, sizeof key) == sizeof key ? key : 0;
+}
+
+static long press(int64_t key) {
+    if (write(keys[1], &key, sizeof key) != sizeof key) return 200; // MPRemoteCommandHandlerStatusCommandFailed
+    systol_ring();
+    return 0;
 }
 
 // macOS may call on any thread, so a key travels through a pipe of its own.
 static void listen_to_keys(void) {
     if (pipe(keys)) return;
     for (int i = 0; i < 2; i++) { fcntl(keys[i], F_SETFL, O_NONBLOCK); fcntl(keys[i], F_SETFD, FD_CLOEXEC); }
-    const char *const names[] = {"playCommand", "pauseCommand", "togglePlayPauseCommand", "nextTrackCommand", "previousTrackCommand"};
+    const char *const names[] = {"playCommand", "pauseCommand", "togglePlayPauseCommand", "nextTrackCommand", "previousTrackCommand", "changePlaybackPositionCommand"};
     id center = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("MPRemoteCommandCenter"), sel_registerName("sharedCommandCenter"));
     for (size_t i = 0; center && i < sizeof names / sizeof *names; i++) {
-        char key = (char)(i + 1);
+        int64_t key = (int64_t)i + 1;
         id command = ((id (*)(id, SEL))objc_msgSend)(center, sel_registerName(names[i]));
         ((id (*)(id, SEL, long (^)(id)))objc_msgSend)(command, sel_registerName("addTargetWithHandler:"), ^long(id event) {
-            (void)event;
-            if (write(keys[1], &key, 1) != 1) return 200; // MPRemoteCommandHandlerStatusCommandFailed
-            systol_ring();
-            return 0;
+            if (key != 6) return press(key);
+            // Above the three bits of the key goes the place in the song.
+            double at = ((double (*)(id, SEL))objc_msgSend)(event, sel_registerName("positionTime"));
+            return press((int64_t)(at > 0 ? at * 1000 : 0) << 3 | key);
         });
     }
 }
@@ -296,9 +304,36 @@ static CFStringRef text_of(const uint8_t *bytes, size_t len) { return CFStringCr
 
 static CFNumberRef seconds(uint64_t ms) { return CFNumberCreate(NULL, kCFNumberDoubleType, &(double){(double)ms / 1000}); }
 
+static id cover;
+
+void systol_paint(const uint8_t *pixels, size_t len, uint32_t w, uint32_t h) {
+    if (!w || !h || len < (size_t)w * h * 4) return;
+    void *pool = objc_autoreleasePoolPush();
+    CFDataRef data = CFDataCreate(NULL, pixels, (CFIndex)len);
+    CGDataProviderRef from = CGDataProviderCreateWithCFData(data);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef drawn = CGImageCreate(w, h, 8, 32, (size_t)w * 4, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast, from, NULL, 0, kCGRenderingIntentDefault);
+    CGSize size = {w, h};
+    id image = ((id (*)(id, SEL, CGImageRef, CGSize))objc_msgSend)(class_createInstance(objc_getClass("NSImage"), 0), sel_registerName("initWithCGImage:size:"), drawn, size);
+    id made = ((id (*)(id, SEL, CGSize, id (^)(CGSize)))objc_msgSend)(class_createInstance(objc_getClass("MPMediaItemArtwork"), 0),
+        sel_registerName("initWithBoundsSize:requestHandler:"), size, ^id(CGSize wanted) { (void)wanted; return image; });
+    // macOS may ask for the picture later, on any thread. A block in C does not keep what it names, so the artwork does.
+    static const char key;
+    objc_setAssociatedObject(made, &key, image, OBJC_ASSOCIATION_RETAIN);
+    CFRelease(image);
+    if (cover) CFRelease(cover);
+    cover = made;
+    CGImageRelease(drawn);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(from);
+    CFRelease(data);
+    objc_autoreleasePoolPop(pool);
+}
+
 // The sound comes from another program or another device, so macOS cannot find out by itself that music plays here.
 // It sends the media keys to the app that last said so.
-void systol_shows(const uint8_t *title, size_t title_len, const uint8_t *artists, size_t artists_len, uint64_t duration_ms, uint64_t at_ms, int32_t playing) {
+void systol_shows(const uint8_t *title, size_t title_len, const uint8_t *artists, size_t artists_len, uint64_t duration_ms, uint64_t at_ms, int32_t playing, int32_t face) {
+    void *pool = objc_autoreleasePoolPush();
     if (keys[0] < 0) listen_to_keys();
     id center = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("MPNowPlayingInfoCenter"), sel_registerName("defaultCenter"));
     CFMutableDictionaryRef song = title_len ? CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
@@ -308,11 +343,13 @@ void systol_shows(const uint8_t *title, size_t title_len, const uint8_t *artists
         put(song, MPMediaItemPropertyPlaybackDuration, seconds(duration_ms));
         put(song, MPNowPlayingInfoPropertyElapsedPlaybackTime, seconds(at_ms));
         put(song, MPNowPlayingInfoPropertyPlaybackRate, seconds(playing ? 1000 : 0));
+        if (face && cover) CFDictionarySetValue(song, MPMediaItemPropertyArtwork, cover);
     }
     ((void (*)(id, SEL, CFDictionaryRef))objc_msgSend)(center, sel_registerName("setNowPlayingInfo:"), song);
     if (song) CFRelease(song);
     // MPNowPlayingPlaybackStatePlaying, Paused and Stopped
     ((void (*)(id, SEL, unsigned long))objc_msgSend)(center, sel_registerName("setPlaybackState:"), !song ? 3 : playing ? 1 : 2);
+    objc_autoreleasePoolPop(pool);
 }
 
 static BOOL no(id self, SEL name) { (void)self; (void)name; return 0; }

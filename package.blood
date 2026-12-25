@@ -13,7 +13,7 @@ Package {
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     ffi: Ffi {
-        symbols: ["systol_warm_up", "systol_add_fonts", "systol_is_dark", "systol_is_hidden", "systol_is_whole", "systol_watch", "systol_ring", "systol_woken", "systol_drag_window", "systol_turned", "systol_is_calm", "systol_shows", "systol_pressed"]
+        symbols: ["systol_warm_up", "systol_add_fonts", "systol_is_dark", "systol_is_hidden", "systol_is_whole", "systol_watch", "systol_ring", "systol_woken", "systol_drag_window", "systol_turned", "systol_is_calm", "systol_shows", "systol_paint", "systol_pressed"]
         macos: Link { c_sources: ["mac.c"], c_flags: ["-std=c23", "-Wall", "-Wextra"], frameworks: ["CoreFoundation", "CoreGraphics", "CoreText", "MediaPlayer", "Metal"] }
     }
     grants: [

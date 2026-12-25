@@ -132,6 +132,8 @@ pub fn main() -> u8 {
         let replies = std.sync.Channel.new<worker.Reply>(0)
         let wanted = std.sync.Channel.new<str>(0)
         let ready = std.sync.Channel.new<worker.Art>(0)
+        let faces = std.sync.Channel.new<str>(0)
+        let painted = std.sync.Channel.new<worker.Art>(0)
         let home = std.os.env("HOME") ?? ""
         let orders = std.sync.Channel.new<speaker.Order>(0)
         let unsung = std.sync.Channel.new<api.Track>(0)
@@ -149,6 +151,7 @@ pub fn main() -> u8 {
             let art_four = fork { serve_art(o.demo, wanted, ready) }
             let art_five = fork { serve_art(o.demo, wanted, ready) }
             let art_six = fork { serve_art(o.demo, wanted, ready) }
+            let face = fork { serve_art(o.demo, faces, painted) }
             let words = fork { serve_lyrics(o.demo, unsung, replies) }
             let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
             if mac.MacSys.add_fonts() < look.FONTS.len().to_i32() { std.sys.Stdio.eprintln("systol: macOS refused one of the app's fonts") }
@@ -208,7 +211,9 @@ pub fn main() -> u8 {
                     })
                 if !going { break }
                 mac.MacSys.turned()
-                if s.shown() is .Some(t) { mac.MacSys.shows(std.bytes.of_str(t.title), std.bytes.of_str(t.artists), t.duration_ms, t.at_ms, if t.playing { 1 } else { 0 }) }
+                while painted.try_recv() is .Ok(art) { if art.url == s.told.art && art.image is .Some(im) { mac.MacSys.paint(im.pixels, im.w, im.h); s.faced = art.url.clone() } }
+                if s.shown() is .Some(t) { mac.MacSys.shows(std.bytes.of_str(t.title), std.bytes.of_str(t.artists), t.duration_ms, t.at_ms, if t.playing { 1 } else { 0 }, if t.face { 1 } else { 0 }) }
+                for url in std.mem.take(mut s.faces) { let _ = faces.send(url.clone()) }
                 if s.can_load_ahead() && nears_end(s, mut r) { s.load_ahead(); r.invalidate(ui.app.MAIN) }
                 if !r.is_open(ui.app.MAIN) { code = 2; break }
                 if o.shot is .Some(path) && systol.session.now_ms() > opened_ms + 3000 {
@@ -227,6 +232,7 @@ pub fn main() -> u8 {
             for errand in std.mem.take(mut s.errands) { if errand is .Speaker { .. } || errand is .AllowLyrics { .. } || errand is .Keep { .. } { run_errand(errand, o.demo, home, orders) } }
             std.sync.Channel.close(orders)
             std.sync.Channel.close(wanted)
+            std.sync.Channel.close(faces)
             std.sync.Channel.close(unsung)
             let until = systol.session.now_ms() + LEAVE_MS
             while s.open_presses > 0 {
@@ -250,6 +256,7 @@ pub fn main() -> u8 {
             art_four.join_ok()
             art_five.join_ok()
             art_six.join_ok()
+            face.join_ok()
             words.join_ok()
             // A token renewed during the last job replaces the saved one, which no longer works.
             while replies.try_recv() is .Ok(reply) {
@@ -265,6 +272,8 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move replies)
         std.sync.Channel.release(move wanted)
         std.sync.Channel.release(move ready)
+        std.sync.Channel.release(move faces)
+        std.sync.Channel.release(move painted)
         std.sync.Channel.release(move unsung)
         code
     }

@@ -126,7 +126,7 @@ pub struct Hold { pub from: f32, pub up: f32 = 0.0, pub at_ms: u64, pub speed: f
 
 /// What macOS shows of the song. An empty title stands for nothing.
 @derive(Eq, Show)
-pub struct Shown { pub title: str = "", pub artists: str = "", pub duration_ms: u64 = 0, pub at_ms: u64 = 0, pub playing: bool = false }
+pub struct Shown { pub title: str = "", pub artists: str = "", pub duration_ms: u64 = 0, pub at_ms: u64 = 0, pub playing: bool = false, pub art: str = "", pub face: bool = false }
 
 /// The words of the song that plays.
 @derive(Eq, Show)
@@ -237,6 +237,10 @@ pub struct State {
     /// What macOS was last told, and when.
     pub told: Shown = Shown {}
     pub told_ms: u64 = 0
+    /// Covers to load for macOS. The window hands its own to the graphics processor and keeps no pixels.
+    pub faces: Vec<str> = []
+    /// The cover macOS has.
+    pub faced: str = ""
 
     pub notice: str = ""
     pub notice_turn: u64 = 0
@@ -834,25 +838,28 @@ priv fn Msg.commands(m: Msg) -> bool {
     }
 }
 
-/// What a media key asks for. macOS counts them from 1: play, pause, one for both, next, previous.
-pub fn key(s: State, n: i32) -> Option<Msg> {
-    match n {
+/// What a media key or Control Center asks for. The lowest three bits count from 1: play, pause, one for both,
+/// next, previous, and a place in the song, whose milliseconds are in the bits above.
+pub fn key(s: State, n: i64) -> Option<Msg> {
+    match n & 7 {
         1 => if s.playing() { .None } else { .Some(.TogglePlay) }
         2 => if s.playing() { .Some(.TogglePlay) } else { .None }
         3 => .Some(.TogglePlay)
         4 => .Some(.Next)
         5 => .Some(.Previous)
+        6 => .Some(.SeekTo { ms: (n >> 3).to_u64() })
         _ => .None
     }
 }
 
 /// What macOS should show now, when that differs from what it was last told. It moves the time on by itself.
 pub fn State.shown(mut s: State) -> Option<Shown> {
-    let now = if s.track() is .Some(t) { Shown { title: t.title, artists: t.artists, duration_ms: t.duration_ms, at_ms: s.progress(), playing: s.playing() } } else { Shown {} }
+    let now = if s.track() is .Some(t) { Shown { title: t.title, artists: t.artists, duration_ms: t.duration_ms, at_ms: s.progress(), playing: s.playing(), face: !t.art_large.is_empty() && s.faced == t.art_large, art: t.art_large } } else { Shown {} }
     let was = s.told
-    let due = was.at_ms + if was.playing { s.now_ms.saturating_sub(s.told_ms) } else { 0 }
+    let due = std.num.min(was.at_ms + if was.playing { s.now_ms.saturating_sub(s.told_ms) } else { 0 }, was.duration_ms)
     let off = if due > now.at_ms { due - now.at_ms } else { now.at_ms - due }
-    if now.title == was.title && now.artists == was.artists && now.duration_ms == was.duration_ms && now.playing == was.playing && off < DRIFT_MS { return .None }
+    if now.title == was.title && now.artists == was.artists && now.duration_ms == was.duration_ms && now.playing == was.playing && now.art == was.art && now.face == was.face && off < DRIFT_MS { return .None }
+    if now.art != was.art && !now.art.is_empty() && !now.face { s.faces.push(now.art.clone()) }
     s.told = now.clone()
     s.told_ms = s.now_ms
     .Some(now)

@@ -78,7 +78,7 @@ Lyrics are off until you turn them on. Spotify hands out none to other apps, so 
 
 | Keys | Action |
 |---|---|
-| Media keys ⏮ ⏯ ⏭ | Previous song, play or pause, next song. They also work while another app is in front |
+| Media keys ⏮ ⏯ ⏭ | Previous song, play or pause, next song. They also work while another app is in front. Control Center shows the song with its cover, and moves to another place in it |
 | ⌘P | Play or pause |
 | ⌘[ and ⌘] | Previous and next song |
 | ⌘L | Like or unlike the song |
