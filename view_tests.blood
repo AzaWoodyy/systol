@@ -454,3 +454,37 @@ test "covers that arrive in sight on a scrolled wall land there" {
     assert near_y < 760.0 && near_y - top_of(w, near) > 5.0
     assert far_y > 760.0 && far_y == top_of(w, far)
 }
+
+/// What a screen reader says of the control `at`, or nothing where it finds none.
+struct Voice { at: ui.Id, says: Option<str> = .None }
+
+impl ui.engine.Backend for Voice {
+    fn present(mut l: Voice, decl: ui.engine.Decl, shown: ui.engine.Shown, out: ui.engine.Projected, kind: ui.engine.FrameKind) {}
+    fn projects_paint() -> bool { true }
+    fn fullscreen(mut l: Voice) {}
+    fn access(mut l: Voice, a: ui.engine.Access) { l.says = if a.node(l.at).is_some() { .Some(a.speak(l.at)) } else { .None } }
+}
+
+test "a screen reader finds the island's own press only while it opens the lyrics" {
+    let s = house()
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    let isle = ui.key("root").child("over").child("isle")
+    let voice = Voice { at: isle.child("grip") }
+    let _ = w.step_with(s, mut voice, ui.OutlineText {}, systol.view.draw)
+    assert (voice.says.clone() ?? "").contains("Open the lyrics")
+    press(mut w, mut s, voice.at, 0.45)
+    let _ = w.step_with(s, mut voice, ui.OutlineText {}, systol.view.draw)
+    assert s.open && voice.says.is_none()
+    // The hand still pulls it down.
+    settle(mut w, mut s, mut sh, mut ns)
+    let y = top_of(w, isle) + 8.0
+    w.input_with(mut s, .Down { x: 480.0, y }, systol.view.draw, on)
+    s.now_ms += 40
+    w.input_with(mut s, .Move { x: 480.0, y: y + 440.0 }, systol.view.draw, on)
+    w.input_with(mut s, .Up { x: 480.0, y: y + 440.0 }, systol.view.draw, on)
+    assert !s.open
+    let _ = w.step_with(s, mut voice, ui.OutlineText {}, systol.view.draw)
+    assert (voice.says.clone() ?? "").contains("Open the lyrics")
+}
