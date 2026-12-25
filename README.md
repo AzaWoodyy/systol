@@ -32,7 +32,7 @@ Then [connect your account](#connect-your-account), or build Systol yourself.
 
 ## Build it yourself
 
-You need [Blood](https://github.com/anomalyco/blood). Systol is built with **Blood 0.0.22**, which `package.blood` pins: a newer Blood downloads that version by itself.
+You need [Blood](https://github.com/anomalyco/blood). Systol is built with **Blood 0.0.23**, which `package.blood` pins. A newer Blood may refuse that version as too old. If it does, run `blood toolchain install 0.0.23`, then `export BLOOD_TOOLCHAIN=0.0.23`.
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
