@@ -1348,6 +1348,10 @@ test "a long break says when it ends, by the clock on the wall" {
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .Failed { fault: .RateLimited { secs: 7616 }, visit: .None, unliked: .None, poll: false }, mut cmds)
     assert s.notice == "Spotify is limiting Systol. Back at 13:52."
+    // A look at the player that nobody asked for says it too.
+    s = State { account: .In, now_ms: s.now_ms, utc_offset: 3600 }
+    receive(mut s, .Failed { fault: .RateLimited { secs: 7616 }, visit: .None, unliked: .None, poll: true }, mut cmds)
+    assert s.notice == "Spotify is limiting Systol. Back at 13:52."
     s.break_ms = s.now_ms + 13 * 3_600_000
     assert s.back() == .Some("tomorrow at 00:45")
     s.break_ms = s.now_ms + 48 * 3_600_000

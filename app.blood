@@ -1114,8 +1114,8 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
         }
     }
     if s.account is .Waiting { s.account = .Out }
-    // Nobody pressed anything.
-    if poll && s.misses != MISSES && !(fault is .SignedOut) { return }
+    // Nobody pressed anything. A long break still needs a word: the window stands still until it is over.
+    if poll && s.misses != MISSES && !(fault is .SignedOut) && s.back().is_none() { return }
     let text = explain(s, fault)
     say(mut s, text, mut cmds)
 }
