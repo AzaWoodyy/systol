@@ -257,3 +257,19 @@ test "coming back fetches the token before any list asks for it" {
         std.sync.Channel.release(move replies)
     }
 }
+
+test "answers still on their way when Spotify ends the sign-in are dropped" {
+    let session = signed_in()
+    let replies = std.sync.Channel.new<Reply>(0)
+    post(session, 0, .Player, .Failed { fault: .SignedOut, visit: .None, unliked: .None, poll: true }, replies)
+    post(session, 0, .Library, .Queue { tracks: [] }, replies)
+    // The next sign-in counts from here.
+    post(session, 1, .Library, .SignedIn, replies)
+    let told: Vec<str> = []
+    while replies.try_recv() is .Ok(reply) {
+        told.push(match reply { .Failed { .. } => "failed", .Done => "done", .SignedIn => "signed in", .Finished { .. } => "finished", _ => "other" })
+    }
+    assert told == ["failed", "finished", "done", "finished", "signed in", "finished"]
+    std.sync.Channel.release(move replies)
+    let _ = std.sync.Mutex.into_inner(move session)
+}

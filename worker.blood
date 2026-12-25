@@ -270,8 +270,10 @@ priv fn answer(session: std.sync.Mutex<systol.session.Session>, job: Job, jobs: 
 priv fn post(session: std.sync.Mutex<systol.session.Session>, ends: u64, lane: Lane, move reply: Reply, replies: std.sync.Channel<Reply>) {
     session.with { mut s =>
         let _ = keep(mut s, replies)
-        // What was asked for before a sign-out must not fill the window after it.
-        let _ = replies.send(if s.ends == ends || reply is .SignedOut { .. } { reply } else { .Done })
+        // What was asked for before a sign-out, also one that Spotify forced, must not fill the window after it.
+        let was = s.ends
+        if was == ends && reply is .Failed { fault: .SignedOut, .. } { s.ends += 1 }
+        let _ = replies.send(if was == ends || reply is .SignedOut { .. } { reply } else { .Done })
         let _ = replies.send(.Finished { lane })
     }
 }
