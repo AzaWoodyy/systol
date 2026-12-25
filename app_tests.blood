@@ -388,6 +388,103 @@ test "covers out of reach are let go, those of the walls last, and those still l
     assert s.drop_covers(COVERS_WEIGH) == [ui.ImageId { raw: 1 }] && s.weight == 0
 }
 
+/// No cover of `batch` gets an image: its loader failed, or the toolkit had no slot left for its pixels.
+fn lose(mut s: State, batch: Vec<str>) { for url in batch { s.hang(url, ui.ImageId.none(), 360_000) } }
+
+test "after a long list with blank covers, going from tab to tab loads nothing again" {
+    let s = walled(200)
+    for i in 0..200u64 { s.albums.items.push(systol.api.Collection { id: "$i", uri: "", title: "$i", art: "a$i" }) }
+    s.look(Sight { y: 0.0, w: 1121.0, h: 760.0 })
+    let raw: u32 = 0
+    let cmds = ui.Cmds.new<Msg>()
+    load(mut s, mut raw, 360_000)
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    load(mut s, mut raw, 360_000)
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    for i in 0..600u64 { s.tracks.push(tune("s$i")) }
+    for step in 0..60u64 {
+        s.look(Sight { y: step.to_f32() * 540.0, w: 1121.0, h: 760.0 })
+        let blank = s.take_covers()
+        lose(mut s, blank)
+        load(mut s, mut raw, 16_384)
+        let _ = s.drop_covers(COVERS_WEIGH)
+        assert s.weights.len() <= COVERS_MOST
+    }
+    assert s.lost.len() > 100
+    for _ in 0..3u64 {
+        for wall in [systol.worker.Source.Playlists, systol.worker.Source.Albums] {
+            update(mut s, .Go { source: wall.clone() }, mut cmds)
+            s.look(Sight { y: 0.0, w: 1121.0, h: 760.0 })
+            assert s.take_covers().is_empty() && s.drop_covers(COVERS_WEIGH).is_empty()
+        }
+    }
+    assert !s.cover("w0").is_none() && !s.cover("a0").is_none()
+}
+
+test "a cover that failed is asked for again later, ever more rarely, and not without end" {
+    let s = walled(1)
+    s.look(Sight { y: 0.0, w: 1121.0, h: 760.0 })
+    let first = s.take_covers()
+    assert first == ["w0"]
+    lose(mut s, first)
+    assert s.take_covers().is_empty() && s.weight == 0
+    let asked: Vec<u64> = []
+    for _ in 0..4000u64 {
+        s.now_ms += 1000
+        let batch = s.take_covers()
+        if !batch.is_empty() { asked.push(s.now_ms / 1000) }
+        lose(mut s, batch)
+    }
+    assert asked == [6, 21, 66, 201]
+    // Opening the list again starts over, and a cover that comes back stays.
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Playlists }, mut cmds)
+    assert s.take_covers() == ["w0"]
+    s.hang("w0", ui.ImageId { raw: 5 }, 1)
+    s.now_ms += 1_000_000
+    assert s.take_covers().is_empty() && s.cover("w0") == ui.ImageId { raw: 5 }
+}
+
+test "a cover that is gone is not asked for again until a list is opened" {
+    let s = walled(1)
+    s.look(Sight { y: 0.0, w: 1121.0, h: 760.0 })
+    for url in s.take_covers() { s.hang(url, ui.ImageId.none(), 0, true) }
+    s.now_ms += 1_000_000
+    assert s.take_covers().is_empty()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Playlists }, mut cmds)
+    assert s.take_covers() == ["w0"]
+}
+
+test "covers that failed wait for the end of a break, two at a time, behind those never asked for" {
+    let s = walled(20)
+    // Nothing plays and Spotify is not asked, so only a cover can wake the window.
+    s.player = .None
+    s.polling = true
+    s.look(Sight { y: 0.0, w: 1121.0, h: 760.0 })
+    loop {
+        let batch = s.take_covers()
+        if batch.is_empty() { break }
+        lose(mut s, batch)
+    }
+    assert s.rest_ms() == .Some(5_000)
+    s.break_ms = 60_000
+    s.now_ms = 50_000
+    assert s.take_covers().is_empty() && s.rest_ms() == .Some(10_000)
+    s.hidden = true
+    assert s.rest_ms().is_none()
+    s.hidden = false
+    s.now_ms = 61_000
+    s.lists.items.push(systol.api.Collection { id: "new", uri: "", title: "new", art: "new" })
+    s.look(Sight { y: 1.0, w: 1121.0, h: 760.0 })
+    let batch = s.take_covers()
+    assert batch.len() == 3 && batch[0] == "new"
+    // Until one of the two is back, nothing wakes the window for the others.
+    assert s.take_covers().is_empty() && s.rest_ms().is_none()
+    s.hang(batch[1], ui.ImageId { raw: 5 }, 1)
+    assert s.take_covers().len() == 1
+}
+
 test "client ids and links are checked before they are used" {
     assert valid_client_id("0123456789abcdef0123456789abcdef") && !valid_client_id("0123") && !valid_client_id("0123456789abcdef 123456789abcdef")
     assert web_link("spotify:track:x") == .Some("https://open.spotify.com/track/x") && web_link("spotify:local:a:b:c") == .None

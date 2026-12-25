@@ -143,7 +143,7 @@ pub fn main() -> u8 {
                 while ready.try_recv() is .Ok(art) {
                     let id = ui.ImageId.none()
                     if art.image is .Some(im) { let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(im.pixels, im.w.to_u64(), im.h.to_u64()) } }
-                    s.hang(art.url, id, if art.image is .Some(im) { im.pixels.len() } else { 0 })
+                    s.hang(art.url, id, if art.image is .Some(im) { im.pixels.len() } else { 0 }, art.gone)
                     r.invalidate(ui.app.MAIN)
                 }
                 if sight(mut r, systol.view.list_id(s)) is .Some(seen) { s.look(seen) }

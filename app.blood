@@ -127,6 +127,10 @@ pub enum Words { Unasked, Loading, Here { sheet: systol.lyrics.Sheet } }
 @derive(Copy, Eq, Show)
 pub struct Sight { pub y: f32 = 0.0, pub w: f32 = 1120.0, pub h: f32 = 760.0 }
 
+/// A cover that failed `tries` times. `at_ms` is when to try again, or `.None` once it was given up.
+@derive(Copy)
+pub struct Lost { pub tries: u64 = 0, pub at_ms: Option<u64> = .None }
+
 pub struct State {
     pub account: Account = .Checking
     pub demo: bool = false
@@ -221,6 +225,10 @@ pub struct State {
     /// The bytes of each cover in `art` that has pixels, and of all of them. The app's own ink is not counted.
     pub weights: Map<str, u64> = Map.new()
     pub weight: u64 = 0
+    /// Covers that failed. They stay blank in `art` until another try works.
+    pub lost: Map<str, Lost> = Map.new()
+    /// Those of `lost` a loader is trying again.
+    pub trying: Set<str> = Set.new()
     /// Something changed since [[State.drop_covers]] last looked.
     pub crowded: bool = false
     pub sight: Sight = Sight {}
@@ -257,10 +265,15 @@ priv const AHEAD_LIKED: u64 = AHEAD_ALBUMS + 1
 priv const VOLUME_REST_MS: i64 = 200
 /// Two for each loader. More would only pile up decoded, faster than the window takes them.
 pub const COVERS_AT_ONCE: u64 = 12
-/// What the covers may weigh together, unless those near the screen alone weigh more: some 65 of them.
-pub const COVERS_WEIGH: u64 = 24 * 1024 * 1024
+/// What the covers may weigh together, unless those near the screen alone weigh more. Both walls fit, as a
+/// window of the first size loads them, with the rows of a long list: going from tab to tab loads nothing again.
+pub const COVERS_WEIGH: u64 = 32 * 1024 * 1024
 /// The toolkit holds 256 images. Past that a cover stays blank, so some room is left for those on their way.
 priv const COVERS_MOST: u64 = 200
+/// How long a cover waits after each failure. After the last one it waits for a list to be opened.
+priv const TRY_AGAIN_MS: [u64; 4] = [5_000, 15_000, 45_000, 135_000]
+/// Covers that failed may keep this many loaders busy, so the others stay free for the rest.
+priv const TRYING_AT_ONCE: u64 = 2
 /// Covers of the open list that count as near at most, so that the queue and the song that plays find room.
 priv const NEAR_MOST: u64 = 160
 priv const PICK_FIRST: str = "Pick a song to start."
@@ -299,6 +312,7 @@ pub fn State.rest_ms(s: State) -> Option<u64> {
     // The clock and the groove move once a second.
     if s.playing() && !s.hidden { at = .Some(std.num.min(at ?? s.now_ms + 1000, s.now_ms + 1000)) }
     if !s.hidden && s.next_line_ms() is .Some(ms) { at = .Some(std.num.min(at ?? ms, ms)) }
+    if s.again_ms() is .Some(ms) { at = .Some(std.num.min(at ?? ms, ms)) }
     if at is .Some(ms) { .Some(std.num.max(ms.saturating_sub(s.now_ms), 20)) } else { .None }
 }
 
@@ -422,7 +436,19 @@ pub fn State.look(mut s: State, sight: Sight) {
 /// again when it comes back.
 pub fn State.take_covers(mut s: State) -> Vec<str> {
     let out: Vec<str> = []
-    if s.covers.is_empty() || s.fetching >= COVERS_AT_ONCE { return out }
+    if s.fetching >= COVERS_AT_ONCE { return out }
+    if !s.covers.is_empty() { s.take_fresh(mut out) }
+    if s.again_ms() is .Some(ms) && ms <= s.now_ms {
+        for url in s.needed() {
+            if s.trying.len() >= TRYING_AT_ONCE || s.fetching >= COVERS_AT_ONCE { break }
+            if s.due_ms(url) is .Some(due) && due <= s.now_ms { let _ = s.trying.insert(url.clone()); s.fetching += 1; out.push(url.clone()) }
+        }
+    }
+    out
+}
+
+/// The part of [[State.take_covers]] for the covers nobody asked for yet.
+priv fn State.take_fresh(mut s: State, mut out: Vec<str>) {
     let waiting: Set<str> = Set.new()
     for url in std.mem.take(mut s.covers) { let _ = waiting.insert(url.clone()) }
     for url in s.needed() {
@@ -430,14 +456,43 @@ pub fn State.take_covers(mut s: State) -> Vec<str> {
         if s.fetching < COVERS_AT_ONCE { s.fetching += 1; out.push(url.clone()) } else { s.covers.push(url.clone()) }
     }
     for url in waiting.items_view() { let _ = s.art.remove(url) }
-    out
 }
 
-/// A loader is done with `url`. `id` is none when it could not be read.
-pub fn State.hang(mut s: State, url: str, id: ui.ImageId, bytes: u64) {
+/// When the cover that failed at `url` may be tried again. `.None` if it did not fail, is being tried or was given up.
+priv fn State.due_ms(s: State, url: str) -> Option<u64> {
+    if s.trying.contains(url) { return .None }
+    if s.lost.lookup(url) is .Some(l) { l.at_ms } else { .None }
+}
+
+/// When the next cover that failed may be tried again, never during a break Spotify asked for.
+/// `.None` while the window is hidden or no loader may take one: what ends that wakes the window.
+priv fn State.again_ms(s: State) -> Option<u64> {
+    if s.lost.is_empty() || s.hidden || s.trying.len() >= TRYING_AT_ONCE || s.fetching >= COVERS_AT_ONCE { return .None }
+    let first: Option<u64> = .None
+    for url in s.needed() { if s.due_ms(url) is .Some(ms) { first = .Some(std.num.min(first ?? ms, ms)) } }
+    if first is .Some(ms) { .Some(std.num.max(ms, s.break_ms)) } else { .None }
+}
+
+/// Opening a list gives the covers that were given up a new start.
+priv fn forgive(mut s: State) {
+    let given_up: Vec<str> = []
+    for url in s.lost.keys_view() { if s.lost.lookup(url) is .Some(l) && l.at_ms.is_none() { given_up.push(url.clone()) } }
+    for url in given_up { s.lost.insert(url.clone(), Lost { at_ms: .Some(s.now_ms) }) }
+}
+
+/// A loader is done with `url`. `id` is none when it could not be read, and `gone` says that another try is no use.
+pub fn State.hang(mut s: State, url: str, id: ui.ImageId, bytes: u64, gone: bool = false) {
     s.fetching = s.fetching.saturating_sub(1)
+    let _ = s.trying.remove(url)
     s.art.insert(url.clone(), id)
-    if id.is_none() || url.starts_with("ink:") { return }
+    if url.starts_with("ink:") { return }
+    if id.is_none() {
+        let tries = if s.lost.lookup(url) is .Some(l) { l.tries } else { 0 }
+        let at_ms: Option<u64> = if gone || tries >= TRY_AGAIN_MS.len { .None } else { .Some(s.now_ms + TRY_AGAIN_MS[tries]) }
+        s.lost.insert(url.clone(), Lost { tries: tries + 1, at_ms })
+        return
+    }
+    let _ = s.lost.shift_remove(url)
     s.weights.insert(url.clone(), bytes)
     s.weight += bytes
     s.crowded = true
@@ -491,6 +546,7 @@ priv fn put_back(mut s: State) {
 
 priv fn go(mut s: State, move source: systol.worker.Source) {
     put_back(mut s)
+    forgive(mut s)
     s.source = source
     s.visit += 1
     for old in s.shelves { if old.source == s.source { s.tracks = old.tracks.clone(); s.next = old.next } }
@@ -686,6 +742,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if wall.items.is_empty() { go(mut s, home); return }
             take_off(mut s)
             put_back(mut s)
+            forgive(mut s)
             s.source = home
             s.visit += 1
             want_near(mut s)
@@ -908,6 +965,7 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.queue = []
     s.devices = []
     s.liked = .None
+    s.lost = Map.new()
     s.crowded = true
 }
 

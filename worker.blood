@@ -71,7 +71,8 @@ pub enum Reply {
 }
 
 /// A cover to fetch, and its pixels when it could be read.
-pub struct Art { pub url: str, pub image: Option<image.Image> }
+/// `gone` tells a cover that will fail again from one that may come on another try.
+pub struct Art { pub url: str, pub image: Option<image.Image>, pub gone: bool = false }
 
 priv fn garbled() -> systol.session.Fault { .Refused { why: "Spotify sent something unreadable" } }
 
@@ -225,11 +226,14 @@ pub fn run(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
 }
 
 priv const ART_LIMIT: u64 = 2 * 1024 * 1024
+/// A silent server may not hold a loader for the thirty seconds the toolkit allows.
+priv const ART_PATIENCE: http.ClientTimeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 5_000, total_ms: 20_000, idle_ms: 5_000 }
 
-pub fn fetch_art(url: str) -> Option<image.Image> needs { http.Client } {
-    let resp = http.Client.execute(http.ClientRequest.get(url).with_max_response_bytes(ART_LIMIT)) catch { _ => return .None }
-    if !resp.is_ok() { return .None }
-    (try image.decode(resp.bytes(), image.Caps.default())).ok()
+pub fn fetch_art(move url: str) -> Art needs { http.Client } {
+    let resp = http.Client.execute(http.ClientRequest.get(url).with_max_response_bytes(ART_LIMIT).with_timeout(ART_PATIENCE)) catch { _ => return Art { url, image: .None } }
+    if !resp.is_ok() { return Art { url, image: .None, gone: resp.status >= 400 && resp.status < 500 && resp.status != 408 && resp.status != 429 } }
+    let im = image.decode(resp.bytes(), image.Caps.default()) catch { _ => return Art { url, image: .None, gone: true } }
+    Art { url, image: .Some(im) }
 }
 
 /// Covers load apart from [[run]], so a page of them never holds up a press of Pause.
@@ -238,8 +242,8 @@ pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<Art>) need
         let url = wanted.recv() catch { _ => break }
         // The window is gone, and what is left in the channel would only delay the exit.
         if wanted.is_closed() { break }
-        let got = if systol.ink.draw(url) is .Some(im) { Option.Some(im) } else { fetch_art(url) }
-        let _ = ready.send(Art { url, image: move got })
+        let got = if systol.ink.draw(url) is .Some(im) { Art { url, image: .Some(im) } } else { fetch_art(move url) }
+        let _ = ready.send(move got)
         systol.mac.Bell.ring()
     }
 }

@@ -75,3 +75,33 @@ test "a request can be aimed at one device" {
     assert aimed("/me/player/play", "a b") == "/me/player/play?device_id=a%20b"
     assert aimed("/me/player/seek?position_ms=5", "x") == "/me/player/seek?position_ms=5&device_id=x"
 }
+
+test "a cover comes with its pixels" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_bytes(.Get, .Exact { path: "/a" }, 200, image.png_encode(image.Image { w: 1, h: 1, pixels: [9, 8, 7, 255] })?)
+        let .Some(im) = fetch_art("https://i.test/a").image else { assert false; return }
+        assert im.pixels == [9, 8, 7, 255]
+    }
+}
+
+test "a cover that does not answer gives its loader back within ten seconds" {
+    provide { http.Client.Stub(.empty()) } {
+        let _ = fetch_art("https://i.test/a")
+        let t = http.ClientStubCtrl.requests()[0].timeout
+        assert t.connect_ms > 0 && t.headers_ms > 0 && t.connect_ms + t.headers_ms <= 10_000
+        assert t.idle_ms > 0 && t.idle_ms <= 10_000
+    }
+}
+
+test "only a cover that will fail again is reported as gone" {
+    provide { http.Client.Stub(.empty()) } {
+        let answers: [(u16, bool); 5] = [(404, true), (403, true), (408, false), (429, false), (503, false)]
+        for (status, gone) in answers {
+            http.ClientStubCtrl.on_bytes(.Get, .Exact { path: "/$status" }, status, std.bytes.of_str("busy"))
+            let art = fetch_art("https://i.test/$status")
+            assert art.image.is_none() && art.gone == gone
+        }
+        http.ClientStubCtrl.on_bytes(.Get, .Exact { path: "/torn" }, 200, std.bytes.of_str("torn"))
+        assert fetch_art("https://i.test/torn").gone
+    }
+}
