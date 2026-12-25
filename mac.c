@@ -13,6 +13,8 @@
 #include <unistd.h>
 
 extern id MTLCreateSystemDefaultDevice(void);
+extern const CFStringRef MPMediaItemPropertyTitle, MPMediaItemPropertyArtist, MPMediaItemPropertyPlaybackDuration,
+    MPNowPlayingInfoPropertyElapsedPlaybackTime, MPNowPlayingInfoPropertyPlaybackRate;
 
 static const uint8_t font_wordmark[] = {
 #embed "fonts/anton.woff2"
@@ -257,6 +259,60 @@ void systol_turned(void) {
         CFRelease(once);
     }
     CFRunLoopTimerSetNextFireDate(rest, now + 2.0);
+}
+
+static int keys[2] = {-1, -1};
+
+int32_t systol_pressed(void) {
+    char key;
+    return read(keys[0], &key, 1) == 1 ? key : 0;
+}
+
+// macOS may call on any thread, so a key travels through a pipe of its own.
+static void listen_to_keys(void) {
+    if (pipe(keys)) return;
+    for (int i = 0; i < 2; i++) { fcntl(keys[i], F_SETFL, O_NONBLOCK); fcntl(keys[i], F_SETFD, FD_CLOEXEC); }
+    const char *const names[] = {"playCommand", "pauseCommand", "togglePlayPauseCommand", "nextTrackCommand", "previousTrackCommand"};
+    id center = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("MPRemoteCommandCenter"), sel_registerName("sharedCommandCenter"));
+    for (size_t i = 0; center && i < sizeof names / sizeof *names; i++) {
+        char key = (char)(i + 1);
+        id command = ((id (*)(id, SEL))objc_msgSend)(center, sel_registerName(names[i]));
+        ((id (*)(id, SEL, long (^)(id)))objc_msgSend)(command, sel_registerName("addTargetWithHandler:"), ^long(id event) {
+            (void)event;
+            if (write(keys[1], &key, 1) != 1) return 200; // MPRemoteCommandHandlerStatusCommandFailed
+            systol_ring();
+            return 0;
+        });
+    }
+}
+
+static void put(CFMutableDictionaryRef into, CFStringRef name, CFTypeRef value) {
+    if (!value) return;
+    CFDictionarySetValue(into, name, value);
+    CFRelease(value);
+}
+
+static CFStringRef text_of(const uint8_t *bytes, size_t len) { return CFStringCreateWithBytes(NULL, bytes, (CFIndex)len, kCFStringEncodingUTF8, 0); }
+
+static CFNumberRef seconds(uint64_t ms) { return CFNumberCreate(NULL, kCFNumberDoubleType, &(double){(double)ms / 1000}); }
+
+// The sound comes from another program or another device, so macOS cannot find out by itself that music plays here.
+// It sends the media keys to the app that last said so.
+void systol_shows(const uint8_t *title, size_t title_len, const uint8_t *artists, size_t artists_len, uint64_t duration_ms, uint64_t at_ms, int32_t playing) {
+    if (keys[0] < 0) listen_to_keys();
+    id center = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("MPNowPlayingInfoCenter"), sel_registerName("defaultCenter"));
+    CFMutableDictionaryRef song = title_len ? CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
+    if (song) {
+        put(song, MPMediaItemPropertyTitle, text_of(title, title_len));
+        put(song, MPMediaItemPropertyArtist, text_of(artists, artists_len));
+        put(song, MPMediaItemPropertyPlaybackDuration, seconds(duration_ms));
+        put(song, MPNowPlayingInfoPropertyElapsedPlaybackTime, seconds(at_ms));
+        put(song, MPNowPlayingInfoPropertyPlaybackRate, seconds(playing ? 1000 : 0));
+    }
+    ((void (*)(id, SEL, CFDictionaryRef))objc_msgSend)(center, sel_registerName("setNowPlayingInfo:"), song);
+    if (song) CFRelease(song);
+    // MPNowPlayingPlaybackStatePlaying, Paused and Stopped
+    ((void (*)(id, SEL, unsigned long))objc_msgSend)(center, sel_registerName("setPlaybackState:"), !song ? 3 : playing ? 1 : 2);
 }
 
 static BOOL no(id self, SEL name) { (void)self; (void)name; return 0; }

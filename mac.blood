@@ -21,6 +21,10 @@ pub extern service MacSys {
     /// Call it after each turn of the window. It frees the images that only a motion needs once that is over,
     /// and after two seconds of rest also the one kept for the next frame.
     fn turned() = "systol_turned"
+    /// Tells macOS what plays, so that it sends the media keys here. An empty `title` stands for nothing.
+    fn shows(title: [u8], artists: [u8], duration_ms: u64, at_ms: u64, playing: i32) = "systol_shows"
+    /// The next media key pressed since the last call, as [[systol.app.key]] knows them, or 0.
+    fn pressed() -> i32 = "systol_pressed"
     /// Empties the pipe. Call it before reading the messages.
     fn woken() = "systol_woken"
 }
