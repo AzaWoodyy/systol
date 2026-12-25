@@ -1,5 +1,6 @@
 /// Everything the window knows and how messages change it. No I/O: work for the background goes
-/// into `outbox` and `covers`, which `main` empties after each message.
+/// into `outbox`, `unsung` and `covers`, and work for the window's own thread into `errands`.
+/// `main` empties them after each message.
 namespace systol.app
 
 @derive(Eq, Show)
@@ -337,7 +338,7 @@ pub fn State.rest_ms(s: State) -> Option<u64> {
     if !(s.account is .In) { return .None }
     let at = s.poll_due_ms()
     if s.seeks_speaker() { at = .Some(std.num.min(at ?? s.speaker_look_ms, s.speaker_look_ms)) }
-    // The clock and the groove move once a second.
+    // The clock and the progress line move once a second.
     if s.playing() && !s.hidden { at = .Some(std.num.min(at ?? s.now_ms + 1000, s.now_ms + 1000)) }
     if !s.hidden && s.next_line_ms() is .Some(ms) { at = .Some(std.num.min(at ?? ms, ms)) }
     if s.again_ms() is .Some(ms) { at = .Some(std.num.min(at ?? ms, ms)) }
@@ -352,7 +353,7 @@ priv fn State.lists_next(s: State) -> bool { s.open && s.panel is .Queue }
 
 /// When the next line of the open lyrics starts.
 priv fn State.next_line_ms(s: State) -> Option<u64> {
-    // Under a hand on the groove the clock stands still.
+    // While a hand seeks, the clock stands still.
     if !(s.reads() && s.playing()) || s.seek.is_some() { return .None }
     let .Here { sheet: .Timed { lines } } = s.words else { return .None }
     let .Some(t) = s.track() else { return .None }

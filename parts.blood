@@ -199,7 +199,7 @@ priv fn texture(mut v: ui.View<systol.app.Msg>, s: systol.app.State, key: str, n
     }
 }
 
-/// A link out of the app.
+/// A link among other words.
 priv fn side_link(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, label: str, move msg: systol.app.Msg) {
     let st = v.style(ui.Style {
         font: ui.Font.sized(12.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 4.0), focus_for: v.scope_id().child(key)

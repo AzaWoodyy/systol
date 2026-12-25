@@ -198,7 +198,6 @@ static void resized(CFNotificationCenterRef from, void *self, CFNotificationName
     if (bar) ((void (*)(id, SEL, BOOL))objc_msgSend)(bar, sel_registerName("setVisible:"), !whole);
 }
 
-
 // Like `from`, but of another type and in one of our windows.
 static id pointer_event(id from, unsigned long type, CGPoint at, long window) {
     double when = ((double (*)(id, SEL))objc_msgSend)(from, sel_registerName("timestamp"));

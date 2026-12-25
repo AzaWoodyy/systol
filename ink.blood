@@ -82,7 +82,7 @@ priv fn record(x: u64, y: u64) -> (u32, u64) {
     let fine_y = (y.to_f32() + 0.5) / 2.0 - edge
     let far = std.f32.sqrt(fine_x * fine_x + fine_y * fine_y)
     if far > edge { return (0, 0) }
-    // The outermost ring stays clear: the song's progress is drawn on it.
+    // The outermost ring stays clear.
     if far > edge - 9.0 { return (0x161616, 255) }
     let (dx, dy) = ((x / 2).to_f32() + 0.5 - edge, (y / 2).to_f32() + 0.5 - edge)
     let r = std.f32.sqrt(dx * dx + dy * dy)
