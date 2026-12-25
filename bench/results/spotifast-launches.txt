@@ -1,0 +1,9 @@
+# Spotifast 0.18.0 without its player, 25 December 2026, about an hour before systol-launches.txt.
+launches 1 Spotifast window_ms=352 calm_ms=1588 cpu_s=1.02 mem=173.2 procs=1 threads=45 covered=0.00
+launches 2 Spotifast window_ms=348 calm_ms=1411 cpu_s=0.93 mem=172.3 procs=1 threads=40 covered=0.00
+launches 3 Spotifast window_ms=357 calm_ms=1589 cpu_s=0.94 mem=171.5 procs=1 threads=40 covered=0.00
+launches 4 Spotifast window_ms=328 calm_ms=1441 cpu_s=0.97 mem=170.1 procs=1 threads=40 covered=0.00
+launches 5 Spotifast window_ms=329 calm_ms=1544 cpu_s=0.93 mem=170.6 procs=1 threads=40 covered=0.00
+launches 6 Spotifast window_ms=327 calm_ms=1701 cpu_s=0.95 mem=169.2 procs=1 threads=39 covered=0.00
+launches 7 Spotifast window_ms=323 calm_ms=1669 cpu_s=0.95 mem=172.2 procs=1 threads=44 covered=0.00
+launches 8 Spotifast window_ms=333 calm_ms=1518 cpu_s=0.95 mem=172.0 procs=1 threads=41 covered=0.00

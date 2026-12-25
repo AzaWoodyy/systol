@@ -1,0 +1,7 @@
+# 25 December 2026, 03:58 to 04:20. Systol is 9b61c45 with its player, Alone the same without it, Before is 93b5edb with the player.
+play 1 Systol cpu%=2.16 mem=117.2 peak=117.2 wake/s=137.5 mW=2.1 procs=5 threads=42 window_on_screen=59/59 covered=0.00 sound=soloist
+play 1 Before cpu%=2.09 mem=133.1 peak=133.1 wake/s=137.6 mW=2.3 procs=5 threads=37 window_on_screen=59/59 covered=0.00 sound=soloist
+play 2 Before cpu%=2.17 mem=130.5 peak=130.7 wake/s=138.0 mW=2.2 procs=5 threads=36 window_on_screen=59/59 covered=0.00 sound=soloist
+play 2 Systol cpu%=2.17 mem=118.7 peak=118.7 wake/s=137.1 mW=2.1 procs=5 threads=40 window_on_screen=59/59 covered=0.00 sound=soloist
+play 3 Systol cpu%=2.15 mem=119.6 peak=119.7 wake/s=137.5 mW=2.3 procs=5 threads=42 window_on_screen=59/59 covered=0.00 sound=soloist
+play 3 Before cpu%=2.15 mem=135.2 peak=135.3 wake/s=138.6 mW=2.0 procs=5 threads=38 window_on_screen=59/59 covered=0.00 sound=soloist

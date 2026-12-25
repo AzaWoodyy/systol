@@ -1,0 +1,25 @@
+# 25 December 2026, 03:58 to 04:20. Systol is 9b61c45 with its player, Alone the same without it, Before is 93b5edb with the player.
+launches 1 Systol window_ms=187 calm_ms=1434 cpu_s=0.97 mem=111.2 procs=5 threads=43 covered=0.00
+launches 1 Before window_ms=237 calm_ms=2071 cpu_s=1.10 mem=125.0 procs=5 threads=40 covered=0.00
+launches 1 Alone window_ms=215 calm_ms=1379 cpu_s=0.74 mem=84.8 procs=1 threads=20 covered=0.00
+launches 2 Before window_ms=252 calm_ms=2019 cpu_s=1.09 mem=124.0 procs=5 threads=40 covered=0.00
+launches 2 Alone window_ms=217 calm_ms=1349 cpu_s=0.74 mem=85.9 procs=1 threads=20 covered=0.00
+launches 2 Systol window_ms=207 calm_ms=1509 cpu_s=1.01 mem=110.8 procs=5 threads=44 covered=0.00
+launches 3 Alone window_ms=207 calm_ms=1453 cpu_s=0.81 mem=85.3 procs=1 threads=20 covered=0.00
+launches 3 Systol window_ms=217 calm_ms=1196 cpu_s=0.91 mem=111.5 procs=5 threads=44 covered=0.00
+launches 3 Before window_ms=244 calm_ms=1976 cpu_s=1.02 mem=123.8 procs=5 threads=39 covered=0.00
+launches 4 Systol window_ms=213 calm_ms=1089 cpu_s=0.83 mem=109.8 procs=5 threads=43 covered=0.00
+launches 4 Before window_ms=243 calm_ms=1926 cpu_s=0.89 mem=124.8 procs=5 threads=41 covered=0.00
+launches 4 Alone window_ms=215 calm_ms=1384 cpu_s=0.76 mem=84.7 procs=1 threads=20 covered=0.00
+launches 5 Before window_ms=244 calm_ms=1909 cpu_s=1.06 mem=124.2 procs=5 threads=40 covered=0.00
+launches 5 Alone window_ms=210 calm_ms=1447 cpu_s=0.64 mem=84.8 procs=1 threads=20 covered=0.00
+launches 5 Systol window_ms=208 calm_ms=1469 cpu_s=1.00 mem=111.0 procs=5 threads=44 covered=0.00
+launches 6 Alone window_ms=214 calm_ms=1338 cpu_s=0.75 mem=85.4 procs=1 threads=20 covered=0.00
+launches 6 Systol window_ms=227 calm_ms=1383 cpu_s=0.98 mem=111.9 procs=5 threads=45 covered=0.00
+launches 6 Before window_ms=242 calm_ms=2024 cpu_s=1.07 mem=125.8 procs=5 threads=40 covered=0.00
+launches 7 Systol window_ms=208 calm_ms=1425 cpu_s=0.90 mem=106.9 procs=5 threads=43 covered=0.00
+launches 7 Before window_ms=250 calm_ms=2210 cpu_s=1.15 mem=120.5 procs=5 threads=40 covered=0.00
+launches 7 Alone window_ms=212 calm_ms=1415 cpu_s=0.75 mem=85.1 procs=1 threads=20 covered=0.00
+launches 8 Before window_ms=245 calm_ms=1774 cpu_s=0.91 mem=119.4 procs=5 threads=40 covered=0.00
+launches 8 Alone window_ms=214 calm_ms=1439 cpu_s=0.75 mem=84.2 procs=1 threads=20 covered=0.00
+launches 8 Systol window_ms=213 calm_ms=1336 cpu_s=0.95 mem=107.7 procs=5 threads=44 covered=0.00

@@ -1,0 +1,4 @@
+# Spotifast 0.18.0 with its player, 24 December 2026.
+play 1 Spotifast cpu%=5.45 mem=203.8 peak=203.9 wake/s=152.2 mW=8.9 procs=3 threads=57 window_on_screen=59/59 covered=0.00 sound=soloist
+play 2 Spotifast cpu%=5.51 mem=200.0 peak=200.2 wake/s=152.2 mW=8.7 procs=3 threads=58 window_on_screen=59/59 covered=0.00 sound=soloist
+play 3 Spotifast cpu%=5.58 mem=199.8 peak=200.0 wake/s=160.3 mW=9.3 procs=3 threads=58 window_on_screen=59/59 covered=0.00 sound=soloist

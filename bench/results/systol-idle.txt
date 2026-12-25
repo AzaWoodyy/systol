@@ -1,0 +1,10 @@
+# 25 December 2026, 03:58 to 04:20. Systol is 9b61c45 with its player, Alone the same without it, Before is 93b5edb with the player.
+idle 1 Systol cpu%=1.25 mem=107.7 peak=107.9 wake/s=119.6 mW=2.7 procs=5 threads=35 window_on_screen=59/59 covered=0.00
+idle 1 Before cpu%=0.67 mem=123.9 peak=124.0 wake/s=117.8 mW=0.9 procs=5 threads=37 window_on_screen=59/59 covered=0.00
+idle 1 Alone cpu%=0.11 mem=86.7 peak=86.7 wake/s=1.0 mW=0.1 procs=1 threads=17 window_on_screen=59/59 covered=0.00
+idle 2 Before cpu%=0.70 mem=121.0 peak=121.2 wake/s=117.8 mW=0.8 procs=5 threads=35 window_on_screen=59/59 covered=0.00
+idle 2 Alone cpu%=0.11 mem=86.7 peak=86.7 wake/s=1.0 mW=0.1 procs=1 threads=18 window_on_screen=59/59 covered=0.00
+idle 2 Systol cpu%=0.74 mem=106.7 peak=106.9 wake/s=117.7 mW=0.7 procs=5 threads=37 window_on_screen=59/59 covered=0.00
+idle 3 Alone cpu%=0.11 mem=87.3 peak=87.3 wake/s=1.0 mW=0.1 procs=1 threads=19 window_on_screen=59/59 covered=0.00
+idle 3 Systol cpu%=0.67 mem=107.9 peak=108.1 wake/s=117.7 mW=0.7 procs=5 threads=37 window_on_screen=59/59 covered=0.00
+idle 3 Before cpu%=0.73 mem=120.0 peak=120.2 wake/s=117.8 mW=0.8 procs=5 threads=35 window_on_screen=59/59 covered=0.00

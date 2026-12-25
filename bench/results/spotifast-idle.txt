@@ -1,0 +1,4 @@
+# Spotifast 0.18.0 without its player, 25 December 2026, about an hour and a half before systol-idle.txt.
+idle 1 Spotifast cpu%=0.49 mem=155.0 peak=186.0 wake/s=1.1 mW=1.2 procs=1 threads=26 window_on_screen=59/59 covered=0.00
+idle 2 Spotifast cpu%=0.52 mem=157.4 peak=183.4 wake/s=1.2 mW=1.2 procs=1 threads=26 window_on_screen=59/59 covered=0.00
+idle 3 Spotifast cpu%=0.55 mem=172.7 peak=186.4 wake/s=1.2 mW=1.1 procs=1 threads=27 window_on_screen=59/59 covered=0.00
