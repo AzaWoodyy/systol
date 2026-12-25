@@ -8,7 +8,7 @@ Your playlists and albums fill the window with their covers. What plays sits in 
 
 The look is that of [blood-lang.org](https://blood-lang.org): its red ink, its near-black, its dotted textures and its fonts. It follows the light or dark setting of macOS, also while Systol runs, and its **Reduce motion** setting: the island, the covers and the lyrics then arrive at once, and only fades stay. The site is only dark, so the light version is ours.
 
-![The albums as a wall of covers, and the island with the song that plays](docs/screenshot.png)
+![The playlists as a wall of covers, and the island with the song that plays](docs/screenshot.png)
 
 *The demo, with invented songs.*
 
