@@ -141,7 +141,7 @@ priv fn obey(base: str, cache: str, order: Order, orders: std.sync.Channel<Order
     needs { systol.mac.Bell, std.sys.Process, std.sys.Fs }
 {
     if order is .Forget {
-        let _ = try std.sys.Fs.remove_tree("$base/soloist")
+        if (try std.sys.Fs.remove_tree("$base/soloist")).is_err() { let _ = replies.send(.PlayerKept); systol.mac.Bell.ring() }
         return .None
     }
     let program = "$base/bin/soloist"

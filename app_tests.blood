@@ -892,6 +892,17 @@ test "signing out deletes the player's key and account too" {
     assert s.errands == [.Speaker { order: .Forget }] && s.outbox == [.SignOut]
 }
 
+test "a key that stayed behind is told whether the sign-out is over or not" {
+    for over in [false, true] {
+        let s = State { account: .In }
+        let cmds = ui.Cmds.new<Msg>()
+        if over { receive(mut s, .SignedOut { client_id: "" }, mut cmds) }
+        receive(mut s, .PlayerKept, mut cmds)
+        if !over { receive(mut s, .SignedOut { client_id: "" }, mut cmds) }
+        assert s.account == .Out && s.notice.contains("Systol/soloist")
+    }
+}
+
 test "a look at the player leaves with a tick of the clock, and a slow answer does not hurry the next" {
     let s = ready(playing("a", 0))
     let cmds = ui.Cmds.new<Msg>()

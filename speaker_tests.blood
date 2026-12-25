@@ -33,7 +33,7 @@ test "a sign-out deletes the player's key, and says so when it cannot" {
         allow("500", "$kept/credentials")?
         let heard = forget(home)
         assert has("$kept/credentials/api_key")
-        assert heard.len() == 1
+        assert heard.len() == 1 && heard[0] is .PlayerKept
         allow("700", "$kept/credentials")?
         assert forget(home).is_empty() && !has(kept)
     }

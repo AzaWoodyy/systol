@@ -68,7 +68,7 @@ The sound comes from [Soloist](https://developer.spotify.com/documentation/soloi
 1. Copy your key from https://developer.spotify.com/dashboard/soloist and paste it. Systol downloads Soloist from Spotify and checks that Spotify signed it.
 2. Once only, open Spotify on this Mac, play a song and pick **Systol** in the list of devices. If the devices are greyed out, play another song first. The phone app may not show **Systol** before that. Soloist has no other way to sign in.
 
-Soloist runs only while Systol is open. A build works for 90 days, and Systol then downloads the next one by itself. The program, your key and its sign-in are in `~/Library/Application Support/Systol`, its cache in `~/Library/Caches/Systol`. **Sign out** deletes the key and the sign-in.
+Soloist runs only while Systol is open. A build works for 90 days, and Systol then downloads the next one by itself. The program, your key and its sign-in are in `~/Library/Application Support/Systol`, its cache in `~/Library/Caches/Systol`. **Sign out** deletes the key and the sign-in, or says that it could not.
 
 ## Lyrics
 
