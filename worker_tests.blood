@@ -44,6 +44,8 @@ test "a revoked sign-in is forgotten, and a passing failure is not" {
         http.ClientStubCtrl.clear_routes()
         http.ClientStubCtrl.on_post("/api/token", 400, r#"{"error":"invalid_grant"}"#)
         assert (try call(session, replies, .Get, "/me/player")).err() == .Some(.SignedOut)
+        // Told once: the next one in line may already fail behind a new sign-in.
+        assert (try call(session, replies, .Get, "/me/player")).err() == .Some(.Nobody)
         let s = std.sync.Mutex.into_inner(move session)
         assert saved(replies) == "" && !s.can_resume()
         std.sync.Channel.release(move replies)
@@ -151,7 +153,7 @@ test "each job ends with one Finished, failed or not" {
         while replies.try_recv() is .Ok(reply) {
             told.push(match reply {
                 .SignedOut { client_id } => "signed out $client_id"
-                .Failed { fault: .SignedOut, .. } => "failed for want of a sign-in"
+                .Failed { fault: .Nobody, .. } => "failed for want of a sign-in"
                 .Finished { .. } => "finished"
                 _ => "other"
             })
@@ -272,4 +274,39 @@ test "answers still on their way when Spotify ends the sign-in are dropped" {
     assert told == ["failed", "finished", "done", "finished", "signed in", "finished"]
     std.sync.Channel.release(move replies)
     let _ = std.sync.Mutex.into_inner(move session)
+}
+
+test "a shorter break does not cut a longer one, and a sign-out ends what was asked for before it" {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Test } {
+        let session = signed_in()
+        session.with { mut s => { s.rest(.RateLimited { secs: 30 }); s.rest(.Offline { why: "" }) } }
+        std.sys.Clock.Test.advance(std.time.seconds(4))
+        assert session.with { mut s => (try s.token()).err() == .Some(.RateLimited { secs: 26 }) }
+        let jobs = std.sync.Channel.new<Job>(0)
+        let replies = std.sync.Channel.new<Reply>(0)
+        let _ = jobs.send(.SignOut)
+        std.sync.Channel.close(jobs)
+        run(session, jobs, replies)
+        assert std.sync.Mutex.into_inner(move session).ends == 1
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+    }
+}
+
+test "coming back with a sign-in Spotify has ended says so" {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/token", 400, r#"{"error":"invalid_grant"}"#)
+        let session = std.sync.Mutex.new(systol.session.Session.new())
+        let jobs = std.sync.Channel.new<Job>(0)
+        let replies = std.sync.Channel.new<Reply>(0)
+        let _ = jobs.send(.Restore { client_id: "id", refresh: "first" })
+        let _ = jobs.send(.Queue)
+        std.sync.Channel.close(jobs)
+        run(session, jobs, replies)
+        assert replies.try_recv() is .Ok(.SignedIn) && replies.try_recv() is .Ok(.Finished { .. })
+        assert saved(replies) == "" && replies.try_recv() is .Ok(.Failed { fault: .SignedOut, .. })
+        let _ = std.sync.Mutex.into_inner(move session)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+    }
 }

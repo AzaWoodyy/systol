@@ -1032,7 +1032,7 @@ pub fn web_link(uri: str) -> Option<str> {
 
 priv fn explain(f: systol.session.Fault) -> str {
     match f {
-        .SignedOut => "Your sign-in has ended. Connect again."
+        .SignedOut | .Nobody => "Your sign-in has ended. Connect again."
         .RateLimited { secs } => "Spotify asked for a break of $secs s."
         .NoDevice => "No device can play yet. Set up this Mac under Devices, or open Spotify on another device."
         .NeedsPremium => "Spotify only lets Premium accounts control playback."
@@ -1043,8 +1043,8 @@ priv fn explain(f: systol.session.Fault) -> str {
 
 priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, mut cmds: ui.Cmds<Msg>) {
     if poll { s.polling = false }
-    // Jobs queued behind a sign-out fail this way, and the window already shows it.
-    if fault is .SignedOut && s.account is .Out { return }
+    // Jobs queued behind a sign-out fail this way, and the window already shows it, or the next sign-in.
+    if fault is .Nobody || fault is .SignedOut && s.account is .Out { return }
     if poll { s.misses += 1 }
     if visit is .Some(n) {
         if n == s.visit { s.loading = false; s.broken = true }
@@ -1057,7 +1057,7 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
     s.poll_at_ms = s.now_ms + if s.misses < MISSES { POLL_PLAYING_MS } else { POLL_IDLE_MS }
     if !poll && visit.is_none() { s.unheard = true }
     match fault {
-        .SignedOut => signed_out(mut s, mut cmds)
+        .SignedOut | .Nobody => signed_out(mut s, mut cmds)
         .RateLimited { secs } => {
             s.behind = true
             s.break_ms = std.num.max(s.break_ms, s.now_ms + std.num.max(secs, 1) * 1000)

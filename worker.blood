@@ -299,8 +299,11 @@ pub fn run(session: std.sync.Mutex<systol.session.Session>, jobs: std.sync.Chann
             post(session, ends, job.lane(), move reply, replies)
             systol.mac.Bell.ring()
             // The token comes while the window still opens, so that its first list need not wait for it. After
-            // a failure the list behind it says what is wrong.
-            if back { let _ = try token(session, replies) }
+            // a failure the list behind it says what is wrong, but a sign-in that has ended is told only once.
+            if back && (try token(session, replies)).err() is .Some(.SignedOut) {
+                session.with { mut s => { s.ends += 1; let _ = replies.send(.Failed { fault: .SignedOut, visit: .None, unliked: .None, poll: false }) } }
+                systol.mac.Bell.ring()
+            }
         }
     }
 }

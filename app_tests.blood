@@ -1242,3 +1242,10 @@ test "the welcome page does not follow presses meant for the window before it" {
     for msg in move late { update(mut s, msg, mut cmds) }
     assert !s.full && !s.open && !s.setup && s.hold.is_none() && s.outbox.is_empty() && s.errands.is_empty() && s.notice.is_empty()
 }
+
+test "a request that fails behind a sign-out leaves the next sign-in alone" {
+    let s = State { account: .Waiting }
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Failed { fault: .Nobody, visit: .None, unliked: .None, poll: true }, mut cmds)
+    assert s.account is .Waiting && s.notice.is_empty() && !s.polling
+}

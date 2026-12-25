@@ -9,8 +9,10 @@ priv const SHARED_MS: u64 = 3_000
 
 @derive(Eq, Show)
 pub enum Fault {
-    /// Nobody is signed in, or Spotify no longer accepts the sign-in.
+    /// Spotify no longer accepts the sign-in. Told once, to the request that found out.
     SignedOut
+    /// Nobody is signed in. The window knows, or is about to hear it.
+    Nobody
     RateLimited { secs: u64 }
     NoDevice
     NeedsPremium
@@ -112,7 +114,7 @@ pub fn Session.redeem(mut s: Session, code: str, verifier: str, redirect: str) n
 }
 
 priv fn renew(mut s: Session) needs { http.Client, std.sys.Clock } fails { Fault } {
-    if !s.can_resume() { fail .SignedOut }
+    if !s.can_resume() { fail .Nobody }
     request_token(mut s, [
         ("grant_type", "refresh_token"), ("refresh_token", s.refresh.clone()), ("client_id", s.client_id.clone()),
     ])?
@@ -133,7 +135,7 @@ pub fn Session.token(mut s: Session, refused: str = "") -> str needs { http.Clie
         fail if s.reason is .RateLimited { .. } { Fault.RateLimited { secs: (s.rest_ms - now + 999) / 1000 } } else { s.reason.clone() }
     }
     if s.access.is_empty() || s.access == refused || now + EARLY_MS >= s.expires_ms {
-        renew(mut s) catch { fault => { if !(fault is .SignedOut) { s.rest(fault) }; fail fault } }
+        renew(mut s) catch { fault => { if !(fault is .SignedOut | .Nobody) { s.rest(fault) }; fail fault } }
     }
     s.access.clone()
 }
