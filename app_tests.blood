@@ -1379,3 +1379,28 @@ test "a break while the player starts does not take it for one that nobody paire
     update(mut s, .Tick, mut cmds)
     assert s.speaker == .Starting && !s.setup
 }
+
+test "macOS hears of a song once, and again only when something about it changes" {
+    let s = ready(playing("a", 10_000))
+    assert s.shown() == .Some(Shown { title: "a", duration_ms: 200_000, at_ms: 10_000, playing: true })
+    s.now_ms += 60_000
+    assert s.shown().is_none()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .SeekTo { ms: 150_000 }, mut cmds)
+    assert (if s.shown() is .Some(t) { t.at_ms } else { 0 }) == 150_000
+    update(mut s, .TogglePlay, mut cmds)
+    assert (if s.shown() is .Some(t) { t.playing } else { true }) == false
+    s.now_ms += 60_000
+    assert s.shown().is_none()
+    receive(mut s, .SignedOut { client_id: "" }, mut cmds)
+    assert s.shown() == .Some(Shown {}) && s.shown().is_none()
+}
+
+test "a media key that asks for what already happens does nothing" {
+    let s = ready(playing("a", 0))
+    assert key(s, 1).is_none() && key(s, 2) == .Some(.TogglePlay) && key(s, 3) == .Some(.TogglePlay)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .TogglePlay, mut cmds)
+    assert key(s, 1) == .Some(.TogglePlay) && key(s, 2).is_none() && key(s, 3) == .Some(.TogglePlay)
+    assert key(s, 4) == .Some(.Next) && key(s, 5) == .Some(.Previous) && key(s, 6).is_none()
+}

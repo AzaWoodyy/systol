@@ -196,9 +196,15 @@ pub fn main() -> u8 {
                         }
                         while replies.try_recv() is .Ok(reply) { app.receive(mut s, reply, mut cmds) }
                         app.update(mut s, msg, mut cmds)
+                        loop {
+                            let n = mac.MacSys.pressed()
+                            if n == 0 { break }
+                            if app.key(s, n) is .Some(m) { app.update(mut s, m, mut cmds) }
+                        }
                     })
                 if !going { break }
                 mac.MacSys.turned()
+                if s.shown() is .Some(t) { mac.MacSys.shows(std.bytes.of_str(t.title), std.bytes.of_str(t.artists), t.duration_ms, t.at_ms, if t.playing { 1 } else { 0 }) }
                 if s.can_load_ahead() && nears_end(s, mut r) { s.load_ahead(); r.invalidate(ui.app.MAIN) }
                 if !r.is_open(ui.app.MAIN) { code = 2; break }
                 if o.shot is .Some(path) && systol.session.now_ms() > opened_ms + 3000 {
