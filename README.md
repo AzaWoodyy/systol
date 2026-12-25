@@ -14,25 +14,32 @@ The look is that of [blood-lang.org](https://blood-lang.org): its red ink, its n
 
 *The demo, with invented songs.*
 
-## Get Blood
+## Install
 
-Systol needs macOS 15 and [Blood](https://github.com/anomalyco/blood). It is built with **Blood 0.0.22**, which `package.blood` pins: a newer Blood downloads that version by itself.
+It needs a Mac with Apple silicon and macOS 15 or later.
+
+```sh
+curl -fL https://github.com/AzaWoodyy/systol/releases/latest/download/Systol.zip -o /tmp/Systol.zip
+ditto -xk /tmp/Systol.zip /Applications
+open /Applications/Systol.app
+```
+
+Quit Systol before you update it the same way. The app is not notarized by Apple: if you download it with a browser instead, macOS blocks it until you allow it in System Settings > Privacy & Security.
+
+To try it without an account, run `/Applications/Systol.app/Contents/MacOS/systol --demo`. The demo has invented songs and a pretend player. It uses no network.
+
+Then [connect your account](#connect-your-account), or build Systol yourself.
+
+## Build it yourself
+
+You need [Blood](https://github.com/anomalyco/blood). Systol is built with **Blood 0.0.22**, which `package.blood` pins: a newer Blood downloads that version by itself.
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
-## Try it without an account
-
-```sh
-blood build --dev -o ./systol
-./systol --demo
-```
-
-The demo has invented songs and a pretend player. It uses no network.
-
-## Install it
+Then, in a clone of this repository:
 
 ```sh
 ./install.sh
@@ -137,7 +144,9 @@ The tools and every run used here are in [`bench/`](bench/README.md).
 
 ## Work on it
 
-`blood check`, `blood test` and `blood lint`. `./systol --demo --shot out.png` saves the window as an image after three seconds and quits.
+`blood check`, `blood test` and `blood lint`. `blood build --dev -o ./systol` makes a program to try, and `./systol --demo --shot out.png` saves its window as an image after three seconds and quits.
+
+A release is what `./install.sh` puts in the Applications folder, zipped with `ditto -c -k --keepParent /Applications/Systol.app Systol.zip`.
 
 | File | Holds |
 |---|---|
