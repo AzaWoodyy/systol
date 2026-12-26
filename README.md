@@ -72,7 +72,7 @@ Soloist runs only while Systol is open. A build works for 90 days, and Systol th
 
 ## Where you left off
 
-Systol opens as loud as this Mac was, with the last song in its playlist or album, paused where it was. Spotify hears of it when you press Play, because it cannot load a song without playing it. If Spotify itself still has a song, from this Mac or another device, that one shows instead. A list that Spotify has no name for, such as your liked songs, goes on with up to a hundred songs. All of this is in `last.json` in the same folder, and **Sign out** deletes the song from it.
+Systol opens as loud as this Mac was, with the last song in its playlist or album, paused where it was. Spotify hears of it when you press Play, because it cannot load a song without playing it. Play pressed before this Mac is ready waits for it, a few seconds at most. If Spotify itself still has a song, from this Mac or another device, that one shows instead. A list that Spotify has no name for, such as your liked songs, goes on with up to a hundred songs. All of this is in `last.json` in the same folder, and **Sign out** deletes the song from it.
 
 ## Lyrics
 

@@ -240,6 +240,8 @@ pub struct State {
     pub resting: bool = false
     /// When it was sent off to play. Spotify may take a moment to say so.
     pub woke_ms: Option<u64> = .None
+    /// A song that waits for this Mac to be ready, and what was asked of it since. The window shows it as playing.
+    pub held: Vec<systol.worker.Command> = []
     /// What the next start picks up, and whether that is newer than the file.
     pub kept: systol.last.Last = systol.last.Last {}
     pub unkept: bool = false
@@ -299,6 +301,8 @@ priv const RESTART_MS: u64 = 3_000
 /// A paired player shows up among the devices well before this.
 priv const PAIRED_WITHIN_MS: u64 = 8_000
 priv const LOOK_MS: u64 = 2_000
+/// Someone waits for the player.
+priv const LOOK_HELD_MS: u64 = 700
 priv const LOOK_MOST_MS: u64 = 30_000
 /// The place in a song may be off by this much without anyone having moved it.
 priv const DRIFT_MS: u64 = 3_000
@@ -411,7 +415,7 @@ pub fn State.progress(s: State) -> u64 {
     if s.seek is .Some(ms) { return ms }
     let .Some(p) = s.player else { return 0 }
     let .Some(t) = p.track else { return 0 }
-    let gone = if p.playing && s.now_ms > s.player_at_ms { s.now_ms - s.player_at_ms } else { 0 }
+    let gone = if p.playing && s.held.is_empty() && s.now_ms > s.player_at_ms { s.now_ms - s.player_at_ms } else { 0 }
     std.num.min(p.progress_ms + gone, t.duration_ms)
 }
 
@@ -768,6 +772,7 @@ priv fn poll(mut s: State) {
 /// command could still show the state before it.
 priv fn command(mut s: State, move c: systol.worker.Command) {
     if s.resting && (c is .Seek { .. } | .Previous | .Shuffle { .. } | .Repeat { .. }) { return }
+    if !s.held.is_empty() && c is .Previous { return }
     s.turn += 1
     s.calm_looks = 0
     let started: Option<(str, Vec<str>)> = match c {
@@ -779,7 +784,33 @@ priv fn command(mut s: State, move c: systol.worker.Command) {
         s.row = row.clone()
         if s.player.take() is .Some(p) { p.context = context.clone(); s.player = .Some(p) }
     }
-    s.ask(.Do { command: c })
+    if c is .MoveTo { .. } { s.ask(.Do { command: c }); return }
+    if started.is_some() {
+        s.held = []
+        if s.awaits() { s.speaker_look_ms = s.now_ms; s.held.push(c); return }
+    }
+    if s.held.is_empty() { s.ask(.Do { command: c }) } else { s.held.push(c) }
+}
+
+/// This Mac is about to be able to play, and no other device is known to. Spotify would refuse a song until then.
+priv fn State.awaits(s: State) -> bool { s.speaker is .Starting && !(if s.player is .Some(p) { p.device.is_some() } else { false }) }
+
+/// Sends what waited once a device can play, or once waiting is no use: then Spotify's refusal says what is wrong.
+priv fn let_go(mut s: State) {
+    if s.held.is_empty() || s.awaits() { return }
+    // The song starts now, and not when Play was pressed.
+    s.player_at_ms = s.now_ms
+    s.woke_ms = .Some(s.now_ms)
+    for c in std.mem.take(mut s.held) { s.ask(.Do { command: c.clone() }) }
+}
+
+/// Pause, before the song that waited was sent: it rests, and Spotify never hears of it.
+priv fn take_back(mut s: State) {
+    s.held = []
+    s.woke_ms = .None
+    if s.player.take() is .Some(p) { p.playing = false; s.player = .Some(p) }
+    s.resting = true
+    s.last = systol.last.Last { player: s.player.clone(), queue: s.queue.clone(), row: s.row.clone() }
 }
 
 /// Takes the first `n` songs off the queue, ahead of Spotify's own answer.
@@ -959,6 +990,11 @@ priv fn Msg.outside(m: Msg) -> bool {
 }
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    apply(mut s, msg, mut cmds)
+    let_go(mut s)
+}
+
+priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // A press that comes with the end of the sign-in.
     if s.account is .Out && !msg.outside() { return }
     // It would be refused, and the window would show it as done until the break is over.
@@ -973,7 +1009,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.seeks_speaker() && s.now_ms >= s.speaker_look_ms {
                 if s.speaker is .Starting && s.now_ms >= s.speaker_since_ms + PAIRED_WITHIN_MS { s.speaker = .Unpaired; s.setup = true }
                 // Pairing can take the listener a while, and the page may stay open for hours.
-                s.speaker_look_ms = s.now_ms + std.num.clamp(s.now_ms.saturating_sub(s.speaker_since_ms) / 10, LOOK_MS, LOOK_MOST_MS)
+                s.speaker_look_ms = s.now_ms + if s.held.is_empty() { std.num.clamp(s.now_ms.saturating_sub(s.speaker_since_ms) / 10, LOOK_MS, LOOK_MOST_MS) } else { LOOK_HELD_MS }
                 s.ask(.Devices)
             }
         }
@@ -1045,6 +1081,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let on = s.playing()
             if s.track().is_none() { say(mut s, PICK_FIRST, mut cmds); return }
             pin(mut s)
+            if !s.held.is_empty() { take_back(mut s); return }
             if s.player.take() is .Some(p) { p.playing = !on; s.player = .Some(p) }
             // Spotify may forget the song during the pause, and its place with it.
             s.unkept = true
@@ -1052,7 +1089,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             command(mut s, if on { .Pause } else { .Resume })
         }
         .Next => {
-            let rested = s.resting
+            let rested = s.resting || !s.held.is_empty()
             if s.queue.get_cloned(0) is .Some(t) { assume(mut s, t); drop_queued(mut s, 1) } else if rested { return }
             s.seek = .None
             if rested { wake(mut s); return }
@@ -1199,12 +1236,12 @@ priv fn explain(s: State, f: systol.session.Fault) -> str {
         .RateLimited { secs } => if s.back() is .Some(when) { "Spotify is limiting Systol. Back $when." } else { "Spotify is limiting Systol. Back in $secs s." }
         .NoDevice => "No device can play yet. Set up this Mac under Devices, or open Spotify on another device."
         .NeedsPremium => "Spotify only lets Premium accounts control playback."
-        .Refused { why } => "That did not work: $why."
+        .Refused { why } | .Stumbled { why } => "That did not work: $why."
         .Offline { .. } => "Spotify cannot be reached. Check your connection."
     }
 }
 
-priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, mut cmds: ui.Cmds<Msg>) {
+priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, unasked: bool, mut cmds: ui.Cmds<Msg>) {
     if poll { s.polling = false }
     // Jobs queued behind a sign-out fail this way, and the window already shows it, or the next sign-in.
     if fault is .Nobody || fault is .SignedOut && s.account is .Out { return }
@@ -1223,6 +1260,8 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
         .SignedOut | .Nobody => signed_out(mut s, mut cmds)
         .RateLimited { secs } => {
             s.behind = true
+            // Nobody expects it to start when the break is over.
+            if !s.held.is_empty() { take_back(mut s) }
             s.break_ms = std.num.max(s.break_ms, s.now_ms + std.num.max(secs, 1) * 1000)
             s.poll_at_ms = s.break_ms
             s.speaker_look_ms = s.poll_at_ms
@@ -1234,7 +1273,7 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
         }
         .NoDevice => { show(mut s, .Devices); s.player = .None; s.volume = .None; nothing_plays(mut s) }
         // Another look undoes whatever was shown ahead of the refusal, unless looking is what failed.
-        .NeedsPremium | .Refused { .. } => if !poll { s.poll_at_ms = s.now_ms + SETTLE_MS }
+        .NeedsPremium | .Refused { .. } | .Stumbled { .. } => if !poll { s.poll_at_ms = s.now_ms + SETTLE_MS }
         .Offline { .. } => {
             s.behind = true
             s.speaker_look_ms = s.now_ms + POLL_IDLE_MS
@@ -1244,7 +1283,7 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
     }
     if s.account is .Waiting { s.account = .Out }
     // Nobody pressed anything. A long break still needs a word: the window stands still until it is over.
-    if poll && s.misses != MISSES && !(fault is .SignedOut) && s.back().is_none() { return }
+    if (unasked || poll && s.misses != MISSES) && !(fault is .SignedOut) && s.back().is_none() { return }
     let text = explain(s, fault)
     say(mut s, text, mut cmds)
 }
@@ -1255,6 +1294,7 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.speaker = .Off
     // The next listener may be someone else.
     s.resting = false
+    s.held = []
     s.last = systol.last.Last {}
     s.row = []
     s.kept = systol.last.Last { volume: s.kept.volume }
@@ -1290,6 +1330,7 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
 
 /// Lets go of what belonged to the song that was playing.
 priv fn nothing_plays(mut s: State) {
+    s.held = []
     s.resting = false
     s.queue = []
     s.liked = .None
@@ -1383,11 +1424,16 @@ priv fn adopt(mut s: State) {
     if s.player is .Some(p) && (!s.resting || p.device.is_some()) { return }
     if s.speaker is .Ready { device } {
         s.adopted_ms = .Some(s.now_ms)
-        command(mut s, .MoveTo { device: device.clone() })
+        command(mut s, .MoveTo { device: device.clone(), unasked: true })
     }
 }
 
 pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>) {
+    take_in(mut s, r, mut cmds)
+    let_go(mut s)
+}
+
+priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>) {
     match r {
         .SignedIn => {
             s.account = .In
@@ -1409,7 +1455,11 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
         .Player { turn, player } => {
             s.polling = false
             s.misses = 0
-            if turn == s.turn { see_player(mut s, player); adopt(mut s) }
+            if !s.held.is_empty() {
+                // The song that waits stays on screen. All that counts is a device that could play it.
+                if player is .Some(new) && new.device.is_some() && s.player.take() is .Some(p) { p.device = new.device.clone(); s.player = .Some(p) }
+                s.poll_at_ms = s.now_ms + LOOK_MS
+            } else if turn == s.turn { see_player(mut s, player); adopt(mut s) }
             catch_up(mut s)
         }
         .Queue { tracks } => {
@@ -1454,7 +1504,7 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
         }
         .Done => s.poll_at_ms = s.now_ms + SETTLE_MS
         .Liked { uri, on } => if s.track() is .Some(t) && t.uri == uri { s.liked = .Some(on) }
-        .Failed { fault, visit, unliked, poll } => failed(mut s, fault, visit, unliked, poll, mut cmds)
+        .Failed { fault, visit, unliked, poll, unasked } => failed(mut s, fault, visit, unliked, poll, unasked, mut cmds)
         .Finished { lane } => if lane is .Presses { s.open_presses -= 1 }
     }
 }

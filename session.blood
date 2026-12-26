@@ -17,6 +17,8 @@ pub enum Fault {
     NoDevice
     NeedsPremium
     Refused { why: str }
+    /// Spotify itself stumbled. The same request may work a moment later.
+    Stumbled { why: str }
     Offline { why: str }
 }
 
@@ -155,5 +157,7 @@ pub fn fault_of(resp: http.ClientResponse) -> Fault {
     if resp.status == 429 { return .RateLimited { secs: resp.retry_after_secs() ?? 5 } }
     if reason == "NO_ACTIVE_DEVICE" { return .NoDevice }
     if reason == "PREMIUM_REQUIRED" { return .NeedsPremium }
-    .Refused { why: if message.is_empty() { "Spotify answered ${resp.status}" } else { message } }
+    // The window puts its own full stop.
+    let why = if message.is_empty() { "Spotify answered ${resp.status}" } else if message.ends_with(".") { message[0..message.len() - 1].clone() } else { message }
+    if resp.status >= 500 { .Stumbled { why } } else { .Refused { why } }
 }
