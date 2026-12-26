@@ -238,6 +238,8 @@ pub struct State {
     pub last: systol.last.Last = systol.last.Last {}
     /// `player` is the song of `last`, and Spotify does not know of it. What changes on it stays here until it plays.
     pub resting: bool = false
+    /// When it was sent off to play. Spotify may take a moment to say so.
+    pub woke_ms: Option<u64> = .None
     /// What the next start picks up, and whether that is newer than the file.
     pub kept: systol.last.Last = systol.last.Last {}
     pub unkept: bool = false
@@ -831,6 +833,7 @@ priv fn rest(mut s: State, move device: Option<systol.api.Device>) {
 priv fn wake(mut s: State) {
     let (.Some(p), .Some(t)) = (s.player.clone(), s.track()) else { return }
     s.resting = false
+    s.woke_ms = .Some(s.now_ms)
     let at_ms = p.progress_ms
     if p.context.starts_with("spotify:playlist:") || p.context.starts_with("spotify:album:") {
         command(mut s, .PlayIn { context: p.context.clone(), track: t.uri, at_ms })
@@ -1043,6 +1046,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.track().is_none() { say(mut s, PICK_FIRST, mut cmds); return }
             pin(mut s)
             if s.player.take() is .Some(p) { p.playing = !on; s.player = .Some(p) }
+            // Spotify may forget the song during the pause, and its place with it.
+            s.unkept = true
             if s.resting { wake(mut s); return }
             command(mut s, if on { .Pause } else { .Resume })
         }
@@ -1213,7 +1218,7 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
     if !poll && visit.is_none() && unliked.is_none() && s.volume == s.volume_told && !(fault is .RateLimited { .. }) { s.volume = .None }
     if unliked is .Some(was) && s.track() is .Some(t) && t.uri == was.0 { s.liked = .Some(was.1) }
     s.poll_at_ms = s.now_ms + if s.misses < MISSES { POLL_PLAYING_MS } else { POLL_IDLE_MS }
-    if !poll && visit.is_none() { s.unheard = true }
+    if !poll && visit.is_none() { s.unheard = true; s.woke_ms = .None }
     match fault {
         .SignedOut | .Nobody => signed_out(mut s, mut cmds)
         .RateLimited { secs } => {
@@ -1303,6 +1308,10 @@ priv fn State.knows(s: State, player: Option<systol.api.Player>) -> bool {
 
 priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
     let silent = if player is .Some(p) { p.track.is_none() && !p.playing } else { true }
+    let waking = if s.woke_ms is .Some(at) { s.now_ms < at + ADOPTED_WITHIN_MS } else { false }
+    if silent && waking { s.poll_at_ms = s.now_ms + LOOK_MS; return }
+    s.woke_ms = .None
+    let played = s.playing()
     if silent && s.last.player.is_some() {
         let device: Option<systol.api.Device> = if player is .Some(p) { p.device.clone() } else { .None }
         rest(mut s, device)
@@ -1314,7 +1323,7 @@ priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
     s.player_at_ms = s.now_ms
     // One that still waits to be sent is newer than this news.
     if s.volume_told == s.volume { s.volume = .None }
-    if s.here() && s.volume_now() != s.kept.volume { s.unkept = true }
+    if played && !s.playing() || s.here() && s.volume_now() != s.kept.volume { s.unkept = true }
     let device = if s.player is .Some(p) && p.device is .Some(d) { d.id.clone() } else { "" }
     for d in mut s.devices { d.active = d.id == device }
     // Counted from the last look, not from its answer: the next one then leaves with a tick of the clock

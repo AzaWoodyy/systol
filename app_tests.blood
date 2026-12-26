@@ -1522,3 +1522,35 @@ test "the next start gets the song, its list and the volume of this Mac alone" {
     receive(mut s, .SignedOut { client_id: "id" }, mut cmds)
     assert s.keep() == .Some(systol.last.Last { volume: .Some(20) })
 }
+
+test "a look that comes too early does not put the song back to rest, and a refusal does" {
+    let s = again("spotify:playlist:p")
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .TogglePlay, mut cmds)
+    s.now_ms += 700
+    receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
+    assert s.playing() && s.progress() == 61_700 && s.poll_at_ms == s.now_ms + 2000
+    receive(mut s, .Failed { fault: .NoDevice, visit: .None, unliked: .None, poll: false }, mut cmds)
+    receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
+    assert s.resting && !s.playing() && s.progress() == 61_000
+    // Nothing came of it in ten seconds either.
+    update(mut s, .TogglePlay, mut cmds)
+    s.now_ms += 10_000
+    receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
+    assert s.resting && !s.playing()
+}
+
+test "a pause saves the place in the song, here or on another device, before Spotify forgets it" {
+    let s = ready(playing("a", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.now_ms += 150_000
+    update(mut s, .TogglePlay, mut cmds)
+    let _ = s.keep()
+    receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
+    let here = s.keep(true) ?? systol.last.Last {}
+    assert (here.player ?? systol.api.Player {}).progress_ms == 150_000
+    s = ready(playing("a", 0))
+    receive(mut s, .Player { turn: s.turn, player: .Some(systol.api.Player { playing: false, ..playing("a", 90_000) }) }, mut cmds)
+    let there = s.keep() ?? systol.last.Last {}
+    assert (there.player ?? systol.api.Player {}).progress_ms == 90_000
+}
