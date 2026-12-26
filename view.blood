@@ -14,6 +14,9 @@ priv const CARD_GAP: f32 = 18.0
 pub const CARD_FOOT: f32 = 72.0
 priv const HERO: f32 = 300.0
 pub const ROW_H: f32 = 54.0
+/// The bars in front of a title, and the gap behind them.
+priv const BARS_ROOM: f32 = 22.0
+priv const BARS_H: f32 = 14.0
 /// Only the songs on screen are described, and so many more on each side. The window is described
 /// again each time the list has moved by a step.
 priv const STEP: u64 = 10
@@ -149,7 +152,11 @@ priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover:
         v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 12.0, style: row }) { mut v =>
             if with_cover { cover(mut v, s, t.art_small, 40.0, 4.0) }
             v.col("what", ui.Box { w: .Fixed(text_w), gap: 2.0, style: ring }) { mut v =>
-                line(mut v, "title", t.title, text_w, 13.0, systol.look.TEXT, if t.uri == now { look.red_ink } else { look.ink })
+                let plays = t.uri == now
+                let room = if plays { v.spring("bars", if s.playing() { 1.0 } else { 0.0 }, ui.motion.SNAP) * BARS_ROOM } else { 0.0 }
+                v.row("title", ui.Box { w: .Fixed(text_w), pad: inset(room, 0.0) }) { mut v =>
+                    line(mut v, "t", t.title, text_w - room, 13.0, systol.look.TEXT, if plays { look.red_ink } else { look.ink })
+                }
                 line(mut v, "by", t.artists, text_w, 12.0, systol.look.TEXT, look.muted)
             }
             let shy = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true })
@@ -205,6 +212,30 @@ pub fn nears_end(s: systol.app.State, w: ui.Scene<systol.app.Msg>) -> bool {
     let rows = list_id(s)
     let .Some(end) = w.rect_of(rows.child("end")) else { return false }
     w.scroll_of(rows) > 0.0 && end.y < w.vp().h * 2.0
+}
+
+/// Where the bars of the song that plays go, or `.None` when they cannot be seen. See [[systol.mac.MacSys.bars]].
+pub fn bars_at(s: systol.app.State, w: ui.Scene<systol.app.Msg>) -> Option<(f32, f32)> {
+    if !s.playing() || s.hidden || s.setup || s.full || s.source is .Playlists || s.source is .Albums { return .None }
+    let .Some(t) = s.track() else { return .None }
+    let rows = list_id(s)
+    let .Some(list) = w.rect_of(rows) else { return .None }
+    let first = (std.num.max(w.scroll_of(rows), 0.0) / ROW_H).to_u64()
+    let end = std.num.min(first + (list.h / ROW_H).to_u64() + 2, s.tracks.len())
+    for i in first..end {
+        if s.tracks[i].uri != t.uri { continue }
+        let title = rows.index(i).child("row").child("what").child("title")
+        let .Some(at) = w.rect_of(title) else { continue }
+        let .Some(words) = w.rect_of(title.child("t")) else { continue }
+        // The title still slides out of their way.
+        if words.x - at.x < BARS_ROOM * 0.8 { continue }
+        let y = at.y + (at.h - BARS_H) / 2.0
+        // They lie over the window, so nothing in it can cover them.
+        let isle = w.rect_of(ui.key("root").child("over").child("isle")) ?? ui.Rect.zero()
+        let under = y + BARS_H > isle.y && at.x + BARS_H > isle.x && at.x < isle.x + isle.w
+        if y >= list.y && !under { return .Some((at.x, y)) }
+    }
+    .None
 }
 
 priv fn results(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {

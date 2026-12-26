@@ -15,7 +15,7 @@ shutil.rmtree(work, ignore_errors=True)
 work.mkdir(parents=True)
 for f in source.glob("*.blood"):
     if f.is_file() and not f.name.endswith("_tests.blood"): shutil.copy(f, work)
-for f in ("package.lock", "mac.c"): shutil.copy(source / f, work)
+for f in ("package.lock", "mac.c", "bars.c"): shutil.copy(source / f, work)
 shutil.copytree(source / "fonts", work / "fonts")
 
 def change(file, old, new):

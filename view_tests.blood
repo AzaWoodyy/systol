@@ -490,3 +490,34 @@ test "a screen reader finds the island's own press only while it opens the lyric
     let _ = w.step_with(s, mut voice, ui.OutlineText {}, systol.view.draw)
     assert (voice.says.clone() ?? "").contains("Open the lyrics")
 }
+
+test "the bars stand before the title of the song that plays, and only where nothing covers them" {
+    let s = house()
+    s.source = .Liked
+    for i in 0..40u64 { s.tracks.push(systol.api.Track { uri: "spotify:track:$i", title: "Song $i", duration_ms: 200_000 }) }
+    s.sight = systol.app.Sight { y: 0.0, w: 1120.0, h: 760.0 }
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    w.invalidate()
+    settle(mut w, mut s, mut sh, mut ns)
+    assert systol.view.bars_at(s, w).is_none()
+    let row = systol.view.list_id(s).index(2).child("row").child("what").child("title")
+    let still = (w.rect_of(row.child("t")) ?? ui.Rect.zero()).x
+    s.player = .Some(systol.api.Player { track: .Some(s.tracks[2].clone()), playing: true })
+    w.invalidate()
+    settle(mut w, mut s, mut sh, mut ns)
+    let title = w.rect_of(row.child("t")) ?? ui.Rect.zero()
+    assert title.x == still + 22.0
+    assert systol.view.bars_at(s, w) is .Some((x, y)) && x == still && y >= title.y - 1.0 && y + 14.0 <= title.y + title.h + 1.0
+    s.player = .Some(systol.api.Player { track: .Some(s.tracks[2].clone()), playing: false })
+    w.invalidate()
+    settle(mut w, mut s, mut sh, mut ns)
+    assert systol.view.bars_at(s, w).is_none()
+    assert (w.rect_of(row.child("t")) ?? ui.Rect.zero()).x == still
+    // The twelfth row lies under the island.
+    s.player = .Some(systol.api.Player { track: .Some(s.tracks[11].clone()), playing: true })
+    w.invalidate()
+    settle(mut w, mut s, mut sh, mut ns)
+    assert systol.view.bars_at(s, w).is_none()
+}

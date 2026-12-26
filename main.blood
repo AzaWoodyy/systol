@@ -120,6 +120,16 @@ priv fn sight(mut r: ui.app.Runner<ui.app.Main, app.Msg>, list: ui.Id) -> Option
     .Some(seen)
 }
 
+/// Where the bars of the song that plays go, or `.None` when they cannot be seen.
+priv fn bars_at(s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) -> Option<(f32, f32)> {
+    let .Some(at) = r.find_slot(ui.app.MAIN) else { return .None }
+    let slot = r.take_slot(at)
+    let .Some(open) = move slot else { return .None }
+    let place = systol.view.bars_at(s, open.session.scene)
+    r.restore_slot(at, move open)
+    place
+}
+
 /// Looks at the lists after the window has moved them: a scroll sends no message.
 priv fn nears_end(s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) -> bool {
     let .Some(at) = r.find_slot(ui.app.MAIN) else { return false }
@@ -222,6 +232,9 @@ pub fn main() -> u8 {
                 if !going { break }
                 remember(mut s, home)
                 mac.MacSys.turned()
+                let at = bars_at(s, mut r)
+                let how = if at.is_none() { 0 } else if s.calm { 1 } else { 2 }
+                if at is .Some((x, y)) { mac.MacSys.bars(how, x, y, look.look(s.dark).red_ink) } else { mac.MacSys.bars(0, 0.0, 0.0, 0) }
                 while painted.try_recv() is .Ok(art) { if art.url == s.told.art && art.image is .Some(im) { mac.MacSys.paint(im.pixels, im.w, im.h); s.faced = art.url.clone() } }
                 if s.shown() is .Some(t) { mac.MacSys.shows(std.bytes.of_str(t.title), std.bytes.of_str(t.artists), t.duration_ms, t.at_ms, if t.playing { 1 } else { 0 }, if t.face { 1 } else { 0 }) }
                 for url in std.mem.take(mut s.faces) { let _ = faces.send(url.clone()) }

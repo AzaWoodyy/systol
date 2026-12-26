@@ -155,6 +155,18 @@ static int each_surface(id view, void (*use)(id layer)) {
     return ours;
 }
 
+static id surface;
+static void keep_surface(id layer) { surface = (id)CFRetain(layer); }
+
+// The layer the toolkit draws the app's own window on, or NULL before there is one. Kept, since the bars still
+// move while the window closes.
+id systol_surface(void) {
+    CFArrayRef windows = surface ? NULL : (CFArrayRef)((id (*)(id, SEL))objc_msgSend)(shared_app(), sel_registerName("windows"));
+    for (CFIndex i = 0; windows && i < CFArrayGetCount(windows); i++)
+        each_surface(((id (*)(id, SEL))objc_msgSend)((id)CFArrayGetValueAtIndex(windows, i), sel_registerName("contentView")), keep_surface);
+    return surface;
+}
+
 // A new size makes the layer forget the images it is not showing, 13 MB each in a window of the first size.
 // The old size comes back at once, so the next frame is drawn as usual, into a new image.
 static void drop_spare_images(id layer) {
