@@ -1631,3 +1631,45 @@ test "nobody hears that this Mac could not take over by itself" {
     receive(mut s, .Failed { fault: .Stumbled { why: "Server error" }, visit: .None, unliked: .None, poll: false }, mut cmds)
     assert s.notice == "That did not work: Server error."
 }
+
+test "the volume shows from the start, and what is set before this Mac is ready goes out once it is" {
+    let s = again("spotify:playlist:p")
+    let cmds = ui.Cmds.new<Msg>()
+    assert s.volume_now() == .Some(73)
+    s.outbox = []
+    update(mut s, .VolumeTo { percent: 50 }, mut cmds)
+    update(mut s, .VolumeTo { percent: 30 }, mut cmds)
+    // Spotify would refuse it.
+    assert s.volume_now() == .Some(30) && sent(s).is_empty()
+    receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
+    assert s.volume_now() == .Some(30) && sent(s).is_empty()
+    receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
+    assert sent(s) == [.MoveTo { device: "mac", unasked: true }] && s.volume_now() == .Some(30)
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    update(mut s, .VolumeRested, mut cmds)
+    assert sent(s)[1] == .Volume { percent: 30 }
+    // No device yet in the next look, and the slider stays.
+    receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
+    assert s.volume.is_none() && s.volume_now() == .Some(30)
+}
+
+test "a volume set for this Mac does not reach a phone that turns up, and the next start has it" {
+    let s = again("spotify:playlist:p")
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .VolumeTo { percent: 90 }, mut cmds)
+    let phone = systol.api.Device { id: "phone", name: "Phone", volume: .Some(5) }
+    receive(mut s, .Player { turn: s.turn, player: .Some(systol.api.Player { device: .Some(phone), ..playing("b", 0) }) }, mut cmds)
+    assert s.volume_now() == .Some(5) && sent(s).is_empty()
+    let last = s.keep(true) ?? systol.last.Last {}
+    assert last.volume == .Some(90)
+}
+
+test "no volume shows while no device is there and this Mac is not about to be one" {
+    let s = again("spotify:playlist:p")
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .VolumeTo { percent: 90 }, mut cmds)
+    s.now_ms += 9000
+    update(mut s, .Tick, mut cmds)
+    assert s.speaker == .Unpaired && s.volume_now().is_none() && sent(s).is_empty()
+}
