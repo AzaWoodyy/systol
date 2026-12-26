@@ -164,6 +164,30 @@ test "each job ends with one Finished, failed or not" {
     }
 }
 
+test "a command Spotify stumbles over is sent once more, unless a second one could do more than the first" {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Test } {
+        http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
+        http.ClientStubCtrl.on_put("/v1/me/player/play", 500, r#"{"error":{"status":500,"message":"Server error."}}"#)
+        http.ClientStubCtrl.on_post("/v1/me/player/next", 500, "")
+        http.ClientStubCtrl.on_put("/v1/me/player/pause", 403, "")
+        let jobs = std.sync.Channel.new<Job>(0)
+        let replies = std.sync.Channel.new<Reply>(0)
+        let session = signed_in()
+        let cases: Vec<(Command, u64)> = [(.Resume, 2), (.Next, 1), (.Pause, 1)]
+        for (c, tries) in cases {
+            let before = http.ClientStubCtrl.requests().len()
+            assert (try answer(session, .Do { command: c.clone() }, jobs, replies)).is_err()
+            let after = http.ClientStubCtrl.requests().len()
+            // The first one also fetched a token.
+            assert after - before == if before == 0 { tries + 1 } else { tries }
+        }
+        assert (try answer(session, .Do { command: .Resume }, jobs, replies)).err() == .Some(.Stumbled { why: "Server error" })
+        let _ = std.sync.Mutex.into_inner(move session)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+    }
+}
+
 test "a request can be aimed at one device" {
     assert aimed("/me/player/play", "a b") == "/me/player/play?device_id=a%20b"
     assert aimed("/me/player/seek?position_ms=5", "x") == "/me/player/seek?position_ms=5&device_id=x"

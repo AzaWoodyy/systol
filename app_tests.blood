@@ -826,7 +826,7 @@ test "this Mac takes over once, paused, when no device plays" {
     assert s.outbox == [.Devices]
     receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
     assert s.speaker == .Ready { device: "mac" } && !s.setup
-    assert s.outbox == [.Devices, .Fallback { device: "mac" }, .Do { command: .MoveTo { device: "mac" } }]
+    assert s.outbox == [.Devices, .Fallback { device: "mac" }, .Do { command: .MoveTo { device: "mac", unasked: true } }]
     receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
     assert s.outbox.len() == 3
     // The song comes back a few seconds late, so the first looks are close together.
@@ -1435,6 +1435,14 @@ fn again(context: str, row: Vec<str> = []) -> State {
     s
 }
 
+/// The same, once this Mac can play and has taken over.
+fn again_here(context: str, row: Vec<str> = []) -> State {
+    let s = again(context, row)
+    s.speaker = .Ready { device: "mac" }
+    s.adopted_ms = .Some(s.now_ms)
+    s
+}
+
 fn sent(s: State) -> Vec<systol.worker.Command> {
     let out: Vec<systol.worker.Command> = []
     for job in s.outbox { if job is .Do { command } { out.push(command.clone()) } }
@@ -1447,7 +1455,7 @@ test "the last song rests where it was, and goes on in its playlist at the first
     assert s.track() == .Some(tune("a")) && !s.playing() && s.queue == [tune("b"), tune("c")]
     // This Mac still takes over, and here that brings no song back.
     receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
-    assert sent(s) == [.MoveTo { device: "mac" }]
+    assert sent(s) == [.MoveTo { device: "mac", unasked: true }]
     s.now_ms += 9000
     let mac = systol.api.Device { volume: .Some(73), ..this_mac() }
     receive(mut s, .Player { turn: s.turn, player: .Some(systol.api.Player { device: .Some(mac) }) }, mut cmds)
@@ -1464,29 +1472,29 @@ test "the last song rests where it was, and goes on in its playlist at the first
 
 test "a song from a list Spotify has no name for goes on with the songs that came after it" {
     let cmds = ui.Cmds.new<Msg>()
-    let s = again("", ["spotify:track:z", "spotify:track:a", "spotify:track:y"])
+    let s = again_here("", ["spotify:track:z", "spotify:track:a", "spotify:track:y"])
     update(mut s, .TogglePlay, mut cmds)
     assert sent(s)[0] == .PlayTracks { uris: ["spotify:track:a", "spotify:track:y"], at_ms: 61_000 }
-    s = again("spotify:user:me:collection")
+    s = again_here("spotify:user:me:collection")
     update(mut s, .TogglePlay, mut cmds)
     assert sent(s)[0] == .PlayTracks { uris: ["spotify:track:a", "spotify:track:b", "spotify:track:c"], at_ms: 61_000 }
 }
 
 test "Next on a song that rests plays the one after it in the same list" {
-    let s = again("spotify:album:x")
+    let s = again_here("spotify:album:x")
     let cmds = ui.Cmds.new<Msg>()
     update(mut s, .Next, mut cmds)
     assert sent(s)[0] == .PlayIn { context: "spotify:album:x", track: "spotify:track:b" } && s.queue == [tune("c")]
 }
 
 test "what Spotify brings back wins over what was saved, and so does another song" {
-    let s = again("spotify:playlist:p")
+    let s = again_here("spotify:playlist:p")
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .Player { turn: s.turn, player: .Some(playing("other", 5)) }, mut cmds)
     assert s.track() == .Some(tune("other")) && !s.resting && s.outbox.contains(.Queue)
     receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
     assert s.player.is_none()
-    s = again("spotify:playlist:p")
+    s = again_here("spotify:playlist:p")
     s.tracks = [tune("x")]
     s.source = .Liked
     update(mut s, .PlayRow { at: 0 }, mut cmds)
@@ -1524,7 +1532,7 @@ test "the next start gets the song, its list and the volume of this Mac alone" {
 }
 
 test "a look that comes too early does not put the song back to rest, and a refusal does" {
-    let s = again("spotify:playlist:p")
+    let s = again_here("spotify:playlist:p")
     let cmds = ui.Cmds.new<Msg>()
     update(mut s, .TogglePlay, mut cmds)
     s.now_ms += 700
@@ -1553,4 +1561,73 @@ test "a pause saves the place in the song, here or on another device, before Spo
     receive(mut s, .Player { turn: s.turn, player: .Some(systol.api.Player { playing: false, ..playing("a", 90_000) }) }, mut cmds)
     let there = s.keep() ?? systol.last.Last {}
     assert (there.player ?? systol.api.Player {}).progress_ms == 90_000
+}
+
+test "Play pressed while this Mac gets ready waits for it, and starts the song in one go" {
+    let s = again("spotify:playlist:p")
+    let cmds = ui.Cmds.new<Msg>()
+    s.outbox = []
+    update(mut s, .TogglePlay, mut cmds)
+    s.now_ms += 900
+    // It looks like a song about to start: nothing is sent, nothing fails, and its clock stands still.
+    assert s.playing() && s.progress() == 61_000 && sent(s).is_empty() && !s.open && s.notice.is_empty()
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox.contains(.Devices) && s.speaker_look_ms == s.now_ms + 700
+    receive(mut s, .Player { turn: 0, player: .None }, mut cmds)
+    assert s.playing() && s.track() == .Some(tune("a"))
+    receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
+    // The song brings this Mac in by itself, so nothing is moved there first.
+    assert sent(s) == [.PlayIn { context: "spotify:playlist:p", track: "spotify:track:a", at_ms: 61_000 }, .Shuffle { on: true }]
+    assert s.held.is_empty() && s.playing()
+}
+
+test "a second press while this Mac gets ready takes the first one back" {
+    let s = again("spotify:playlist:p")
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .TogglePlay, mut cmds)
+    update(mut s, .TogglePlay, mut cmds)
+    assert !s.playing() && s.resting && s.held.is_empty()
+    receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
+    assert sent(s) == [.MoveTo { device: "mac", unasked: true }]
+    receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
+    assert s.track() == .Some(tune("a")) && s.progress() == 61_000
+}
+
+test "a song picked while this Mac gets ready replaces the one that waited, and a device that turns up plays it" {
+    let s = again("spotify:playlist:p")
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .TogglePlay, mut cmds)
+    s.tracks = [tune("x")]
+    s.source = .Liked
+    update(mut s, .PlayRow { at: 0 }, mut cmds)
+    assert sent(s).is_empty()
+    let phone = systol.api.Device { id: "phone", name: "Phone" }
+    receive(mut s, .Player { turn: 0, player: .Some(systol.api.Player { device: .Some(phone), ..playing("other", 5) }) }, mut cmds)
+    assert sent(s) == [.PlayTracks { uris: ["spotify:track:x"] }] && s.track() == .Some(tune("x"))
+}
+
+test "a song does not wait for ever: past the time to pair, during a break or after a sign-out" {
+    let s = again("spotify:playlist:p")
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .TogglePlay, mut cmds)
+    s.now_ms += 9000
+    update(mut s, .Tick, mut cmds)
+    assert s.speaker == .Unpaired && sent(s).len() == 2
+    s = again("spotify:playlist:p")
+    update(mut s, .TogglePlay, mut cmds)
+    receive(mut s, .Failed { fault: .RateLimited { secs: 5 }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    assert s.held.is_empty() && s.resting && !s.playing()
+    s = again("spotify:playlist:p")
+    update(mut s, .TogglePlay, mut cmds)
+    receive(mut s, .SignedOut { client_id: "id" }, mut cmds)
+    assert s.held.is_empty() && sent(s).is_empty()
+}
+
+test "nobody hears that this Mac could not take over by itself" {
+    let s = silent()
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Failed { fault: .Stumbled { why: "Server error" }, visit: .None, unliked: .None, poll: false, unasked: true }, mut cmds)
+    assert s.notice.is_empty()
+    receive(mut s, .Failed { fault: .Stumbled { why: "Server error" }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    assert s.notice == "That did not work: Server error."
 }

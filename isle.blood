@@ -95,7 +95,7 @@ priv fn isle_bar(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
         let w: f32 = WIDE - 514.0
         v.col("names", ui.Box { w: .Fixed(w), gap: 2.0 }) { mut v =>
             line(mut v, "title", if t is .Some(x) { x.title.clone() } else { "Nothing playing" }, w, 14.0, systol.look.TEXT, look.ink)
-            line(mut v, "by", if t is .Some(x) { x.artists.clone() } else { "Pick a song to start" }, w, 12.0, systol.look.TEXT, look.muted)
+            line(mut v, "by", if !s.held.is_empty() { "Starting this Mac…" } else if t is .Some(x) { x.artists.clone() } else { "Pick a song to start" }, w, 12.0, systol.look.TEXT, look.muted)
         }
         v.stack("like", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0) }) { mut v =>
             if t.is_some() && s.liked is .Some(yes) {

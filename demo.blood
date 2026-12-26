@@ -94,7 +94,7 @@ fn Stage.obey(mut g: Stage, c: systol.worker.Command) {
         .Repeat { mode } => g.player.repeat = mode
         .PlayIn { track, .. } => g.play_from(track)
         .PlayTracks { uris, .. } => if uris.len() > 0 { g.play_from(uris[0]) }
-        .MoveTo { device } => { g.phone = device == "phone"; g.player.device = .Some(speaker(g.phone)) }
+        .MoveTo { device, .. } => { g.phone = device == "phone"; g.player.device = .Some(speaker(g.phone)) }
         .Enqueue { uri } => g.queue.insert(0, song(number(uri))) catch { std.NotFound => return }
     }
 }
