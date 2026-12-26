@@ -4,6 +4,8 @@ namespace systol.speaker
 
 /// The name Spotify's apps show for this Mac.
 pub const NAME: str = "Systol"
+/// How loud this Mac is before anyone set it.
+priv const VOLUME: u64 = 40
 pub const KEY_PAGE: str = "https://developer.spotify.com/dashboard/soloist"
 priv const DOWNLOAD: str = "https://soloist-builds.spotifycdn.com/soloist_release_osx_arm64.tar.gz"
 /// A build stops working 90 days after its date, and says so with this exit code.
@@ -64,7 +66,7 @@ exec 9>"$1/player.lock"
 lockf -st 5 9
 [ $? -eq 75 ] && exit 75
 exec 3<&0
-"$1/bin/soloist" --device-name "$2" --data-dir "$1/soloist" --cache-dir "$3" --cache-size 1024 </dev/null 3<&- &
+"$1/bin/soloist" --device-name "$2" --data-dir "$1/soloist" --cache-dir "$3" --cache-size 1024 --initial-volume "$4" </dev/null 3<&- &
 player=$!
 (cat <&3; kill $player; sleep 3; kill -9 $player) >/dev/null 2>&1 9>&- &
 guard=$!
@@ -162,7 +164,9 @@ priv fn obey(base: str, cache: str, order: Order, orders: std.sync.Channel<Order
             .Closing => return .None
         }
     }
-    let child = script(PLAY, [base.clone(), NAME, cache.clone()]) catch { std.sys.IoError { .. } => { tell(replies, .Stopped { why: "the player did not start" }); return .None } }
+    // Soloist does not keep its volume, so it hears the last one at each start.
+    let volume = std.num.min(systol.last.read(base).volume ?? VOLUME, 100)
+    let child = script(PLAY, [base.clone(), NAME, cache.clone(), "$volume"]) catch { std.sys.IoError { .. } => { tell(replies, .Stopped { why: "the player did not start" }); return .None } }
     tell(replies, .Running)
     let end = watch(mut child, orders, 2_000)
     stop(move child)

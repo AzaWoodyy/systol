@@ -6,7 +6,7 @@ pub const PAGE: u64 = 50
 /// Personal-tier apps get at most ten search results a page.
 pub const SEARCH_PAGE: u64 = 10
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Track {
     pub uri: str
     pub title: str
@@ -31,7 +31,7 @@ pub struct Collection {
     pub art: str = ""
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Device {
     pub id: str
     pub name: str
@@ -40,10 +40,10 @@ pub struct Device {
     pub volume: Option<u64> = .None
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Repeat { Off, All, One }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Player {
     pub track: Option<Track> = .None
     pub playing: bool = false
@@ -51,6 +51,8 @@ pub struct Player {
     pub shuffle: bool = false
     pub repeat: Repeat = .Off
     pub device: Option<Device> = .None
+    /// The playlist or album it plays in, or empty.
+    pub context: str = ""
 }
 
 @derive(Eq, Show)
@@ -116,6 +118,8 @@ priv struct WireDevice {
 }
 @derive(std.Json) priv struct WireDevices { devices: Option<Vec<WireDevice>> }
 
+@derive(std.Json) priv struct WireContext { uri: Option<str> }
+
 @derive(std.Json)
 priv struct WirePlayer {
     item: Option<WireTrack>
@@ -124,6 +128,7 @@ priv struct WirePlayer {
     shuffle_state: Option<bool>
     repeat_state: Option<str>
     device: Option<WireDevice>
+    context: Option<WireContext>
 }
 @derive(std.Json) priv struct WireQueue { queue: Option<Vec<Option<WireTrack>>> }
 
@@ -279,6 +284,7 @@ pub fn player(json: str) -> Player fails { std.json.Bad } {
         shuffle: w.shuffle_state ?? false
         repeat: match w.repeat_state.clone() ?? "off" { "context" => .All, "track" => .One, _ => .Off }
         device: if w.device is .Some(d) { device_of(d) } else { .None }
+        context: if w.context is .Some(c) { c.uri.clone() ?? "" } else { "" }
     }
 }
 

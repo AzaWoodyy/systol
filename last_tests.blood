@@ -1,0 +1,19 @@
+namespace systol.last
+
+test "what one run saves the next one reads, and a missing or broken file is an empty one" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer t.close_quiet()
+        let base = "${t.path()}/Systol"
+        assert read(base) == Last {}
+        let song = systol.api.Track { uri: "spotify:track:a", title: "“A”", duration_ms: 200_000 }
+        let last = Last {
+            volume: .Some(73), queue: [song.clone()], row: ["spotify:track:a"]
+            player: .Some(systol.api.Player { track: .Some(song), progress_ms: 61_000, shuffle: true, repeat: .All, context: "spotify:playlist:p" })
+        }
+        write(base, last)?
+        assert read(base) == last
+        std.sys.write_text("$base/last.json", "{\"volume\":")?
+        assert read(base) == Last {}
+    }
+}

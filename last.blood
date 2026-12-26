@@ -1,0 +1,26 @@
+/// What the next start picks up: how loud this Mac was and what played. One small file in Systol's folder.
+namespace systol.last
+
+@derive(Eq, Show, std.Json)
+pub struct Last {
+    /// How loud this Mac was. Soloist forgets it when it stops.
+    pub volume: Option<u64> = .None
+    /// The song, paused where it was, with what it played in.
+    pub player: Option<systol.api.Player> = .None
+    pub queue: Vec<systol.api.Track> = []
+    /// The songs Systol sent one by one, because Spotify has no name for the list they come from.
+    pub row: Vec<str> = []
+}
+
+priv fn path(base: str) -> str { "$base/last.json" }
+
+/// Empty when nothing was saved, or nothing that can be read.
+pub fn read(base: str) -> Last needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path(base)) catch { std.sys.IoError { .. } | std.Malformed => return Last {} }
+    std.json.decode<Last>(text) ?? Last {}
+}
+
+pub fn write(base: str, last: Last) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(base)?
+    std.sys.write_text(path(base), std.json.encode(last))?
+}

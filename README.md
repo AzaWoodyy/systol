@@ -70,6 +70,10 @@ The sound comes from [Soloist](https://developer.spotify.com/documentation/soloi
 
 Soloist runs only while Systol is open. A build works for 90 days, and Systol then downloads the next one by itself. The program, your key and its sign-in are in `~/Library/Application Support/Systol`, its cache in `~/Library/Caches/Systol`. **Sign out** deletes the key and the sign-in, or says that it could not.
 
+## Where you left off
+
+Systol opens as loud as this Mac was, with the last song in its playlist or album, paused where it was. Spotify hears of it when you press Play, because it cannot load a song without playing it. If Spotify itself still has a song, from this Mac or another device, that one shows instead. A list that Spotify has no name for, such as your liked songs, goes on with up to a hundred songs. All of this is in `last.json` in the same folder, and **Sign out** deletes the song from it.
+
 ## Lyrics
 
 Lyrics are off until you turn them on. Spotify hands out none to other apps, so Systol can look for them on [LRCLIB](https://lrclib.net), a free library, and asks you first. If you say yes, it sends LRCLIB the title, first artist, album and length of the song that plays, only while the lyrics are open, in the island or in full screen, and nothing about your account. **stop asking it**, under the lyrics, takes that back.
@@ -169,6 +173,7 @@ A release is what `./install.sh` puts in the Applications folder, zipped with `d
 | `mac.blood`, `mac.c` | What macOS tells the app: light or dark, window in view or not, full screen or not. Also the fonts, the pipe that wakes the window, moving it by its bar, and the pointer under see-through windows of other apps |
 | `demo.blood` | The invented catalogue and player |
 | `keychain.blood` | The saved sign-in |
+| `last.blood` | The volume and the song for the next start |
 | `main.blood` | Threads and window |
 | `install.sh`, `systol.icns` | The app in the Applications folder, and its icon |
 | `bench/`, `docs/` | The benchmark with its results, and the pictures of this page |
