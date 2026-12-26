@@ -130,7 +130,7 @@ test "nothing leaves during the break Spotify asked for, not even for a token" {
 }
 
 test "commands and lists use the paths Spotify documents" {
-    assert Command.PlayIn { context: "spotify:playlist:p", track: "spotify:track:t" }.request() == (.Put, "/me/player/play", r#"{"context_uri":"spotify:playlist:p","offset":{"uri":"spotify:track:t"}}"#)
+    assert Command.PlayIn { context: "spotify:playlist:p", track: "spotify:track:t", at_ms: 5 }.request() == (.Put, "/me/player/play", r#"{"context_uri":"spotify:playlist:p","offset":{"uri":"spotify:track:t"},"position_ms":5}"#)
     assert Command.Enqueue { uri: "spotify:track:t" }.request().1 == "/me/player/queue?uri=spotify%3Atrack%3At"
     assert Command.Shuffle { on: true }.request().1 == "/me/player/shuffle?state=true"
     assert Command.Repeat { mode: .All }.request().1 == "/me/player/repeat?state=context"

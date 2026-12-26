@@ -23,8 +23,8 @@ pub enum Command {
     Shuffle { on: bool }
     Repeat { mode: systol.api.Repeat }
     /// Play inside a playlist or album, from one of its tracks.
-    PlayIn { context: str, track: str }
-    PlayTracks { uris: Vec<str> }
+    PlayIn { context: str, track: str, at_ms: u64 = 0 }
+    PlayTracks { uris: Vec<str>, at_ms: u64 = 0 }
     MoveTo { device: str }
     Enqueue { uri: str }
 }
@@ -117,8 +117,8 @@ pub fn Command.request(c: Command) -> (http.Method, str, str) {
         .Volume { percent } => (.Put, "/me/player/volume?volume_percent=$percent", "")
         .Shuffle { on } => (.Put, "/me/player/shuffle?state=$on", "")
         .Repeat { mode } => (.Put, "/me/player/repeat?state=${mode.wire()}", "")
-        .PlayIn { context, track } => (.Put, "/me/player/play", std.json.encode(PlayInBody { context_uri: context.clone(), offset: Offset { uri: track.clone() } }))
-        .PlayTracks { uris } => (.Put, "/me/player/play", std.json.encode(PlayTracksBody { uris: uris.clone() }))
+        .PlayIn { context, track, at_ms } => (.Put, "/me/player/play", std.json.encode(PlayInBody { context_uri: context.clone(), offset: Offset { uri: track.clone() }, position_ms: at_ms }))
+        .PlayTracks { uris, at_ms } => (.Put, "/me/player/play", std.json.encode(PlayTracksBody { uris: uris.clone(), position_ms: at_ms }))
         .MoveTo { device } => (.Put, "/me/player", std.json.encode(MoveBody { device_ids: [device.clone()] }))
         .Enqueue { uri } => (.Post, "/me/player/queue?uri=${encoded(uri)}", "")
     }
@@ -128,8 +128,8 @@ pub fn Command.request(c: Command) -> (http.Method, str, str) {
 pub fn aimed(path: str, device: str) -> str { "$path${if path.contains("?") { "&" } else { "?" }}device_id=${encoded(device)}" }
 
 @derive(std.Json) priv struct Offset { uri: str }
-@derive(std.Json) priv struct PlayInBody { context_uri: str, offset: Offset }
-@derive(std.Json) priv struct PlayTracksBody { uris: Vec<str> }
+@derive(std.Json) priv struct PlayInBody { context_uri: str, offset: Offset, position_ms: u64 }
+@derive(std.Json) priv struct PlayTracksBody { uris: Vec<str>, position_ms: u64 }
 @derive(std.Json) priv struct MoveBody { device_ids: Vec<str> }
 
 pub fn Source.path(s: Source, offset: u64) -> str {

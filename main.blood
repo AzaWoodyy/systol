@@ -36,13 +36,22 @@ priv fn serve_lyrics(demo: bool, wanted: std.sync.Channel<api.Track>, replies: s
     if demo { systol.demo.run_lyrics(wanted, replies) } else { systol.lyrics.run(wanted, replies) }
 }
 
+priv fn folder(home: str) -> str { "$home/Library/Application Support/Systol" }
+
 /// This file is there while the listener allows LRCLIB. The demo asks each time, and nothing leaves it.
-priv fn consent(home: str) -> str { "$home/Library/Application Support/Systol/lyrics-from-lrclib" }
+priv fn consent(home: str) -> str { "${folder(home)}/lyrics-from-lrclib" }
+
+/// Saves what the next start picks up, when that changed.
+priv fn remember(mut s: app.State, home: str, leaving: bool = false) needs { std.sys.Fs, std.sys.Stdio } {
+    if s.demo { return }
+    let .Some(last) = s.keep(leaving) else { return }
+    if (try systol.last.write(folder(home), last)).is_err() { std.sys.Stdio.eprintln("systol: the song and the volume were not saved for the next start") }
+}
 
 priv fn allow_lyrics(home: str, on: bool) needs { std.sys.Fs, std.sys.Stdio } {
     let path = consent(home)
     let done = if on {
-        (try std.sys.Fs.make_dir_all("$home/Library/Application Support/Systol")).is_ok() && (try std.sys.write_text(path, "")).is_ok()
+        (try std.sys.Fs.make_dir_all(folder(home))).is_ok() && (try std.sys.write_text(path, "")).is_ok()
     } else { (try std.sys.Fs.remove(path)).is_ok() }
     if !done { std.sys.Stdio.eprintln(if on { "systol: the choice about lyrics was not saved, so the next start will ask again" } else { "systol: lyrics stay allowed at the next start, because this file was not deleted: $path" }) }
 }
@@ -160,6 +169,7 @@ pub fn main() -> u8 {
             let saved = if o.demo { keychain.SignIn {} } else { recall() }
             let s = app.State.start(o.demo, saved.client_id, saved.refresh)
             s.lyrics_on = !o.demo && (std.sys.Fs.exists(consent(home)) catch { std.sys.IoError { .. } => false })
+            if !o.demo { s.recall(systol.last.read(folder(home))) }
             s.dark = mac.MacSys.is_dark() != 0
             s.calm = mac.MacSys.is_calm() != 0
             s.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { std.sys.IoError { .. } => 0 }
@@ -210,6 +220,7 @@ pub fn main() -> u8 {
                         }
                     })
                 if !going { break }
+                remember(mut s, home)
                 mac.MacSys.turned()
                 while painted.try_recv() is .Ok(art) { if art.url == s.told.art && art.image is .Some(im) { mac.MacSys.paint(im.pixels, im.w, im.h); s.faced = art.url.clone() } }
                 if s.shown() is .Some(t) { mac.MacSys.shows(std.bytes.of_str(t.title), std.bytes.of_str(t.artists), t.duration_ms, t.at_ms, if t.playing { 1 } else { 0 }, if t.face { 1 } else { 0 }) }
@@ -224,6 +235,8 @@ pub fn main() -> u8 {
                 }
             }
             r.close()
+            s.now_ms = systol.session.now_ms()
+            remember(mut s, home, true)
             // What was pressed just before quitting still counts, and a sign-out has to delete the saved token.
             for job in std.mem.take(mut s.outbox) { if job.lane() is .Presses { let _ = if o.demo { jobs.send(job.clone()) } else { presses.send(job.clone()) } } }
             std.sync.Channel.close(jobs)

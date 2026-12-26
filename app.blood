@@ -234,6 +234,16 @@ pub struct State {
     /// When this Mac took over from no device at all. It does so once.
     pub adopted_ms: Option<u64> = .None
 
+    /// What the last run left, until something plays.
+    pub last: systol.last.Last = systol.last.Last {}
+    /// `player` is the song of `last`, and Spotify does not know of it. What changes on it stays here until it plays.
+    pub resting: bool = false
+    /// What the next start picks up, and whether that is newer than the file.
+    pub kept: systol.last.Last = systol.last.Last {}
+    pub unkept: bool = false
+    /// The songs last sent one by one. See [[systol.last.Last]].
+    pub row: Vec<str> = []
+
     /// What macOS was last told, and when.
     pub told: Shown = Shown {}
     pub told_ms: u64 = 0
@@ -755,8 +765,18 @@ priv fn poll(mut s: State) {
 /// Sends `command`. Its `.Done` sets the next look at the player: one queued right behind the
 /// command could still show the state before it.
 priv fn command(mut s: State, move c: systol.worker.Command) {
+    if s.resting && (c is .Seek { .. } | .Previous | .Shuffle { .. } | .Repeat { .. }) { return }
     s.turn += 1
     s.calm_looks = 0
+    let started: Option<(str, Vec<str>)> = match c {
+        .PlayIn { context, .. } => .Some((context.clone(), []))
+        .PlayTracks { uris, .. } => .Some(("", uris.clone()))
+        _ => .None
+    }
+    if started is .Some((context, row)) {
+        s.row = row.clone()
+        if s.player.take() is .Some(p) { p.context = context.clone(); s.player = .Some(p) }
+    }
     s.ask(.Do { command: c })
 }
 
@@ -783,6 +803,8 @@ priv fn assume(mut s: State, move t: systol.api.Track) {
     let before = if s.track() is .Some(old) { old.uri } else { "" }
     let new = t.uri != before
     let was = s.player.take() ?? systol.api.Player {}
+    s.resting = false
+    s.last = systol.last.Last {}
     s.player = .Some(systol.api.Player { track: .Some(t), playing: true, progress_ms: 0, ..was })
     s.player_at_ms = s.now_ms
     s.seek = .None
@@ -790,7 +812,67 @@ priv fn assume(mut s: State, move t: systol.api.Track) {
     if new { forget_words(mut s) }
 }
 
+/// Shows the song the last run ended with, paused, while Spotify has none. `device` is where it would play.
+priv fn rest(mut s: State, move device: Option<systol.api.Device>) {
+    if s.resting { if s.player.take() is .Some(p) { p.device = device; s.player = .Some(p) }; return }
+    let .Some(p) = s.last.player else { return }
+    s.resting = true
+    s.player = .Some(systol.api.Player { device, ..p.clone() })
+    s.player_at_ms = s.now_ms
+    s.queue = s.last.queue.clone()
+    s.row = s.last.row.clone()
+    if s.track() is .Some(t) { want_playing(mut s, t) }
+    want_queue(mut s)
+    ask_liked(mut s)
+    forget_words(mut s)
+}
+
+/// Spotify cannot take up a song without playing it. So only now does it hear of the one that rested.
+priv fn wake(mut s: State) {
+    let (.Some(p), .Some(t)) = (s.player.clone(), s.track()) else { return }
+    s.resting = false
+    let at_ms = p.progress_ms
+    if p.context.starts_with("spotify:playlist:") || p.context.starts_with("spotify:album:") {
+        command(mut s, .PlayIn { context: p.context.clone(), track: t.uri, at_ms })
+    } else {
+        let uris: Vec<str> = []
+        let at = s.row.find_index { uri => uri == t.uri }
+        if at is .Some(from) { for i in from..s.row.len() { uris.push(s.row[i].clone()) } } else {
+            uris.push(t.uri.clone())
+            for next in s.queue { uris.push(next.uri.clone()) }
+        }
+        command(mut s, .PlayTracks { uris, at_ms })
+    }
+    if p.shuffle { command(mut s, .Shuffle { on: true }) }
+    if !(p.repeat is .Off) { command(mut s, .Repeat { mode: p.repeat }) }
+}
+
+/// Takes up what the last run left.
+pub fn State.recall(mut s: State, move last: systol.last.Last) { s.kept = last.clone(); s.last = last }
+
+/// What to save for the next start, when there is news or the window closes.
+pub fn State.keep(mut s: State, leaving: bool = false) -> Option<systol.last.Last> {
+    if !(s.unkept || leaving && s.account is .In) { return .None }
+    s.unkept = false
+    if s.here() && s.volume_now() is .Some(v) { s.kept.volume = .Some(v) }
+    // Spotify forgets a song that was paused for long. The next start still has it.
+    if s.player is .Some(p) && p.track.is_some() {
+        s.kept.player = .Some(systol.api.Player { playing: false, progress_ms: s.progress(), device: .None, ..p.clone() })
+        s.kept.queue = s.queue.clone()
+        s.kept.row = s.row.clone()
+    }
+    .Some(s.kept.clone())
+}
+
+/// This Mac is the device that plays.
+priv fn State.here(s: State) -> bool {
+    let .Ready { device } = s.speaker else { return false }
+    if s.player is .Some(p) && p.device is .Some(d) { d.id == device } else { false }
+}
+
 priv fn ask_queue(mut s: State) {
+    // Spotify's would be empty.
+    if s.resting { return }
     s.queue_turn = s.turn
     s.ask(.Queue)
 }
@@ -961,11 +1043,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.track().is_none() { say(mut s, PICK_FIRST, mut cmds); return }
             pin(mut s)
             if s.player.take() is .Some(p) { p.playing = !on; s.player = .Some(p) }
+            if s.resting { wake(mut s); return }
             command(mut s, if on { .Pause } else { .Resume })
         }
         .Next => {
-            if s.queue.get_cloned(0) is .Some(t) { assume(mut s, t); drop_queued(mut s, 1) }
+            let rested = s.resting
+            if s.queue.get_cloned(0) is .Some(t) { assume(mut s, t); drop_queued(mut s, 1) } else if rested { return }
             s.seek = .None
+            if rested { wake(mut s); return }
             command(mut s, .Next)
         }
         .Previous => {
@@ -1163,6 +1248,12 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.full { turn_full(mut s, mut cmds) }
     s.account = .Out
     s.speaker = .Off
+    // The next listener may be someone else.
+    s.resting = false
+    s.last = systol.last.Last {}
+    s.row = []
+    s.kept = systol.last.Last { volume: s.kept.volume }
+    s.unkept = true
     s.setup = false
     s.adopted_ms = .None
     s.polling = false
@@ -1194,6 +1285,7 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
 
 /// Lets go of what belonged to the song that was playing.
 priv fn nothing_plays(mut s: State) {
+    s.resting = false
     s.queue = []
     s.liked = .None
     s.seek = .None
@@ -1210,19 +1302,26 @@ priv fn State.knows(s: State, player: Option<systol.api.Player>) -> bool {
 }
 
 priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
+    let silent = if player is .Some(p) { p.track.is_none() && !p.playing } else { true }
+    if silent && s.last.player.is_some() {
+        let device: Option<systol.api.Device> = if player is .Some(p) { p.device.clone() } else { .None }
+        rest(mut s, device)
+        player = s.player.clone()
+    } else { s.resting = false; if !silent { s.last = systol.last.Last {} } }
     s.calm_looks = if s.knows(player) { std.num.min(s.calm_looks + 1, 2) } else { 0 }
     let before = if s.track() is .Some(t) { t.uri } else { "" }
     s.player = player
     s.player_at_ms = s.now_ms
     // One that still waits to be sent is newer than this news.
     if s.volume_told == s.volume { s.volume = .None }
+    if s.here() && s.volume_now() != s.kept.volume { s.unkept = true }
     let device = if s.player is .Some(p) && p.device is .Some(d) { d.id.clone() } else { "" }
     for d in mut s.devices { d.active = d.id == device }
     // Counted from the last look, not from its answer: the next one then leaves with a tick of the clock
     // and wakes the window no more often.
     let pace = (if s.playing() { POLL_PLAYING_MS } else { POLL_IDLE_MS }) * (1 << s.calm_looks)
     let wait = if s.playing() { std.num.max(pace.saturating_sub(s.now_ms.saturating_sub(s.asked_ms)), 1000) } else { pace }
-    if s.track() is .Some(t) {
+    if s.track() is .Some(t) && !s.resting {
         want_playing(mut s, t)
         // A drag along the last song means nothing in this one.
         if t.uri != before { s.seek = .None }
@@ -1232,7 +1331,7 @@ priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
         if t.uri != before { ask_liked(mut s); forget_words(mut s) }
         if t.uri != before || s.queue_turn != s.turn { ask_queue(mut s) }
     } else {
-        nothing_plays(mut s)
+        if !s.resting { nothing_plays(mut s) }
         if s.adopted_ms is .Some(at) && s.now_ms < at + ADOPTED_WITHIN_MS { wait = LOOK_MS; s.calm_looks = 0 }
     }
     s.poll_at_ms = s.now_ms + wait
@@ -1271,7 +1370,8 @@ priv fn find_speaker(mut s: State) {
 
 /// Brings back the last song on this Mac, paused, when no device holds it.
 priv fn adopt(mut s: State) {
-    if s.adopted_ms.is_some() || s.polling || s.player.is_some() { return }
+    if s.adopted_ms.is_some() || s.polling { return }
+    if s.player is .Some(p) && (!s.resting || p.device.is_some()) { return }
     if s.speaker is .Ready { device } {
         s.adopted_ms = .Some(s.now_ms)
         command(mut s, .MoveTo { device: device.clone() })
@@ -1307,6 +1407,8 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
             // From before the last command, it would bring back a song that left the queue. The look after it asks again.
             if s.queue_turn != s.turn { return }
             s.queue = tracks
+            // It comes after each new song, so the song and what follows it are saved together.
+            s.unkept = true
             want_queue(mut s)
         }
         .Devices { all } => { s.devices = all; find_speaker(mut s) }
