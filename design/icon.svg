@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Systol</title>
+<defs>
+<path id="tile" d="M383.41 100L640.59 100C722.19 100 763 100 806.92 113.89C854.88 131.34 892.66 169.12 910.11 217.08C924 261 924 301.81 924 383.41L924 640.59C924 722.19 924 763 910.11 806.92C892.66 854.88 854.88 892.66 806.92 910.11C763 924 722.19 924 640.59 924L383.41 924C301.81 924 261 924 217.08 910.11C169.12 892.66 131.34 854.88 113.89 806.92C100 763 100 722.19 100 640.59L100 383.41C100 301.81 100 261 113.89 217.08C131.34 169.12 169.12 131.34 217.08 113.89C261 100 301.81 100 383.41 100Z"/><clipPath id="tileClip"><use href="#tile"/></clipPath>
+<filter id="tileSh" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="14"/></filter><filter id="tileSh2" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="4"/></filter>
+<filter id="rimHi" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+  <feComponentTransfer in="SourceAlpha" result="inv"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer>
+  <feGaussianBlur in="inv" stdDeviation="1.6"/><feOffset dx="0" dy="3" result="o"/>
+  <feFlood flood-color="#fff" flood-opacity="0.85"/><feComposite in2="o" operator="in"/><feComposite in2="SourceAlpha" operator="in"/></filter><filter id="rimSoft" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+  <feComponentTransfer in="SourceAlpha" result="inv"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer>
+  <feGaussianBlur in="inv" stdDeviation="16"/><feOffset dx="0" dy="14" result="o"/>
+  <feFlood flood-color="#fff" flood-opacity="0.3825"/><feComposite in2="o" operator="in"/><feComposite in2="SourceAlpha" operator="in"/></filter><filter id="rimLo" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+  <feComponentTransfer in="SourceAlpha" result="inv"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer>
+  <feGaussianBlur in="inv" stdDeviation="4"/><feOffset dx="0" dy="-4" result="o"/>
+  <feFlood flood-color="#000" flood-opacity="0.5"/><feComposite in2="o" operator="in"/><feComposite in2="SourceAlpha" operator="in"/></filter>
+<radialGradient id="bg" cx="0.5" cy="0" r="1.05" ><stop offset="0" stop-color="#45454d"/><stop offset="0.55" stop-color="#232328"/><stop offset="1" stop-color="#121215"/></radialGradient>
+<mask id="sm" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><path d="M664 398C664 308 602 270 512 270C418 270 356 318 356 390C356 462 420 490 512 512C604 534 668 562 668 634C668 706 606 754 512 754C422 754 360 716 360 626" fill="none" stroke="#fff" stroke-width="150"/></mask>
+<radialGradient id="dot" cx="0.5" cy="0.2" r="0.8" ><stop offset="0" stop-color="#ff6a72"/><stop offset="1" stop-color="#e8152f"/></radialGradient>
+<radialGradient id="redV" cx="512" cy="512" r="330" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ff3a50"/><stop offset="1" stop-color="#d8182f"/></radialGradient>
+<filter id="b3" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="3"/></filter><filter id="b16" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="16"/></filter><filter id="b24" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="24"/></filter>
+<filter id="deep" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+  <feComponentTransfer in="SourceAlpha" result="inv"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer>
+  <feGaussianBlur in="inv" stdDeviation="11"/><feOffset dx="0" dy="16" result="o"/>
+  <feFlood flood-color="#1a0005" flood-opacity="0.85"/><feComposite in2="o" operator="in"/><feComposite in2="SourceAlpha" operator="in"/></filter><filter id="deep2" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+  <feComponentTransfer in="SourceAlpha" result="inv"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer>
+  <feGaussianBlur in="inv" stdDeviation="3"/><feOffset dx="0" dy="5" result="o"/>
+  <feFlood flood-color="#000" flood-opacity="0.8"/><feComposite in2="o" operator="in"/><feComposite in2="SourceAlpha" operator="in"/></filter>
+<filter id="bead" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceAlpha" stdDeviation="5" result="h"/>
+<feSpecularLighting in="h" surfaceScale="9" specularConstant=".85" specularExponent="22" lighting-color="#ffd2cc" result="sp"><feDistantLight azimuth="-90" elevation="48"/></feSpecularLighting>
+<feComposite in="sp" in2="SourceAlpha" operator="in" result="sp2"/><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="sp2"/></feMerge></filter>
+</defs>
+<use href="#tile" transform="translate(0 14)" fill="#000" opacity=".30" filter="url(#tileSh)"/>
+<use href="#tile" transform="translate(0 4)" fill="#000" opacity=".28" filter="url(#tileSh2)"/>
+<use href="#tile" fill="url(#bg)"/>
+<g clip-path="url(#tileClip)">
+<g fill="none" stroke="#000" stroke-width="5" opacity=".5"><circle cx="512" cy="512" r="102"/><circle cx="512" cy="512" r="139"/><circle cx="512" cy="512" r="176"/><circle cx="512" cy="512" r="213"/><circle cx="512" cy="512" r="250"/><circle cx="512" cy="512" r="287"/><circle cx="512" cy="512" r="324"/><circle cx="512" cy="512" r="361"/><circle cx="512" cy="512" r="398"/><circle cx="512" cy="512" r="435"/><circle cx="512" cy="512" r="472"/><circle cx="512" cy="512" r="509"/><circle cx="512" cy="512" r="546"/><circle cx="512" cy="512" r="583"/></g>
+<g fill="none" stroke="#fff" stroke-width="1.6" opacity=".10"><circle cx="512" cy="515" r="102"/><circle cx="512" cy="515" r="139"/><circle cx="512" cy="515" r="176"/><circle cx="512" cy="515" r="213"/><circle cx="512" cy="515" r="250"/><circle cx="512" cy="515" r="287"/><circle cx="512" cy="515" r="324"/><circle cx="512" cy="515" r="361"/><circle cx="512" cy="515" r="398"/><circle cx="512" cy="515" r="435"/><circle cx="512" cy="515" r="472"/><circle cx="512" cy="515" r="509"/><circle cx="512" cy="515" r="546"/><circle cx="512" cy="515" r="583"/></g>
+<g filter="url(#b24)"><path d="M512 512L-18.58 154.12L154.12 -18.58Z" fill="#fff" opacity=".13"/><path d="M512 512L1042.58 869.88L869.88 1042.58Z" fill="#fff" opacity=".10"/></g>
+<path d="M664 398C664 308 602 270 512 270C418 270 356 318 356 390C356 462 420 490 512 512C604 534 668 562 668 634C668 706 606 754 512 754C422 754 360 716 360 626" fill="none" stroke="#ff2540" stroke-width="160" opacity=".35" filter="url(#b24)"/>
+<path d="M664 398C664 308 602 270 512 270C418 270 356 318 356 390C356 462 420 490 512 512C604 534 668 562 668 634C668 706 606 754 512 754C422 754 360 716 360 626" fill="none" stroke="#fff" stroke-width="157" opacity=".35" transform="translate(0 2)"/><path d="M664 398C664 308 602 270 512 270C418 270 356 318 356 390C356 462 420 490 512 512C604 534 668 562 668 634C668 706 606 754 512 754C422 754 360 716 360 626" fill="none" stroke="#050506" stroke-width="157"/>
+<g mask="url(#sm)"><rect width="1024" height="1024" fill="#3a020c"/>
+<g filter="url(#bead)"><circle cx="512" cy="512" r="50" fill="url(#dot)"/><g fill="none" stroke="url(#redV)" stroke-width="29"><circle cx="512" cy="512" r="84"/><circle cx="512" cy="512" r="121"/><circle cx="512" cy="512" r="158"/><circle cx="512" cy="512" r="195"/><circle cx="512" cy="512" r="232"/><circle cx="512" cy="512" r="269"/><circle cx="512" cy="512" r="306"/><circle cx="512" cy="512" r="343"/><circle cx="512" cy="512" r="380"/><circle cx="512" cy="512" r="417"/></g></g></g>
+<path d="M664 398C664 308 602 270 512 270C418 270 356 318 356 390C356 462 420 490 512 512C604 534 668 562 668 634C668 706 606 754 512 754C422 754 360 716 360 626" fill="none" stroke="#000" stroke-width="150" filter="url(#deep)"/><path d="M664 398C664 308 602 270 512 270C418 270 356 318 356 390C356 462 420 490 512 512C604 534 668 562 668 634C668 706 606 754 512 754C422 754 360 716 360 626" fill="none" stroke="#000" stroke-width="150" filter="url(#deep2)"/>
+<use href="#tile" fill="none" stroke="#fff" stroke-width="7" opacity=".2"/>
+</g>
+<use href="#tile" fill="#000" filter="url(#rimSoft)"/><use href="#tile" fill="#000" filter="url(#rimLo)"/><use href="#tile" fill="#000" filter="url(#rimHi)"/>
+</svg>

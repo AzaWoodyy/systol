@@ -176,6 +176,7 @@ A release is what `./install.sh` puts in the Applications folder, zipped with `d
 | `last.blood` | The volume and the song for the next start |
 | `main.blood` | Threads and window |
 | `install.sh`, `systol.icns` | The app in the Applications folder, and its icon |
+| `design/icon.svg` | The drawing of the icon. `systol.icns` has no 16 or 32 px version of it: macOS puts a grey frame around those |
 | `bench/`, `docs/` | The benchmark with its results, and the pictures of this page |
 
 ## License
