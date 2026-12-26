@@ -193,6 +193,8 @@ pub struct State {
     /// What the device was last told, and whether to wait before telling it more.
     pub volume_told: Option<u64> = .None
     pub volume_rests: bool = false
+    /// It was set while this Mac got ready, and no device has heard of it.
+    pub volume_waits: bool = false
     /// Until when Spotify asked for a break.
     pub break_ms: u64 = 0
     /// How far the clock of this Mac is ahead of UTC, in seconds.
@@ -419,11 +421,16 @@ pub fn State.progress(s: State) -> u64 {
     std.num.min(p.progress_ms + gone, t.duration_ms)
 }
 
-/// `.None` when no device is active or it has no volume control.
+/// `.None` when the device has no volume control, or when there is none and this Mac is not about to be one.
 pub fn State.volume_now(s: State) -> Option<u64> {
     if s.volume.is_some() { return s.volume }
-    let .Some(p) = s.player else { return .None }
-    if p.device is .Some(d) { d.volume } else { .None }
+    if s.player is .Some(p) && p.device is .Some(d) { return d.volume }
+    if s.stands_in() { .Some(s.kept.volume ?? systol.speaker.VOLUME) } else { .None }
+}
+
+/// No device is known, and this Mac plays the next song. It is as loud as it was last, which nobody has to ask Spotify.
+priv fn State.stands_in(s: State) -> bool {
+    !(if s.player is .Some(p) { p.device.is_some() } else { false }) && (s.speaker is .Starting || s.speaker is .Ready { .. })
 }
 
 pub fn State.title(s: State) -> str {
@@ -920,6 +927,8 @@ priv fn ask_liked(mut s: State) {
 /// Passes the volume on while the hand still moves it, a few times a second, and its last value always.
 priv fn tell_volume(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let .Some(percent) = s.volume else { return }
+    if s.stands_in() { s.kept.volume = .Some(percent) }
+    if s.awaits() { s.volume_waits = true; return }
     if s.volume_rests || s.volume_told == s.volume { return }
     s.volume_rests = true
     let left = s.break_ms.saturating_sub(s.now_ms)
@@ -929,6 +938,13 @@ priv fn tell_volume(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if left > 0 || s.open_presses > 0 { s.poll_at_ms = s.now_ms + left + SETTLE_MS; return }
     s.volume_told = s.volume
     command(mut s, .Volume { percent })
+}
+
+/// Sends the volume that waited once this Mac is ready. Another device that turned up has a volume of its own.
+priv fn let_volume_go(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !s.volume_waits || s.awaits() { return }
+    s.volume_waits = false
+    if s.stands_in() || s.here() { tell_volume(mut s, mut cmds) } else { s.volume = .None }
 }
 
 priv fn play_row(mut s: State, at: u64) {
@@ -992,6 +1008,7 @@ priv fn Msg.outside(m: Msg) -> bool {
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     apply(mut s, msg, mut cmds)
     let_go(mut s)
+    let_volume_go(mut s, mut cmds)
 }
 
 priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -1431,6 +1448,7 @@ priv fn adopt(mut s: State) {
 pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>) {
     take_in(mut s, r, mut cmds)
     let_go(mut s)
+    let_volume_go(mut s, mut cmds)
 }
 
 priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>) {
