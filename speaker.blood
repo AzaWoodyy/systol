@@ -5,7 +5,7 @@ namespace systol.speaker
 /// The name Spotify's apps show for this Mac.
 pub const NAME: str = "Systol"
 /// How loud this Mac is before anyone set it.
-priv const VOLUME: u64 = 40
+pub const VOLUME: u64 = 40
 pub const KEY_PAGE: str = "https://developer.spotify.com/dashboard/soloist"
 priv const DOWNLOAD: str = "https://soloist-builds.spotifycdn.com/soloist_release_osx_arm64.tar.gz"
 /// A build stops working 90 days after its date, and says so with this exit code.
