@@ -290,6 +290,22 @@ fn blind(mut w: ui.Scene<systol.app.Msg>, mut s: systol.app.State, tabs: u64) ->
     found
 }
 
+test "the play mark sits 2 points right of the middle of its button, the pause mark in the middle" {
+    let s = house()
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    let play = ui.key("root").child("over").child("isle").child("low").child("bar").child("keys").child("play")
+    for lead in [0.0f32, 2.0f32] {
+        let (button, mark) = (w.rect_of(play) ?? ui.Rect.zero(), w.rect_of(play.child("mark").child("s")) ?? ui.Rect.zero())
+        assert mark.w > 0.0 && std.f32.abs(mark.x + mark.w / 2.0 - (button.x + button.w / 2.0) - lead) < 0.1
+        if s.playing() { press(mut w, mut s, play.child("hit"), 0.5) }
+        settle(mut w, mut s, mut sh, mut ns)
+    }
+    assert !s.playing()
+}
+
 test "every control that Tab reaches shows it" {
     let s = house()
     s.lists.items = s.lists.items.slice(0, 3)
