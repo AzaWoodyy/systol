@@ -29,6 +29,9 @@ pub extern service MacSys {
     /// What was pressed on the keyboard or in Control Center since the last call, one at a time, as
     /// [[systol.app.key]] knows it, or 0.
     fn pressed() -> i64 = "systol_pressed"
+    /// Puts the bars of the song that plays at `x` and `y`, in points from the top left of the window, or takes them
+    /// away when `how` is 0. With 1 they stand still, with 2 they move, without drawing the window again.
+    fn bars(how: i32, x: f32, y: f32, rgb: u32) = "systol_bars"
     /// Empties the pipe. Call it before reading the messages.
     fn woken() = "systol_woken"
 }
