@@ -110,7 +110,9 @@ priv fn isle_bar(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
             })
             v.stack("play", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0) }) { mut v =>
                 v.button_box("hit", if on { "Pause" } else { "Play" }, .Fill, .Fill, hit, .TogglePlay)
-                v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                // The triangle is heavy on its left: centered by its edges, it looks off. This moves it 2 points right.
+                let lead: f32 = if on { 0.0 } else { 4.0 }
+                v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: lead, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                     v.decorative()
                     v.system_symbol("s", if on { "pause.fill" } else { "play.fill" }, 28.0, 16.0, 2, .Color { color: c(look.ground) })
                 }
