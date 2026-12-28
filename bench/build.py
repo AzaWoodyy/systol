@@ -1,9 +1,9 @@
 """Builds Systol for a measurement: build.py SOURCE NAME [alone|fake]
 
 SOURCE is a checkout of Systol. NAME, such as systol-now, becomes the program, its own keychain entry and the
-folder of its saved song, so the Systol you use is left alone. Lyrics are off in it until you turn them on. `alone`
-never starts Soloist, the player. Sign the build in once with `./NAME --connect CLIENT_ID`: it prints the page to
-open instead of opening it.
+folder of its saved song, so the Systol you use is left alone. Lyrics are off in it until you turn them on.
+`alone` never starts Soloist, the player: the others share its program and key with the Systol you use. Sign the
+build in once with `./NAME --connect CLIENT_ID`: it prints the page to open instead of opening it.
 
 `fake` is `alone` and talks to fake.py instead of Spotify: no account, no sign-in, and nothing off your quota.
 """

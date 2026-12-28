@@ -33,7 +33,7 @@ python3 play.py login && python3 play.py state
 rm token.json
 ```
 
-Each app plays on a device of its own name, so to compare several, call `run.sh play 1` once per app and round with its `DEVICE`, and change the order every round. The names are in the device list of any Spotify app.
+Each app plays on a device of its own name, so to compare several, call `run.sh play 1` once per app and round with its `DEVICE`, and change the order every round. Every line then says round 1, which the report does not read. The names are in the device list of any Spotify app.
 
 A signed-in build uses the request quota of your developer account, which all your dashboard apps share. To try something that needs no real music, build with `fake` instead. That build needs no account and talks to `fake.py`, a pretend Spotify on this Mac that counts the requests:
 
