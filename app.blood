@@ -304,6 +304,8 @@ pub struct State {
     /// When the player started, and when to look for it among the devices again.
     pub speaker_since_ms: u64 = 0
     pub speaker_look_ms: u64 = 0
+    /// The player that runs now could not sign in, so picking it in Spotify is no help.
+    pub refused: bool = false
     /// The id of this Mac's player, once it was among the devices. It keeps it when it starts again.
     pub mac: str = ""
     /// When this Mac last played or was told something. See [[State.sleeps_ms]].
@@ -1738,9 +1740,11 @@ priv fn hear(mut s: State, news: systol.speaker.News) {
             s.own_id = id.clone()
             s.own_name = name.clone()
             s.speaker = .Starting
+            s.refused = false
             s.speaker_since_ms = std.num.max(s.now_ms, s.break_ms)
             s.speaker_look_ms = if s.mac.is_empty() { s.break_ms } else { std.num.max(s.now_ms + SIGNED_IN_MS, s.break_ms) }
         }
+        .Refused => s.refused = true
         // The music goes on where it stopped, as soon as it can.
         .Restarting => if !(s.speaker is .Asleep) {
             let on = s.here() && s.playing() && s.held.is_empty() && s.now_ms >= s.break_ms

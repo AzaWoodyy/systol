@@ -11,6 +11,8 @@ priv const DOWNLOAD: str = "https://soloist-builds.spotifycdn.com/soloist_releas
 priv const EXPIRED: u8 = 10
 /// What `lockf` answers when another player holds the lock.
 priv const TAKEN: u8 = 75
+/// What Soloist prints when it could not sign in. It says so for a wrong key and also without a network, and runs on.
+priv const REFUSED: str = "login failed"
 /// Days after which a rest is used to get the next build, long before this one stops working.
 priv const OLD: str = "30"
 /// How long to wait before each new start of a player that stopped by itself. After the last one it stays off.
@@ -35,6 +37,8 @@ pub enum News {
     Installing
     /// Another Mac on the account may run Systol too, so `id` tells which device is this one, and `name` does when there is none.
     Running { id: Option<str>, name: str }
+    /// It runs, and could not sign in.
+    Refused
     Restarting
     Stopped { why: str }
 }
@@ -104,23 +108,26 @@ priv fn script(text: str, args: Vec<str>) -> std.sys.IoChild needs { std.sys.Pro
     let cmd = std.sys.command("/bin/sh")
     for a in ["-c", text.clone(), "systol"] { std.sys.arg(mut cmd, a) }
     for a in args { std.sys.arg(mut cmd, a) }
-    std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false })?
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false })?
 }
 
-/// Waits up to `ms` for something new to do, then looks whether `child` has ended.
-priv fn look(mut child: std.sys.IoChild, orders: std.sync.Channel<Order>, ms: u64) -> Option<End> {
+/// Waits up to `ms` for something new to do, then looks what `child` said and whether it has ended.
+priv fn look(mut child: std.sys.IoChild, orders: std.sync.Channel<Order>, replies: std.sync.Channel<systol.worker.Reply>, ms: u64) -> Option<End> needs { systol.mac.Bell } {
     match orders.recv_timeout(ms * 1_000_000) {
         .Ok(order) => return .Some(.Told { order: order.clone() })
         .Err(.Closed) => return .Some(.Closing)
         .Err(.Timeout) => {}
     }
+    let said = std.bytes.Bytes.new()
+    let _ = child.read_stdout_within(mut said, 0) catch { std.sys.IoError { .. } => 0 }
+    if std.text.from_utf8_lossy(said.view_of()).contains(REFUSED) { tell(replies, .Refused) }
     let ended = child.wait_within(0) catch { std.sys.IoError { .. } => return .Some(.Exit { code: .None }) }
     if ended is .Some(e) { .Some(.Exit { code: if e is .Code { code } { .Some(code) } else { .None } }) } else { .None }
 }
 
 /// Waits for `child` to end or for something new to do, whichever comes first.
-priv fn watch(mut child: std.sys.IoChild, orders: std.sync.Channel<Order>, every_ms: u64) -> End {
-    loop { if look(mut child, orders, every_ms) is .Some(end) { return end } }
+priv fn watch(mut child: std.sys.IoChild, orders: std.sync.Channel<Order>, replies: std.sync.Channel<systol.worker.Reply>, every_ms: u64) -> End needs { systol.mac.Bell } {
+    loop { if look(mut child, orders, replies, every_ms) is .Some(end) { return end } }
 }
 
 /// Where Soloist writes down the port of its [[systol.socket]].
@@ -142,15 +149,15 @@ priv fn own_name() -> str needs { std.sys.Process } {
 }
 
 /// Watches the player, and passes its port on as soon as it has one. The window works without, on the Web API alone.
-priv fn follow(mut child: std.sys.IoChild, base: str, orders: std.sync.Channel<Order>, asks: std.sync.Channel<systol.socket.Ask>) -> End needs { std.sys.Fs } {
+priv fn follow(mut child: std.sys.IoChild, base: str, orders: std.sync.Channel<Order>, asks: std.sync.Channel<systol.socket.Ask>, replies: std.sync.Channel<systol.worker.Reply>) -> End needs { systol.mac.Bell, std.sys.Fs } {
     // It may first wait five seconds for the player before it to end.
     for _ in 0..100 {
-        if look(mut child, orders, 100) is .Some(end) { return end }
+        if look(mut child, orders, replies, 100) is .Some(end) { return end }
         let text = std.sys.Fs.read_text(port_file(base)) catch { std.sys.IoError { .. } | std.Malformed => continue }
         let port = std.num.parse_u64(text.trim()) catch { std.Malformed { .. } | std.Overflow => continue }
         if port > 0 && port < 65_536 { let _ = asks.send(.Open { port: port.to_u16() }); break }
     }
-    watch(mut child, orders, 2_000)
+    watch(mut child, orders, replies, 2_000)
 }
 
 /// Lets the player close by itself, which takes it off the account's list of active devices.
@@ -161,10 +168,10 @@ priv fn stop(move child: std.sys.IoChild) needs { std.sys.Process } {
 }
 
 /// Runs a short script, with `input` as a line on its standard input.
-priv fn finish(text: str, args: Vec<str>, input: str, orders: std.sync.Channel<Order>) -> End needs { std.sys.Process } {
+priv fn finish(text: str, args: Vec<str>, input: str, orders: std.sync.Channel<Order>, replies: std.sync.Channel<systol.worker.Reply>) -> End needs { systol.mac.Bell, std.sys.Process } {
     let child = script(text, args) catch { std.sys.IoError { .. } => return .Exit { code: .None } }
     if !input.is_empty() && (try child.write_all(std.bytes.of_str("$input\n"))).is_err() { child.abort(); return .Exit { code: .None } }
-    let end = watch(mut child, orders, 200)
+    let end = watch(mut child, orders, replies, 200)
     child.abort()
     end
 }
@@ -206,21 +213,21 @@ priv fn obey(base: str, cache: str, order: Order, mut pauses: Vec<u64>, orders: 
     }
     if order is .Rest {
         // Nobody waits for this. If it fails, the program in use stays, and the next rest tries again.
-        return if finish(FETCH, [base.clone(), DOWNLOAD, OLD], "", orders) is .Told { order: later } { .Some(later) } else { .None }
+        return if finish(FETCH, [base.clone(), DOWNLOAD, OLD], "", orders, replies) is .Told { order: later } { .Some(later) } else { .None }
     }
     let program = "$base/bin/soloist"
     if order is .Start && !has("$base/soloist/credentials/api_key") { tell(replies, .NeedsKey); return .None }
     let fresh = !has(program)
     if fresh {
         tell(replies, .Installing)
-        match finish(FETCH, [base.clone(), DOWNLOAD, "0"], "", orders) {
+        match finish(FETCH, [base.clone(), DOWNLOAD, "0"], "", orders, replies) {
             .Exit { code } => if code != .Some(0) { tell(replies, .Stopped { why: "the player did not download" }); return .None }
             .Told { order: later } => return .Some(later)
             .Closing => return .None
         }
     }
     if order is .Install { key } {
-        match finish(SAVE_KEY, [base.clone()], key, orders) {
+        match finish(SAVE_KEY, [base.clone()], key, orders, replies) {
             .Exit { code } => if code != .Some(0) { tell(replies, .Stopped { why: "the key was not saved" }); return .None }
             .Told { order: later } => return .Some(later)
             .Closing => return .None
@@ -235,7 +242,7 @@ priv fn obey(base: str, cache: str, order: Order, mut pauses: Vec<u64>, orders: 
     let child = script(PLAY, [base.clone(), name.clone(), cache.clone(), "$volume"]) catch { std.sys.IoError { .. } => { tell(replies, .Stopped { why: "the player did not start" }); return .None } }
     tell(replies, .Running { id, name })
     let since = std.sync.wait_clock_ns()
-    let end = if stale { watch(mut child, orders, 2_000) } else { follow(mut child, base, orders, asks) }
+    let end = if stale { watch(mut child, orders, replies, 2_000) } else { follow(mut child, base, orders, asks, replies) }
     stop(move child)
     match end {
         .Told { order: later } => .Some(later)
