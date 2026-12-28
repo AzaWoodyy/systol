@@ -53,7 +53,8 @@ fn started_at(base: str) -> str needs { systol.mac.Bell, std.sys.Process, std.sy
     let orders = std.sync.Channel.new<Order>(0)
     let asks = std.sync.Channel.new<systol.socket.Ask>(0)
     let replies = std.sync.Channel.new<systol.worker.Reply>(0)
-    let _ = obey(base, "$base/cache", .Start, orders, asks, replies)
+    let pauses: Vec<u64> = []
+    let _ = obey(base, "$base/cache", .Start, mut pauses, orders, asks, replies)
     std.sync.Channel.release(move orders)
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move replies)
@@ -73,5 +74,32 @@ test "the player starts as loud as it last was" {
         assert started_at(base)? == "40"
         systol.last.write(base, systol.last.Last { volume: .Some(73) })?
         assert started_at(base)? == "73"
+    }
+}
+
+test "a player that stops by itself starts again after each pause, and then stays off" {
+    provide { systol.mac.Bell, std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer t.close_quiet()
+        let base = "${t.path()}/Systol"
+        std.sys.Fs.make_dir_all("$base/bin")?
+        std.sys.Fs.make_dir_all("$base/soloist/credentials")?
+        std.sys.write_text("$base/soloist/credentials/api_key", "k")?
+        std.sys.write_text("$base/bin/soloist", STAND_IN)?
+        allow("700", "$base/bin/soloist")?
+        let orders = std.sync.Channel.new<Order>(0)
+        let asks = std.sync.Channel.new<systol.socket.Ask>(0)
+        let replies = std.sync.Channel.new<systol.worker.Reply>(0)
+        let pauses: Vec<u64> = [20]
+        assert obey(base, "$base/cache", .Start, mut pauses, orders, asks, replies) == .Some(.Start)
+        assert obey(base, "$base/cache", .Start, mut pauses, orders, asks, replies) == .None
+        // A rest downloads nothing while the program is new.
+        assert obey(base, "$base/cache", .Rest, mut pauses, orders, asks, replies) == .None && has("$base/bin/soloist")
+        let news: Vec<News> = []
+        while replies.try_recv() is .Ok(r) { if r is .Speaker { news: n } { news.push(n.clone()) } }
+        assert news == [.Running, .Restarting, .Running, .Stopped { why: "the player stopped" }]
+        std.sync.Channel.release(move orders)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move replies)
     }
 }

@@ -12,18 +12,26 @@ priv const DOWNLOAD: str = "https://soloist-builds.spotifycdn.com/soloist_releas
 priv const EXPIRED: u8 = 10
 /// What `lockf` answers when another player holds the lock.
 priv const TAKEN: u8 = 75
+/// Days after which a rest is used to get the next build, long before this one stops working.
+priv const OLD: str = "30"
+/// How long to wait before each new start of a player that stopped by itself. After the last one it stays off.
+priv const PAUSES_MS: [u64; 3] = [2_000, 10_000, 30_000]
+/// A player that ran this long has all of them again.
+priv const STEADY_NS: u64 = 60_000_000_000
 
 @derive(Eq, Show)
 pub enum Order {
     Start
     /// Downloads the player when it is missing, and saves the user's own Soloist key with it.
     Install { key: str }
+    /// Stops the player until the next [[Start]].
+    Rest
     /// Deletes the key and the account it plays for.
     Forget
 }
 
 @derive(Eq, Show)
-pub enum News { NeedsKey, Installing, Running, Stopped { why: str } }
+pub enum News { NeedsKey, Installing, Running, Restarting, Stopped { why: str } }
 
 /// What the window knows about the player.
 @derive(Eq, Show)
@@ -36,12 +44,19 @@ pub enum Speaker {
     /// Still not among them, so no Spotify app has picked it yet.
     Unpaired
     Ready { device: str }
+    /// Stopped, because nothing played here for a while.
+    Asleep
+    /// It stopped by itself, and starts again in a moment.
+    Restarting
     Failed { why: str }
 }
 
-/// `$1` is Systol's folder. Only a program signed by Spotify replaces the one in use.
+/// `$1` is Systol's folder. Does nothing when the program there is younger than `$3` days. Only Soloist itself, signed
+/// by Spotify with a certificate that Apple gave it, replaces the one in use: this is the requirement in its own signature.
 priv const FETCH: str = r#"set -eu
 umask 077
+# The archive gives the file a date of its own, but not this one, which is when it got here.
+[ "$3" = 0 ] || [ -n "$(find "$1/bin/soloist" -ctime +"$3")" ] || exit 0
 mkdir -p "$1/bin"
 # A download killed half way leaves its folder behind. One that still runs is younger than this.
 find "$1/bin" -maxdepth 1 -name 'new.*' -mmin +10 -exec rm -rf {} + || :
@@ -49,7 +64,7 @@ new=$(mktemp -d "$1/bin/new.XXXXXX")
 trap 'rm -rf "$new"' EXIT
 curl -fsSL --proto '=https' --proto-redir '=https' --max-time 180 -o "$new/soloist.tgz" "$2"
 tar -xzf "$new/soloist.tgz" -C "$new" soloist
-codesign --verify --strict -R '=anchor apple generic and certificate leaf[subject.OU] = "2FNC3A47ZF"' "$new/soloist"
+codesign --verify --strict -R '=identifier "com.spotify.soloist" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "2FNC3A47ZF"' "$new/soloist"
 mv -f "$new/soloist" "$1/bin/soloist"
 "#
 
@@ -143,9 +158,13 @@ pub fn valid_key(key: str) -> bool {
 pub fn run(home: str, orders: std.sync.Channel<Order>, asks: std.sync.Channel<systol.socket.Ask>, replies: std.sync.Channel<systol.worker.Reply>) needs { systol.mac.Bell, std.sys.Process, std.sys.Fs } {
     let base = "$home/Library/Application Support/Systol"
     let next: Option<Order> = .None
+    let pauses = PAUSES_MS.to_vec()
     loop {
-        let order = if next.take() is .Some(o) { o } else { orders.recv() catch { std.sync.ChannelClosed => return } }
-        next = obey(base, "$home/Library/Caches/Systol", order, orders, asks, replies)
+        let order = if next.take() is .Some(o) { o } else {
+            pauses = PAUSES_MS.to_vec()
+            orders.recv() catch { std.sync.ChannelClosed => return }
+        }
+        next = obey(base, "$home/Library/Caches/Systol", order, mut pauses, orders, asks, replies)
     }
 }
 
@@ -156,20 +175,24 @@ priv fn tell(replies: std.sync.Channel<systol.worker.Reply>, move news: News) ne
     systol.mac.Bell.ring()
 }
 
-/// Does `order`, and gives back the one that interrupted it.
-priv fn obey(base: str, cache: str, order: Order, orders: std.sync.Channel<Order>, asks: std.sync.Channel<systol.socket.Ask>, replies: std.sync.Channel<systol.worker.Reply>) -> Option<Order>
+/// Does `order`, and gives back what to do next: the order that interrupted it, or another start after the first of `pauses`.
+priv fn obey(base: str, cache: str, order: Order, mut pauses: Vec<u64>, orders: std.sync.Channel<Order>, asks: std.sync.Channel<systol.socket.Ask>, replies: std.sync.Channel<systol.worker.Reply>) -> Option<Order>
     needs { systol.mac.Bell, std.sys.Process, std.sys.Fs }
 {
     if order is .Forget {
         if (try std.sys.Fs.remove_tree("$base/soloist")).is_err() { let _ = replies.send(.PlayerKept); systol.mac.Bell.ring() }
         return .None
     }
+    if order is .Rest {
+        // Nobody waits for this. If it fails, the program in use stays, and the next rest tries again.
+        return if finish(FETCH, [base.clone(), DOWNLOAD, OLD], "", orders) is .Told { order: later } { .Some(later) } else { .None }
+    }
     let program = "$base/bin/soloist"
     if order is .Start && !has("$base/soloist/credentials/api_key") { tell(replies, .NeedsKey); return .None }
     let fresh = !has(program)
     if fresh {
         tell(replies, .Installing)
-        match finish(FETCH, [base.clone(), DOWNLOAD], "", orders) {
+        match finish(FETCH, [base.clone(), DOWNLOAD, "0"], "", orders) {
             .Exit { code } => if code != .Some(0) { tell(replies, .Stopped { why: "the player did not download" }); return .None }
             .Told { order: later } => return .Some(later)
             .Closing => return .None
@@ -188,6 +211,7 @@ priv fn obey(base: str, cache: str, order: Order, orders: std.sync.Channel<Order
     let stale = (try std.sys.Fs.remove(port_file(base))).is_err() && has(port_file(base))
     let child = script(PLAY, [base.clone(), NAME, cache.clone(), "$volume"]) catch { std.sys.IoError { .. } => { tell(replies, .Stopped { why: "the player did not start" }); return .None } }
     tell(replies, .Running)
+    let since = std.sync.wait_clock_ns()
     let end = if stale { watch(mut child, orders, 2_000) } else { follow(mut child, base, orders, asks) }
     stop(move child)
     match end {
@@ -195,6 +219,17 @@ priv fn obey(base: str, cache: str, order: Order, orders: std.sync.Channel<Order
         .Closing => .None
         .Exit { code } => {
             if code == .Some(EXPIRED) && !fresh && (try std.sys.Fs.remove_tree(program)).is_ok() { return .Some(.Start) }
+            if std.sync.wait_clock_ns() - since > STEADY_NS { pauses = PAUSES_MS.to_vec() }
+            // Right after a new key, the key is what is wrong.
+            if code != .Some(EXPIRED) && code != .Some(TAKEN) && !(order is .Install { .. }) && !pauses.is_empty() {
+                tell(replies, .Restarting)
+                let ms = pauses.remove(0) ?? 0
+                return match orders.recv_timeout(ms * 1_000_000) {
+                    .Ok(later) => .Some(later.clone())
+                    .Err(.Timeout) => .Some(.Start)
+                    .Err(.Closed) => .None
+                }
+            }
             let why = if code == .Some(EXPIRED) { "Spotify has no newer version of it yet" } else if code == .Some(TAKEN) { "another Systol already plays here" } else { "the player stopped" }
             tell(replies, .Stopped { why })
             .None
