@@ -53,7 +53,7 @@ priv fn header(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let name = type_style(mut v, 26.0, systol.look.WORDMARK, systol.look.RED)
     v.stack("bar", ui.Box { w: .Fill, h: .Fixed(HEAD_H) }) { mut v =>
         v.row("bare", ui.Box { w: .Fill, h: .Fill }) { mut v => v.spacer("s", .Fill, .Fill) }
-        v.on_input({ move ev => if ev.kind is .Down { clicks, .. } { ui.Reply.Send(systol.app.Msg.MoveWindow { twice: clicks == 2 }) } else { ui.Reply<systol.app.Msg>.Pass } })
+        v.on_input({ move ev => if ev.kind is .Down { button: .Left, clicks } { ui.Reply.Send(systol.app.Msg.MoveWindow { twice: clicks == 2 }) } else { ui.Reply<systol.app.Msg>.Pass } })
         v.row("head", ui.Box { h: .Fixed(HEAD_H), align: .Center, gap: 22.0, style: pad }) { mut v =>
             v.text("name", NAME, name)
             tab(mut v, look, "lists", "Playlists", s.source is .Playlists, .Go { source: .Playlists })
