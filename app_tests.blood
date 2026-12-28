@@ -1753,6 +1753,17 @@ test "while this Mac plays, the window follows Soloist and hardly asks Spotify" 
     assert asks_now(mut s) == 1
 }
 
+test "the clock stands still while Soloist loads" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Heard { now: .Some(systol.socket.Now { still: true, ..heard(playing("a", 60_000)) }) }, mut cmds)
+    s.now_ms = 9000
+    assert s.playing() && s.progress() == 60_000
+    receive(mut s, .Heard { now: .Some(heard(playing("a", 60_001), 9000)) }, mut cmds)
+    s.now_ms = 10_000
+    assert s.progress() == 61_001
+}
+
 test "Soloist is not believed until Spotify says that this Mac plays the same" {
     let phone = systol.api.Device { id: "phone", name: "Phone", volume: .Some(5) }
     let paused = systol.api.Player { playing: false, ..playing("a", 0) }
