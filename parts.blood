@@ -52,6 +52,50 @@ priv fn line(mut v: ui.View<systol.app.Msg>, key: str, text: str, width: f32, si
     v.text(key, shown, st)
 }
 
+/// Words that open a page. Says how wide they came out.
+priv fn link(mut v: ui.View<systol.app.Msg>, key: str, text: str, width: f32, size: f32, rgb: u32, lit: u32, move msg: systol.app.Msg) -> f32 {
+    let font = ui.Font.sized(size, systol.look.TEXT)
+    let shown = fit(mut v, text, width, font)
+    let w = std.f32.ceil(v.measure_text(shown, font))
+    let st = v.style(ui.Style {
+        font, corners: .Sharp, pad: ui.Insets.xy(0.0, 0.0), focus_for: v.scope_id().child(key), color: .Some(c(rgb)), hover_color: .Some(c(lit))
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear())
+    })
+    v.button_styled(key, shown, st, move msg)
+    w
+}
+
+/// Who made `t`, and with `album` what it is on. Each name opens its page.
+priv fn credits(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, t: systol.api.Track, width: f32, album: bool) {
+    let parts: Vec<(str, Option<systol.worker.Source>)> = []
+    if t.makers.is_empty() { parts.push((t.artists.clone(), .None)) }
+    for m in t.makers {
+        if !parts.is_empty() { parts.push((", ", .None)) }
+        parts.push((m.name.clone(), if m.page() is .Some(a) { .Some(.Artist(a)) } else { .None }))
+    }
+    if album && !t.album.is_empty() {
+        parts.push((" · ", .None))
+        parts.push((t.album.clone(), if t.record() is .Some(a) { .Some(.Album(a)) } else { .None }))
+    }
+    let font = ui.Font.sized(12.0, systol.look.TEXT)
+    let muted = type_style(mut v, 12.0, systol.look.TEXT, look.muted)
+    v.row("by", ui.Box { w: .Fixed(width) }) { mut v =>
+        let left = width
+        for i in 0..parts.len() {
+            let (text, to) = parts[i]
+            // Room for a letter and the dots at least.
+            if left < 16.0 { break }
+            if to is .Some(source) { left -= link(mut v, "$i", text, left, 12.0, look.muted, look.ink, .Go { source: source.clone() }) }
+            else {
+                let shown = fit(mut v, text, left, font)
+                let w = std.f32.ceil(v.measure_text(shown, font))
+                v.text_box("$i", shown, .Fixed(w), .Hug, muted)
+                left -= w
+            }
+        }
+    }
+}
+
 priv fn hash(n: u64) -> f32 {
     let x = std.f32.sin(n.to_f32() * 12.9898) * 43758.547
     x - std.f32.floor(x)

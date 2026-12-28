@@ -165,7 +165,7 @@ priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover:
                 v.row("title", ui.Box { w: .Fixed(text_w), pad: inset(room, 0.0) }) { mut v =>
                     line(mut v, "t", t.title, text_w - room, 13.0, systol.look.TEXT, if plays { look.red_ink } else { look.ink })
                 }
-                line(mut v, "by", t.artists, text_w, 12.0, systol.look.TEXT, look.muted)
+                credits(mut v, look, t, text_w, !(s.source is .Album(_)))
             }
             let shy = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true })
             v.row("shy", ui.Box { w: .Fixed(keys_w), h: .Fixed(32.0), style: shy }) { mut v =>
@@ -292,9 +292,9 @@ priv fn artist(s: systol.app.State, a: systol.api.Collection, mut v: ui.View<sys
     let look = systol.look.look(s.dark)
     v.col("artist", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
         v.col("top", ui.Box { w: .Fill, gap: 10.0, pad: inset(SIDE, 6.0) }) { mut v =>
-            back(mut v, look, "‹ Back")
+            back(mut v, look, way_back(s))
             v.row("who", ui.Box { align: .Center, gap: 16.0 }) { mut v =>
-                cover(mut v, s, a.art, 64.0, 32.0)
+                if !a.art.is_empty() { cover(mut v, s, a.art, 64.0, 32.0) }
                 line(mut v, "name", a.title, v.width() - SIDE * 2.0 - 80.0, 28.0, systol.look.TEXT, look.ink)
             }
         }
@@ -317,7 +317,7 @@ priv fn page(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     // The cover travels, and the rest comes up behind it. Each part lies on the stage itself:
     // the toolkit fades in what is new, but not what is new inside something new.
     let rise = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: .Curve(motion.Spring { duration: 0.42, bounce: 0.0 }) })
-    if of.is_some() { v.col("back${s.visit}", ui.Box { w: .Hug, pad: inset(SIDE, 6.0), style: rise }) { mut v => back(mut v, look, if s.trail.is_empty() { "‹ All covers" } else { "‹ Back" }) } }
+    if of.is_some() { v.col("back${s.visit}", ui.Box { w: .Hug, pad: inset(SIDE, 6.0), style: rise }) { mut v => back(mut v, look, way_back(s)) } }
     v.col("cover${s.visit}", ui.Box { w: .Hug, pad: inset(SIDE, 40.0) }) { mut v =>
         cover(mut v, s, if of is .Some(a) { a.art.clone() } else { "" }, side, 8.0, if of is .Some(a) { .Some(a.id.clone()) } else { .None })
     }
@@ -380,6 +380,9 @@ priv fn rest(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     else if s.next.is_some() { v.text("part", "These come from the first $of.", muted) }
     if s.next.is_some() { pill(mut v, look, "more", if s.broken { "Try again" } else { "Look further" }, false, .More) }
 }
+
+/// A wall is the usual way back. From elsewhere, such as a list whose song named the album, it is just back.
+priv fn way_back(s: systol.app.State) -> str { if s.trail.is_empty() || s.trail[s.trail.len() - 1].is_wall() && !(s.trail[s.trail.len() - 1] is .Artist(_)) { "‹ All covers" } else { "‹ Back" } }
 
 priv fn back(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, label: str) {
     let st = v.style(ui.Style {

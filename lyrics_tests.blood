@@ -15,7 +15,7 @@ test "a sheet is timed, plain or missing" {
 }
 
 test "LRCLIB hears the song's title, first artist, album and length, and nothing else" {
-    let t = systol.api.Track { uri: "spotify:track:secret", title: "A & B", artists: "One, Two", lead: 3, album: "C", duration_ms: 200_600 }
+    let t = systol.api.Track { uri: "spotify:track:secret", title: "A & B", artists: "One, Two", makers: [systol.api.Maker { name: "One" }, systol.api.Maker { name: "Two" }], album: "C", duration_ms: 200_600 }
     assert address(t) == "https://lrclib.net/api/get?track_name=A%20%26%20B&artist_name=One&album_name=C&duration=201"
 }
 

@@ -96,8 +96,10 @@ priv fn isle_bar(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
         cover(mut v, s, if t is .Some(x) { x.art_large.clone() } else { "" }, 52.0, 8.0)
         let w: f32 = WIDE - 552.0
         v.col("names", ui.Box { w: .Fixed(w), gap: 2.0 }) { mut v =>
-            line(mut v, "title", if t is .Some(x) { x.title.clone() } else { "Nothing playing" }, w, 14.0, systol.look.TEXT, look.ink)
-            line(mut v, "by", if !s.held.is_empty() { "Starting this Mac…" } else if t is .Some(x) { x.artists.clone() } else { "Pick a song to start" }, w, 12.0, systol.look.TEXT, look.muted)
+            if t is .Some(x) && x.record() is .Some(album) { let _ = link(mut v, "title", x.title, w, 14.0, look.ink, look.red_ink, .Go { source: .Album(album) }) }
+            else { line(mut v, "title", if t is .Some(x) { x.title.clone() } else { "Nothing playing" }, w, 14.0, systol.look.TEXT, look.ink) }
+            if s.held.is_empty() && t is .Some(x) { credits(mut v, look, x, w, false) }
+            else { line(mut v, "by", if s.held.is_empty() { "Pick a song to start" } else { "Starting this Mac…" }, w, 12.0, systol.look.TEXT, look.muted) }
         }
         v.stack("like", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0) }) { mut v =>
             if t.is_some() && s.liked is .Some(yes) {

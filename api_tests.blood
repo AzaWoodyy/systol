@@ -57,6 +57,18 @@ test "error bodies give their reason, and other text gives nothing" {
     assert error_of("<html>") == ("", "")
 }
 
+test "a song names the pages of its artists and of its album, and an episode names none" {
+    let page = saved_tracks(r#"{"items":[{"track":{"uri":"u","name":"N","artists":[{"id":"a","name":"Ada"},{"name":"Bo"}],"album":{"id":"al","name":"First","artists":[{"id":"v","name":"Various Artists"}],"images":[{"url":"i","width":300}]}}}]}"#)?
+    let t = page.tracks[0]
+    assert t.makers[0].page() == .Some(Collection { id: "a", uri: "spotify:artist:a", title: "Ada" }) && t.makers[1].page().is_none()
+    assert t.record() == .Some(Collection { id: "al", uri: "spotify:album:al", title: "First", by: "Various Artists", art: "i" })
+    // Soloist does not say who an album is by.
+    assert (Track { uri: "u", title: "N", makers: [Maker { name: "Ada" }], album: "First", album_id: "al" }).record() is .Some(r) && r.by == "Ada"
+    let on = album_tracks(r#"{"items":[{"uri":"u","name":"N"}]}"#, Collection { id: "al", uri: "x", title: "First", by: "Ada", art: "i" })?.tracks[0]
+    assert on.record() is .Some(r) && r.id == "al" && r.by == "Ada"
+    assert (Track { uri: "spotify:episode:e", title: "E", artists: "The show" }).record().is_none()
+}
+
 test "clock pads seconds and shows hours only when needed" {
     assert clock(0) == "0:00" && clock(61_000) == "1:01" && clock(3_725_000) == "1:02:05"
 }

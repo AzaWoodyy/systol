@@ -306,10 +306,38 @@ test "the play mark sits 2 points right of the middle of its button, the pause m
     assert !s.playing()
 }
 
+test "the names of a song open their pages, in the list and in the island, and the rest of its row plays it" {
+    let s = house()
+    let song = systol.api.Track {
+        uri: "spotify:track:c", title: "C", artists: "Ada, Bo", makers: [systol.api.Maker { id: "ada", name: "Ada" }, systol.api.Maker { name: "Bo" }], duration_ms: 200_000
+        album: "A record whose name is much too long for the room there is, which is what it takes to try this", album_id: "r"
+    }
+    s.source = .Liked
+    s.tracks = [song.clone()]
+    s.player = .Some(systol.api.Player { track: .Some(song), playing: true })
+    let w = ui.Scene.open<systol.app.Msg>(512, 960.0, 620.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    let what = systol.view.list_id(s).index(0).child("row").child("what")
+    let (room, last) = (w.rect_of(what) ?? ui.Rect.zero(), w.rect_of(what.child("by").child("4")) ?? ui.Rect.zero())
+    assert last.w > 0.0 && last.x + last.w <= room.x + room.w + 0.1
+    s.outbox = []
+    // A name without a page is part of the row.
+    press(mut w, mut s, what.child("by").child("2"), 0.5)
+    assert s.source is .Liked && !s.outbox.is_empty()
+    press(mut w, mut s, what.child("by").child("0"), 0.5)
+    assert s.source is .Artist(a) && a.id == "ada"
+    settle(mut w, mut s, mut sh, mut ns)
+    press(mut w, mut s, ui.key("root").child("over").child("isle").child("low").child("bar").child("names").child("title"), 0.5)
+    assert s.source is .Album(r) && r.id == "r" && !s.open
+}
+
 test "every control that Tab reaches shows it" {
     let s = house()
     s.lists.items = s.lists.items.slice(0, 3)
-    s.tracks = [systol.api.Track { uri: "spotify:track:c", title: "C" }]
+    s.tracks = [systol.api.Track { uri: "spotify:track:c", title: "C", makers: [systol.api.Maker { id: "m", name: "M" }], album: "Record", album_id: "r" }]
+    s.player = .Some(systol.api.Player { track: .Some(s.tracks[0].clone()), playing: true })
     s.queue = [systol.api.Track { uri: "spotify:track:b", title: "B", duration_ms: 3_700_000 }]
     s.devices = [systol.api.Device { id: "d", name: "D" }]
     s.volume = .Some(40)

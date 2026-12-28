@@ -31,7 +31,7 @@ priv struct WireSheet {
 /// What is sent: the title, the first artist, the album and the length, and nothing about the account.
 pub fn address(t: systol.api.Track) -> str {
     // LRCLIB files a song under its first artist.
-    let artist: view str = t.artists[0..if t.lead > 0 { t.lead } else { t.artists.len() }]
+    let artist: view str = if t.makers.is_empty() { t.artists } else { t.makers[0].name }
     "https://$SITE/api/get?track_name=${systol.worker.encoded(t.title)}&artist_name=${systol.worker.encoded(artist)}&album_name=${systol.worker.encoded(t.album)}&duration=${(t.duration_ms + 500) / 1000}"
 }
 

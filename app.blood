@@ -1402,19 +1402,22 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !(source is .Search { .. }) { s.search = "" }
             s.search_turn += 1
             let on_wall = s.source.is_wall()
-            // Trying the same list again leads nowhere else.
-            if source != s.source {
-                if s.source is .Search { .. } | .Artist(_) && source is .Album(_) | .Artist(_) { s.trail.push(s.source.clone()) } else { stray(mut s) }
-            }
             // The tabs are outside the island too.
-            shut(mut s)
+            if s.full { turn_full(mut s, mut cmds) } else { shut(mut s) }
+            // A song on an open page may name that page again, with less known of it. Only a list that failed is
+            // asked for once more.
+            let there = match (source, s.source) { (.Album(a), .Album(b)) | (.Artist(a), .Artist(b)) => a.id == b.id, _ => false }
+            let broken = if s.source.is_wall() { s.wall().broken } else { s.broken }
+            if there && (source != s.source || !broken) { return }
+            // Trying the same list again leads nowhere else.
+            if source != s.source { if source is .Album(_) | .Artist(_) { s.trail.push(s.source.clone()) } else { stray(mut s) } }
             go(mut s, source)
             if on_wall { take_off(mut s, mut cmds) }
         }
         .Back => {
             let home = s.trail.pop() ?? if s.source is .Album(_) { systol.worker.Source.Albums } else { .Playlists }
             if home is .Search { text } { s.search = text.clone(); s.search_turn += 1 }
-            let hung = match home { .Albums => s.albums.items.len(), .Artist(_) => s.discs.items.len(), .Playlists => s.lists.items.len(), _ => 0 }
+            let hung = match home { .Albums => s.albums.items.len(), .Artist(c) if c.id == s.discs_of => s.discs.items.len(), .Playlists => s.lists.items.len(), _ => 0 }
             if hung == 0 { go(mut s, home); return }
             take_off(mut s, mut cmds)
             put_back(mut s)

@@ -2342,6 +2342,35 @@ test "a search finds albums and artists with the songs, and the next page adds s
     assert s.tracks.len() == 2 && s.hits.artists.len() == 1
 }
 
+test "the names of a song open their pages from anywhere, and Back leads to the list they were in" {
+    let s = long_list(3)
+    let cmds = ui.Cmds.new<Msg>()
+    let list = s.source.clone()
+    update(mut s, .Go { source: .Artist(found("band")) }, mut cmds)
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: systol.api.CollectionPage { items: [found("one")] } }, mut cmds)
+    update(mut s, .Go { source: .Album(found("one")) }, mut cmds)
+    update(mut s, .Go { source: .Artist(found("guest")) }, mut cmds)
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: systol.api.CollectionPage { items: [found("two")] } }, mut cmds)
+    update(mut s, .Back, mut cmds)
+    assert s.source == .Album(found("one"))
+    // The wall holds the albums of the guest by now.
+    update(mut s, .Back, mut cmds)
+    assert s.source == .Artist(found("band")) && s.wall().items.is_empty() && s.wall().loading
+    update(mut s, .Back, mut cmds)
+    assert s.source == list && s.tracks.len() == 3 && s.trail.is_empty()
+    // The song that plays knows less of its album than the page that is open.
+    update(mut s, .Go { source: .Album(found("one")) }, mut cmds)
+    let visit = s.visit
+    update(mut s, .Show { panel: .Queue }, mut cmds)
+    update(mut s, .Go { source: .Album(systol.api.Collection { by: "Someone", ..found("one") }) }, mut cmds)
+    update(mut s, .Go { source: .Album(found("one")) }, mut cmds)
+    assert s.visit == visit && s.source == .Album(found("one")) && !s.open
+    // From the lyrics that fill the screen it leads out of them.
+    update(mut s, .Full, mut cmds)
+    update(mut s, .Go { source: .Artist(found("band")) }, mut cmds)
+    assert !s.full && s.source == .Artist(found("band"))
+}
+
 test "an artist opens into albums, and Back returns through the artist to the search" {
     let s = searched()
     let cmds = ui.Cmds.new<Msg>()
