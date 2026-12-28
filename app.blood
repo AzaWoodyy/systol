@@ -1110,22 +1110,32 @@ priv fn wake(mut s: State) {
     let (.Some(p), .Some(t)) = (s.player.clone(), s.track()) else { return }
     s.resting = false
     s.woke_ms = .Some(s.now_ms)
-    let at_ms = p.progress_ms
-    if p.context.starts_with("spotify:playlist:") || p.context.starts_with("spotify:album:") {
-        command(mut s, .PlayIn { context: p.context.clone(), track: t.uri, at_ms })
-    } else {
+    // Then the songs that waited are in the row already.
+    if !in_list(p) && !s.row.contains(t.uri) { s.later = [] }
+    for c in s.again() { command(mut s, c.clone()) }
+    bring(mut s)
+}
+
+priv fn in_list(p: systol.api.Player) -> bool { p.context.starts_with("spotify:playlist:") || p.context.starts_with("spotify:album:") }
+
+/// What starts the song on screen anew, from its place, with what comes after it. `paused` stops it right away.
+priv fn State.again(s: State, paused: bool = false) -> Vec<systol.worker.Command> {
+    let (.Some(p), .Some(t)) = (s.player.clone(), s.track()) else { return [] }
+    let at_ms = s.progress()
+    let all: Vec<systol.worker.Command> = []
+    if in_list(p) { all.push(.PlayIn { context: p.context.clone(), track: t.uri, at_ms }) } else {
         let uris: Vec<str> = []
         let at = s.row.find_index { uri => uri == t.uri }
         if at is .Some(from) { for i in from..s.row.len() { uris.push(s.row[i].clone()) } } else {
             uris.push(t.uri.clone())
             for next in s.queue { uris.push(next.uri.clone()) }
-            s.later = []
         }
-        command(mut s, .PlayTracks { uris, at_ms })
+        all.push(.PlayTracks { uris, at_ms })
     }
-    if p.shuffle { command(mut s, .Shuffle { on: true }) }
-    if !(p.repeat is .Off) { command(mut s, .Repeat { mode: p.repeat }) }
-    bring(mut s)
+    if paused { all.push(.Pause) }
+    if p.shuffle { all.push(.Shuffle { on: true }) }
+    if !(p.repeat is .Off) { all.push(.Repeat { mode: p.repeat }) }
+    all
 }
 
 /// Adds the songs that waited to Spotify's queue, once the song they come after is on its way.
@@ -1493,9 +1503,15 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Follow { turn } => if turn == s.reading_turn && !(s.words is .Here { sheet: .Plain { .. } }) { s.reading = .None }
         .MoveTo { at } => {
             let .Some(d) = s.devices.get_cloned(at) else { return }
+            // Spotify can lose the song when it goes to where it already is.
+            if !s.resting && s.player is .Some(p) && p.track.is_some() && p.device is .Some(on) && on.id == d.id { return }
             for other in mut s.devices { other.active = other.id == d.id }
             s.volume = .None
-            command(mut s, .MoveTo { device: d.id })
+            if s.player.take() is .Some(p) { p.device = .Some(d.clone()); s.player = .Some(p) }
+            let again: Vec<systol.worker.Command> = if s.resting { [] } else { s.again(!s.playing()) }
+            // Spotify has no song for a moment while it goes there.
+            if !again.is_empty() { s.woke_ms = .Some(s.now_ms) }
+            command(mut s, .MoveTo { device: d.id, again })
         }
         .OpenInSpotify => if s.track() is .Some(t) {
             if web_link(t.uri) is .Some(url) { s.errands.push(.Browse { url }) }
