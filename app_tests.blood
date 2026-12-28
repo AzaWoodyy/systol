@@ -2079,9 +2079,11 @@ test "the walls of the last run hang at once, make way for what Spotify sends, a
     moved.items[0].art = "https://j/p"
     receive(mut s, .Covers { visit: s.visit, offset: 0, page: moved.clone() }, mut cmds)
     assert s.take_walls().is_none() && s.wall().items == old.lists.items
-    moved.items[0].art = "https://i/other"
-    receive(mut s, .Covers { visit: s.visit, offset: 0, page: moved.clone() }, mut cmds)
-    assert s.wall().items == moved.items && s.take_walls().is_some()
+    for art in ["https://i/one/default", "https://i/two/default"] {
+        moved.items[0].art = art.clone()
+        receive(mut s, .Covers { visit: s.visit, offset: 0, page: moved.clone() }, mut cmds)
+        assert s.wall().items == moved.items && s.take_walls().is_some()
+    }
     receive(mut s, .SignedOut { client_id: "" }, mut cmds)
     assert s.take_walls() == .Some(systol.cache.Walls {}) && s.lists.items.is_empty()
 }

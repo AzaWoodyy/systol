@@ -1968,8 +1968,9 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
     if stirred || s.stirs() { s.quiet_ms = s.now_ms }
 }
 
-/// The name of the picture at `url`, without the server it is on.
-priv fn picture(url: str) -> str { let parts = url.split("/"); parts[parts.len() - 1].clone() }
+/// All of `url` after the server it is on. The name at its end alone does not tell covers apart: that of some lists
+/// Spotify makes is the same word for each picture.
+priv fn picture(url: str) -> str { let parts = std.text.splitn(url, "/", 4); parts[parts.len() - 1].clone() }
 
 /// Spotify names another server for the same cover from one answer to the next. The address it had stays, so that the
 /// cover on screen does too.
