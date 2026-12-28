@@ -1,0 +1,66 @@
+/// Which songs of an open list show, and in what order. No I/O here.
+namespace systol.sift
+
+@derive(Copy, Eq, Show)
+pub enum Order {
+    /// As Spotify has the list.
+    Own
+    /// The song that came last first.
+    Added
+    Title
+    Artist
+    Album
+}
+
+/// What the listener typed, and the order they chose, `back` to front or not.
+@derive(Eq, Show)
+pub struct Sift { pub text: str = "", pub order: Order = .Own, pub back: bool = false }
+
+pub fn Sift.sorts(f: Sift) -> bool { f.back || !(f.order is .Own) }
+
+pub fn Sift.is_on(f: Sift) -> bool { f.sorts() || !f.text.trim().is_empty() }
+
+/// The first and the last of the letters that are written like a plain one, but for a mark.
+priv const MARKED: [(u32, u32, str); 32] = [
+    (0xDF, 0xDF, "ss"), (0xE0, 0xE5, "a"), (0xE6, 0xE6, "ae"), (0xE7, 0xE7, "c"), (0xE8, 0xEB, "e"), (0xEC, 0xEF, "i"), (0xF1, 0xF1, "n"),
+    (0xF2, 0xF6, "o"), (0xF8, 0xF8, "o"), (0xF9, 0xFC, "u"), (0xFD, 0xFD, "y"), (0xFF, 0xFF, "y"), (0x100, 0x105, "a"), (0x106, 0x10D, "c"),
+    (0x10E, 0x111, "d"), (0x112, 0x11B, "e"), (0x11C, 0x123, "g"), (0x124, 0x127, "h"), (0x128, 0x131, "i"), (0x139, 0x142, "l"),
+    (0x143, 0x148, "n"), (0x14C, 0x151, "o"), (0x152, 0x153, "oe"), (0x154, 0x159, "r"), (0x15A, 0x161, "s"), (0x162, 0x167, "t"),
+    (0x168, 0x173, "u"), (0x174, 0x175, "w"), (0x176, 0x178, "y"), (0x179, 0x17E, "z"), (0x300, 0x36F, ""), (0x2019, 0x2019, "'"),
+]
+
+/// `text` as someone types it who looks for it: small letters without accents.
+pub fn plain(text: str) -> str {
+    let out = ""
+    for raw in text.chars() {
+        let ch = std.text.lower_char(raw)
+        let mark: Option<str> = .None
+        if ch >= 0xDF { for (from, to, letter) in MARKED { if ch >= from && ch <= to { mark = .Some(letter.clone()); break } } }
+        if mark is .Some(letter) { out.push(letter) } else { std.text.push_char(mut out, ch) }
+    }
+    out
+}
+
+/// The places in `songs` of those to show, in the order to show them. Every word has to be somewhere in the song.
+pub fn arrange(songs: Vec<systol.api.Track>, by: Sift) -> Vec<u64> {
+    let words = plain(by.text).split(" ").filter({ w => !w.is_empty() })
+    let found: Vec<(str, u64)> = []
+    for i in 0..songs.len() {
+        let t = songs[i]
+        if !words.is_empty() {
+            let all = plain("${t.title} ${t.artists} ${t.album}")
+            if words.find({ w => !all.contains(w) }).is_some() { continue }
+        }
+        let key = match by.order { .Own => "", .Added => t.added.clone(), .Title => plain(t.title), .Artist => plain(t.artists), .Album => plain(t.album) }
+        found.push((key, i))
+    }
+    let late = by.order is .Added
+    // Songs that are alike in this keep the order of the list.
+    found.sort_by({ a, b =>
+        let first = if late { std.text.cmp(b.0, a.0) } else { std.text.cmp(a.0, b.0) }
+        if first is .Equal { a.1.cmp(b.1) } else { first }
+    })
+    let out = found.map({ f => f.1 })
+    if by.back { out.reverse() }
+    out
+}

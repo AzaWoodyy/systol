@@ -21,6 +21,10 @@ pub enum Msg {
     SearchText { text: str }
     SearchSettled { turn: u64 }
     FocusSearch
+    /// Looks for songs in the open list, and puts them in an order. The same order again turns it around.
+    Sift { text: str }
+    SortBy { order: systol.sift.Order }
+    FocusSift
     /// A press on the empty part of the bar at the top.
     MoveWindow { twice: bool }
     Go { source: systol.worker.Source }
@@ -29,7 +33,8 @@ pub enum Msg {
     /// From a playlist or an album to the wall it hangs on.
     Back
     More
-    PlayRow { at: u64 }
+    /// `only` plays the songs that show and no others.
+    PlayRow { at: u64, only: bool = false }
     PlayQueued { at: u64 }
     Enqueue { at: u64 }
     /// Opens the island on the playlists that the song at `at` can go in.
@@ -207,6 +212,13 @@ pub struct State {
     /// How long the whole list was when its first page came. Another length later means that songs came or went.
     pub total: Option<u64> = .None
     pub loading: bool = false
+    /// What the listener looks for in the open list, and the places in `tracks` of the songs that show while it is on.
+    pub sift: systol.sift.Sift = systol.sift.Sift {}
+    pub sifted: Vec<u64> = []
+    /// Counts the changes to `sift`, each of which starts at the top.
+    pub sift_turn: u64 = 0
+    /// How many songs to ask for by itself while it is on.
+    pub sift_reach: u64 = 0
     /// The lists seen last, the latest at the end.
     pub shelves: Vec<Shelf> = []
     /// The playlist or album whose cover travels between its wall and its page.
@@ -422,6 +434,9 @@ pub const ISLE_H: f32 = 76.0
 /// A cover takes this long to get from the wall to its page.
 priv const FLIGHT_MS: i64 = 420
 priv const SHELVES: u64 = 20
+/// To look for a song Systol needs the whole list, fifty songs a request, and Spotify hands out only so many of those a
+/// day. Past this many songs the listener says to go on.
+priv const SIFT_REACH: u64 = 500
 /// Visits of the lists asked for before anyone opens them.
 priv const AHEAD_ALBUMS: u64 = systol.worker.AHEAD
 priv const AHEAD_LIKED: u64 = AHEAD_ALBUMS + 1
@@ -601,7 +616,7 @@ pub fn State.wall(s: State) -> view Wall from { s } { match s.source { .Albums =
 /// The covers of the open list: those on screen, then those up to a screen away, the nearest first.
 priv fn State.near(s: State) -> Vec<str> {
     let on_wall = s.source.is_wall()
-    let count = match s.source { .Playlists => s.lists.items.len(), .Albums => s.albums.items.len(), .Artist(_) => s.discs.items.len(), .Album(_) => 0, _ => s.tracks.len() }
+    let count = match s.source { .Playlists => s.lists.items.len(), .Albums => s.albums.items.len(), .Artist(_) => s.discs.items.len(), .Album(_) => 0, _ => s.count() }
     let out: Vec<str> = []
     if count == 0 { return out }
     let (cols, side): (u64, f32) = if on_wall { systol.view.columns(s.sight.w - systol.view.SIDE * 2.0) } else { (1, 0.0) }
@@ -618,7 +633,7 @@ priv fn State.near(s: State) -> Vec<str> {
     for r in order {
         for i in r * cols..std.num.min((r + 1) * cols, count) {
             if out.len() >= NEAR_MOST { return out }
-            out.push(match s.source { .Playlists => s.lists.items[i].art.clone(), .Albums => s.albums.items[i].art.clone(), .Artist(_) => s.discs.items[i].art.clone(), _ => s.tracks[i].art_small.clone() })
+            out.push(match s.source { .Playlists => s.lists.items[i].art.clone(), .Albums => s.albums.items[i].art.clone(), .Artist(_) => s.discs.items[i].art.clone(), _ => s.tracks[s.place_of(i)].art_small.clone() })
         }
     }
     out
@@ -760,9 +775,42 @@ priv fn shelve(mut s: State, move shelf: Shelf) {
     if s.shelves.len() > SHELVES { let _ = s.shelves.remove(0) catch { std.NotFound => return } }
 }
 
+/// The open list can be sifted.
+pub fn State.sifts(s: State) -> bool { s.source is .Playlist(_) | .Liked }
+
+/// How many songs of the open list show.
+pub fn State.count(s: State) -> u64 { if s.sift.is_on() { s.sifted.len() } else { s.tracks.len() } }
+
+/// Where in `tracks` the song is that shows at `i`.
+pub fn State.place_of(s: State, i: u64) -> u64 { if s.sift.is_on() { s.sifted[i] } else { i } }
+
+/// The song that shows at `i`.
+priv fn State.song(s: State, i: u64) -> Option<systol.api.Track> { if i < s.count() { s.tracks.get_cloned(s.place_of(i)) } else { .None } }
+
+/// Finds the songs to show again, after a change to them or to what is looked for, and asks for those still missing.
+priv fn arrange(mut s: State) {
+    if !s.sift.is_on() { s.sifted = []; return }
+    s.sifted = systol.sift.arrange(s.tracks, s.sift)
+    want_near(mut s)
+    if s.next.is_some() && s.tracks.len() < s.sift_reach && !s.broken && s.now_ms >= s.break_ms { more_songs(mut s) }
+}
+
+/// Shows the open list by `sift`, from its top.
+priv fn resift(mut s: State, move sift: systol.sift.Sift) {
+    if !s.sifts() { return }
+    if !s.sift.is_on() { s.sift_reach = SIFT_REACH }
+    s.sift = sift
+    s.sift_turn += 1
+    s.sight.y = 0.0
+    arrange(mut s)
+    want_near(mut s)
+}
+
 /// Leaves the open list and keeps its songs. A page still on its way comes for nobody.
 priv fn put_back(mut s: State) {
     s.loading = false
+    s.sift = systol.sift.Sift {}
+    s.sifted = []
     let tracks = std.mem.take(mut s.tracks)
     if !s.source.is_wall() { shelve(mut s, Shelf { source: s.source.clone(), tracks, next: s.next, total: s.total }) }
     s.next = .None
@@ -850,7 +898,7 @@ priv fn more_songs(mut s: State) {
 /// The open list has more songs, and nothing speaks against asking for them unbidden. After a
 /// failure only the listener asks again.
 pub fn State.can_load_ahead(s: State) -> bool {
-    s.next.is_some() && !s.loading && !s.broken && s.now_ms >= s.break_ms && !s.source.is_wall()
+    s.next.is_some() && !s.loading && !s.broken && s.now_ms >= s.break_ms && !s.source.is_wall() && !s.sift.is_on()
 }
 
 /// The listener comes near the end of the open list.
@@ -1222,14 +1270,17 @@ priv fn let_volume_go(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.stands_in() || s.here() { tell_volume(mut s, mut cmds) } else { s.volume = .None }
 }
 
-priv fn play_row(mut s: State, at: u64) {
-    let .Some(t) = s.tracks.get_cloned(at) else { return }
+priv fn play_row(mut s: State, at: u64, only: bool) {
+    let .Some(t) = s.song(at) else { return }
+    // A song that was looked for goes on in its list, as if it had been scrolled to.
+    let as_shown = s.sift.sorts() || s.sift.is_on() && only
     let c: systol.worker.Command = match s.source {
-        .Playlist(c) | .Album(c) => .PlayIn { context: c.uri.clone(), track: t.uri.clone() }
-        // Liked songs and results are no context Spotify can play, so send what is on screen.
+        .Playlist(c) | .Album(c) if !as_shown => .PlayIn { context: c.uri.clone(), track: t.uri.clone() }
+        // Liked songs, results and an order of the listener's own are no context Spotify can play, so send the songs.
         _ => {
             let uris: Vec<str> = []
-            for i in at..std.num.min(s.tracks.len(), at + TRACKS_AT_ONCE) { uris.push(s.tracks[i].uri.clone()) }
+            let (from, all) = if as_shown { (at, s.count()) } else { (s.place_of(at), s.tracks.len()) }
+            for i in from..std.num.min(all, from + TRACKS_AT_ONCE) { uris.push(s.tracks[if as_shown { s.place_of(i) } else { i }].uri.clone()) }
             .PlayTracks { uris }
         }
     }
@@ -1341,6 +1392,9 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if turn == s.search_turn && !text.is_empty() { s.trail = []; go(mut s, .Search { text }) }
         }
         .FocusSearch => cmds.focus(ui.key("root").child("body").child("bar").child("head").child("search"))
+        .Sift { text } => resift(mut s, systol.sift.Sift { text, ..s.sift.clone() })
+        .SortBy { order } => resift(mut s, systol.sift.Sift { text: s.sift.text.clone(), order, back: order == s.sift.order && !s.sift.back })
+        .FocusSift => cmds.focus(systol.view.sift_id(s))
         .MoveWindow { twice } => s.errands.push(.MoveWindow { twice })
         .Go { source } => {
             // Leaves the search, or its last keystroke would come back over the new list. Trying a
@@ -1374,8 +1428,8 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let visit = s.visit + 1
             let from = match s.source { .Albums => s.albums.more(visit), .Artist(_) => s.discs.more(visit), _ => s.lists.more(visit) }
             if from is .Some(offset) { s.visit = visit; s.ask(.Open { visit, source: s.source.clone(), offset }) }
-        } else { more_songs(mut s) }
-        .PlayRow { at } => play_row(mut s, at)
+        } else { s.sift_reach = s.tracks.len() + SIFT_REACH; more_songs(mut s) }
+        .PlayRow { at, only } => play_row(mut s, at, only)
         .PlayQueued { at } => {
             let uris: Vec<str> = []
             for i in at..s.queue.len() { uris.push(s.queue[i].uri.clone()) }
@@ -1387,7 +1441,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             command(mut s, .PlayTracks { uris })
         }
         .Enqueue { at } => {
-            let .Some(t) = s.tracks.get_cloned(at) else { return }
+            let .Some(t) = s.song(at) else { return }
             if (s.resting || !s.held.is_empty()) && !s.holds() {
                 let next: Vec<systol.api.Track> = s.queue[0..std.num.min(s.later.len(), s.queue.len())].to_vec()
                 next.push(t.clone())
@@ -1397,7 +1451,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else { command(mut s, .Enqueue { uri: t.uri.clone() }) }
             say(mut s, "Added “${t.title}” to the queue.", mut cmds)
         }
-        .Pick { at } => if s.tracks.get_cloned(at) is .Some(t) { pick(mut s, t) }
+        .Pick { at } => if s.song(at) is .Some(t) { pick(mut s, t) }
         // The panel still takes presses while it closes, and the second one of a double click must do nothing.
         .AddTo { list } => if s.open && s.picked.clone() is .Some(track) {
             s.ask(.AddTo { list, track })
@@ -1683,6 +1737,8 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.hits = Hits {}
     s.trail = []
     s.tracks = []
+    s.sift = systol.sift.Sift {}
+    s.sifted = []
     s.shelves = []
     s.source = .Playlists
     s.key = ""
@@ -1994,12 +2050,13 @@ priv fn take_songs(mut s: State, visit: u64, offset: u64, move page: systol.api.
         // The list came off its shelf. The same start keeps the pages after it, if there still are any.
         let same = page.next.is_some() && page.total == s.total && s.tracks.len() >= page.tracks.len() && !page.tracks.is_empty()
         if same { for i in 0..page.tracks.len() { if s.tracks[i] != page.tracks[i] { same = false; break } } }
-        if same { return }
+        if same { arrange(mut s); return }
         s.tracks = []
         s.total = page.total
     }
     for t in move page.tracks { s.tracks.push(t) }
     s.next = page.next
+    arrange(mut s)
     want_near(mut s)
 }
 
@@ -2091,7 +2148,7 @@ priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg
             if s.source is .Playlist(c) && c.id == list.id {
                 recount(mut s, 1, 0)
                 // It goes last, and pages that are not here yet bring it along.
-                if s.next.is_none() && !s.loading { s.tracks.push(track.clone()); want_near(mut s) }
+                if s.next.is_none() && !s.loading { s.tracks.push(track.clone()); arrange(mut s); want_near(mut s) }
             }
             say(mut s, "Added “${track.title}” to “${list.title}”.", mut cmds)
         }
@@ -2100,6 +2157,7 @@ priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg
                 let before = s.tracks.len()
                 s.tracks.retain { t => t.uri != track.uri }
                 recount(mut s, 0, before - s.tracks.len())
+                arrange(mut s)
             }
             say(mut s, "Removed “${track.title}” from “${list.title}”.", mut cmds)
         }

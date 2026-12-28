@@ -2088,6 +2088,75 @@ test "the walls of the last run hang at once, make way for what Spotify sends, a
     assert s.take_walls() == .Some(systol.cache.Walls {}) && s.lists.items.is_empty()
 }
 
+/// An open playlist of `n` songs, `t0` first, whose first fifty are here.
+fn long_list(n: u64) -> State {
+    let s = ready(playing("z", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Playlist(found("p")) }, mut cmds)
+    page_of(mut s, 0, n, mut cmds)
+    s.outbox = []
+    s
+}
+
+fn page_of(mut s: State, from: u64, n: u64, mut cmds: ui.Cmds<Msg>) {
+    let tracks: Vec<systol.api.Track> = []
+    for i in from..std.num.min(from + 50, n) { tracks.push(tune("t$i")) }
+    receive(mut s, .Tracks { visit: s.visit, offset: from, page: systol.api.TrackPage { tracks, next: if from + 50 < n { .Some(from + 50) } else { .None }, total: .Some(n) } }, mut cmds)
+}
+
+test "looking for a song asks for the rest of the list, up to five hundred songs, and further when told to" {
+    let s = long_list(700)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Sift { text: "t600" }, mut cmds)
+    let asked: u64 = 0
+    while s.loading { asked += 1; page_of(mut s, s.next ?? 0, 700, mut cmds) }
+    assert asked == 9 && s.tracks.len() == 500 && s.count() == 0 && !s.can_load_ahead()
+    update(mut s, .More, mut cmds)
+    while s.loading { page_of(mut s, s.next ?? 0, 700, mut cmds) }
+    assert s.tracks.len() == 700 && s.count() == 1 && s.place_of(0) == 600
+    // Without it, everything is back, and the next list starts without it too.
+    update(mut s, .Sift { text: "" }, mut cmds)
+    assert s.count() == 700
+    update(mut s, .SortBy { order: .Title }, mut cmds)
+    update(mut s, .Go { source: .Liked }, mut cmds)
+    assert !s.sift.is_on() && s.count() == 0
+}
+
+test "a break stops the search through a list, and the end of it goes on" {
+    let s = long_list(200)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Sift { text: "t150" }, mut cmds)
+    receive(mut s, .Failed { fault: .RateLimited { secs: 60 }, visit: .Some(s.visit), unliked: .None, poll: false }, mut cmds)
+    assert s.broken && !s.loading
+    s.now_ms = s.break_ms + 60_000
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("z", 0)) }, mut cmds)
+    page_of(mut s, 0, 200, mut cmds)
+    while s.loading { page_of(mut s, s.next ?? 0, 200, mut cmds) }
+    assert s.count() == 1 && s.place_of(0) == 150
+}
+
+test "a song that was looked for goes on in its list, and songs put in order or played alone go on as they show" {
+    let s = long_list(4)
+    let cmds = ui.Cmds.new<Msg>()
+    let from = s.source.clone()
+    update(mut s, .Sift { text: "t2" }, mut cmds)
+    update(mut s, .Enqueue { at: 0 }, mut cmds)
+    update(mut s, .PlayRow { at: 0 }, mut cmds)
+    update(mut s, .PlayRow { at: 1 }, mut cmds)
+    update(mut s, .PlayRow { at: 0, only: true }, mut cmds)
+    assert sent(s) == [.Enqueue { uri: "spotify:track:t2" }, .PlayIn { context: "spotify:x:p", track: "spotify:track:t2" }, .PlayTracks { uris: ["spotify:track:t2"] }]
+    s.outbox = []
+    update(mut s, .Sift { text: "" }, mut cmds)
+    update(mut s, .PlayRow { at: 0, only: true }, mut cmds)
+    update(mut s, .SortBy { order: .Title }, mut cmds)
+    update(mut s, .SortBy { order: .Title }, mut cmds)
+    update(mut s, .PlayRow { at: 1 }, mut cmds)
+    assert sent(s) == [.PlayIn { context: "spotify:x:p", track: "spotify:track:t0" }, .PlayTracks { uris: ["spotify:track:t2", "spotify:track:t1", "spotify:track:t0"] }]
+    // One taken out of the list leaves what shows too.
+    receive(mut s, .TakenOut { list: found("p"), track: tune("t3") }, mut cmds)
+    assert s.count() == 3 && s.place_of(0) == 2 && s.source == from
+}
+
 test "the player does not stop while it plays, during a break, or when Soloist says that it plays" {
     let s = hearing()
     let cmds = ui.Cmds.new<Msg>()

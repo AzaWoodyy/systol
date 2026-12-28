@@ -1,0 +1,28 @@
+namespace systol.sift
+
+fn song(title: str, artists: str, album: str, added: str) -> systol.api.Track { systol.api.Track { uri: title.clone(), title: title.clone(), artists: artists.clone(), album: album.clone(), added: added.clone() } }
+
+fn shelf() -> Vec<systol.api.Track> {
+    [
+        song("Été 90", "Thérapie TAXI", "Hit Sale", "2024-05-01T10:00:00Z")
+        song("around the world", "Daft Punk", "Homework", "2025-01-01T10:00:00Z")
+        song("Da Funk", "Daft Punk", "Homework", "2023-01-01T10:00:00Z")
+        song("Cœur de pirate", "Łona", "Æther", "2025-01-01T10:00:00Z")
+    ]
+}
+
+test "a song is found by any of its words, without its capitals or accents" {
+    let cases: [(str, Vec<u64>); 9] = [("", [0, 1, 2, 3]), ("  ", [0, 1, 2, 3]), ("ete", [0]), ("ÉTÉ", [0]), ("punk fun", [2]), ("homework", [1, 2]), ("coeur", [3]), ("lona aether", [3]), ("daft taxi", [])]
+    for (text, found) in cases { assert arrange(shelf(), Sift { text: text.clone() }) == found }
+}
+
+test "each order sorts by its own words, keeps the list's order between equals, and turns around" {
+    let cases: [(Order, Vec<u64>); 5] = [(.Own, [0, 1, 2, 3]), (.Added, [1, 3, 0, 2]), (.Title, [1, 3, 2, 0]), (.Artist, [1, 2, 3, 0]), (.Album, [3, 0, 1, 2])]
+    for (order, want) in cases {
+        assert arrange(shelf(), Sift { order }) == want
+        let turned = want.clone()
+        turned.reverse()
+        assert arrange(shelf(), Sift { order, back: true }) == turned
+    }
+    assert arrange(shelf(), Sift { text: "daft", order: .Title }) == [1, 2]
+}

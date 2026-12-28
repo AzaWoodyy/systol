@@ -4,7 +4,7 @@
 
 An unofficial macOS client for Spotify, written in [Blood](https://github.com/anomalyco/blood).
 
-Your playlists and albums fill the window with their covers. What plays sits in an island at the bottom, which opens on the lyrics, the next songs, the devices or your playlists: press its icons, or pull it up. A press beside it closes it. The lyrics can also fill the screen. It also searches songs, albums and artists, and controls play, seek, volume, shuffle, repeat, queue and likes. The + of a song adds it to one of your playlists or to a new, private one, and the − in a playlist of your own takes it out. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
+Your playlists and albums fill the window with their covers. What plays sits in an island at the bottom, which opens on the lyrics, the next songs, the devices or your playlists: press its icons, or pull it up. A press beside it closes it. The lyrics can also fill the screen. The songs of a playlist and the liked songs can be filtered, and put in order by date added, title, artist or album. It also searches songs, albums and artists, and controls play, seek, volume, shuffle, repeat, queue and likes. The + of a song adds it to one of your playlists or to a new, private one, and the − in a playlist of your own takes it out. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
 
 While a song plays, it takes 9.5 to 16 times less processor than Spotify's own app, depending on the session, and 7.1 times less memory: see the [benchmark](#benchmark).
 
@@ -93,6 +93,7 @@ Lyrics are off until you turn them on. Spotify hands out none to other apps, so 
 | ⌘[ and ⌘] | Previous and next song |
 | ⌘L | Like or unlike the song |
 | ⌘K | Search |
+| ⌘F | Filter the open list |
 | ⌘Y, ⌘U and ⌘D | Lyrics, next songs and devices |
 | ⇧⌘Y | Lyrics in full screen, and back |
 | ⌘↑ and ⌘↓ | Volume |
