@@ -202,6 +202,33 @@ test "a command Spotify stumbles over is sent once more, unless a second one cou
     }
 }
 
+test "songs that Spotify fails to move start again on the other device, at the same place" {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Test } {
+        http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
+        http.ClientStubCtrl.on_put("/v1/me/player", 500, r#"{"error":{"status":500,"message":"Server error."}}"#)
+        for path in ["play", "shuffle"] { http.ClientStubCtrl.on_put("/v1/me/player/$path", 204, "") }
+        let jobs = std.sync.Channel.new<Job>(0)
+        let replies = std.sync.Channel.new<Reply>(0)
+        let session = signed_in()
+        let asks = std.sync.Channel.new<systol.socket.Ask>(0)
+        let answers = std.sync.Channel.new<systol.socket.Answer>(0)
+        let again: Vec<Command> = [.PlayTracks { uris: ["spotify:track:a", "spotify:track:b"], at_ms: 60_000 }, .Shuffle { on: true }]
+        assert (try answer(session, asks, answers, .Do { command: .MoveTo { device: "air", again } }, jobs, replies)).is_ok()
+        let sent = http.ClientStubCtrl.requests()
+        // The first one fetched a token.
+        assert sent.len() == 4
+        assert sent[2].url.ends_with("/me/player/play?device_id=air") && sent[3].url.ends_with("/me/player/shuffle?state=true&device_id=air")
+        // Without the offset, Spotify starts the song at its beginning.
+        let body = if sent[2].body is .Json { data } { data.clone() } else { "" }
+        assert body == r#"{"uris":["spotify:track:a","spotify:track:b"],"offset":{"uri":"spotify:track:a"},"position_ms":60000}"#
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+        let _ = std.sync.Mutex.into_inner(move session)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+    }
+}
+
 test "a request can be aimed at one device" {
     assert aimed("/me/player/play", "a b") == "/me/player/play?device_id=a%20b"
     assert aimed("/me/player/seek?position_ms=5", "x") == "/me/player/seek?position_ms=5&device_id=x"

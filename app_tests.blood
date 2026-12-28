@@ -771,6 +771,38 @@ test "a snapshot says which device plays, and one with no song empties what was 
     assert s.queue.is_empty() && !s.devices[0].active
 }
 
+test "picking a device brings what starts the song again there, and picking the one that has it does nothing" {
+    let mac = systol.api.Device { id: "mac", name: "Mac", active: true }
+    for on in [true, false] {
+        let s = ready(systol.api.Player { device: .Some(mac.clone()), playing: on, shuffle: true, ..playing("a", 60_000) })
+        let cmds = ui.Cmds.new<Msg>()
+        s.devices = [mac.clone(), systol.api.Device { id: "phone", name: "Phone" }]
+        s.queue = [tune("b")]
+        update(mut s, .MoveTo { at: 0 }, mut cmds)
+        assert s.outbox.is_empty()
+        update(mut s, .MoveTo { at: 1 }, mut cmds)
+        let again: Vec<systol.worker.Command> = [.PlayTracks { uris: ["spotify:track:a", "spotify:track:b"], at_ms: 60_000 }, .Shuffle { on: true }]
+        if !on { again.push(.Pause) }
+        assert s.outbox == [.Do { command: .MoveTo { device: "phone", again } }]
+        // Back at once, before any answer.
+        update(mut s, .MoveTo { at: 0 }, mut cmds)
+        assert s.outbox.len() == 2
+    }
+}
+
+test "a song on its way to another device stays on screen while Spotify has none for a moment" {
+    let phone = systol.api.Device { id: "phone", name: "Phone" }
+    let s = ready(playing("a", 60_000))
+    let cmds = ui.Cmds.new<Msg>()
+    s.devices = [phone.clone()]
+    update(mut s, .MoveTo { at: 0 }, mut cmds)
+    let nothing = systol.api.Player { track: .None, playing: false, device: .Some(phone.clone()) }
+    receive(mut s, .Player { turn: s.turn, player: .Some(nothing) }, mut cmds)
+    assert s.track() == .Some(tune("a")) && s.poll_at_ms <= s.now_ms + LOOK_MS
+    receive(mut s, .Player { turn: s.turn, player: .Some(systol.api.Player { device: .Some(phone), ..playing("a", 61_000) }) }, mut cmds)
+    assert s.playing() && s.devices[0].active
+}
+
 test "trying a failed search again keeps its words, and signing out clears them" {
     let s = ready(playing("a", 0))
     let cmds = ui.Cmds.new<Msg>()
@@ -1738,6 +1770,21 @@ fn asks_now(mut s: State) -> u64 {
     let n = 0
     for j in s.outbox { if j is .Player { .. } { n += 1 } }
     n
+}
+
+test "a song that left for another device is no longer this Mac's, although Soloist still tells of it" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    s.devices = [systol.api.Device { id: "mac", name: "Systol", active: true }, systol.api.Device { id: "air", name: "Systol (Air)" }]
+    update(mut s, .MoveTo { at: 1 }, mut cmds)
+    receive(mut s, .Done, mut cmds)
+    s.settles_ms = .None
+    receive(mut s, .Heard { now: .Some(systol.socket.Now { active: false, ..heard(playing("a", 5100)) }) }, mut cmds)
+    assert !s.devices[0].active && s.devices[1].active
+    // So this Mac can take it back at once.
+    let before = s.outbox.len()
+    update(mut s, .MoveTo { at: 0 }, mut cmds)
+    assert s.outbox.len() == before + 1
 }
 
 test "while this Mac plays, the window follows Soloist and hardly asks Spotify" {
