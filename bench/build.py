@@ -1,7 +1,7 @@
 """Builds Systol for a measurement: build.py SOURCE NAME [alone|fake]
 
 SOURCE is a checkout of Systol. NAME, such as systol-now, becomes the program, its own keychain entry and the
-folder of its saved song, so the Systol you use is left alone. Lyrics are off in it until you turn them on.
+folders of its saved song and walls, so the Systol you use is left alone. Lyrics are off in it until you turn them on.
 `alone` never starts Soloist, the player: the others share its program and key with the Systol you use. Sign the
 build in once with `./NAME --connect CLIENT_ID`: it prints the page to open instead of opening it.
 
@@ -35,6 +35,7 @@ change("main.blood", "            let opened_ms", """            let args = std.
             let opened_ms""")
 change("main.blood", "(try ui.desktop.Host.open_url(url)).is_err()", '{ std.sys.Stdio.eprintln("Open $url"); false }')
 change("main.blood", "Application Support/Systol", f"Application Support/{name}")
+change("main.blood", "Library/Caches/Systol", f"Library/Caches/{name}")
 if alone: change("app.blood", "            if !s.demo { s.errands.push(.Speaker { order: .Start }) }\n", "")
 if fake:
     change("api.blood", "https://api.spotify.com/v1", "http://127.0.0.1:43118/v1")
