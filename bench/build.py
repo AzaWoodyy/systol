@@ -35,7 +35,8 @@ change("main.blood", "            let opened_ms", """            let args = std.
             let opened_ms""")
 change("main.blood", "(try ui.desktop.Host.open_url(url)).is_err()", '{ std.sys.Stdio.eprintln("Open $url"); false }')
 change("main.blood", "Application Support/Systol", f"Application Support/{name}")
-change("main.blood", "Library/Caches/Systol", f"Library/Caches/{name}")
+# Up to 0.1.14 there are no walls to keep apart.
+if "Library/Caches/Systol" in (work / "main.blood").read_text(): change("main.blood", "Library/Caches/Systol", f"Library/Caches/{name}")
 if alone: change("app.blood", "            if !s.demo { s.errands.push(.Speaker { order: .Start }) }\n", "")
 if fake:
     change("api.blood", "https://api.spotify.com/v1", "http://127.0.0.1:43118/v1")
