@@ -27,7 +27,7 @@ test "what Soloist says adds up to one picture" {
     take(mut n, r#"{"type":"volume_changed","volume":37}"#)
     take(mut n, r#"{"type":"options_changed","options":{"shuffle":false,"repeat":"track","playback_speed":1,"modes":{}}}"#)
     take(mut n, r#"{"type":"position_sync","position":{"position_ms":2649,"timestamp_ms":5,"speed":0}}"#)
-    assert n.volume == 37 && !n.player.shuffle && n.player.repeat == .One && n.player.progress_ms == 2649 && n.at_ms == 5 && n.player.playing
+    assert n.volume == 37 && !n.player.shuffle && n.player.repeat == .One && n.player.progress_ms == 2649 && n.at_ms == 5 && n.player.playing && n.still
     take(mut n, r#"{"type":"device_changed","is_active":false,"device_name":"Systol"}"#)
     assert !n.active
     // A song that loads counts as playing, or the button would flicker between two songs.

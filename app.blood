@@ -544,7 +544,8 @@ pub fn State.progress(s: State) -> u64 {
     if s.seek is .Some(ms) { return ms }
     let .Some(p) = s.player else { return 0 }
     let .Some(t) = p.track else { return 0 }
-    let gone = if p.playing && s.held.is_empty() && s.now_ms > s.player_at_ms { s.now_ms - s.player_at_ms } else { 0 }
+    let still = s.hears() && s.heard is .Some(n) && n.still
+    let gone = if p.playing && !still && s.held.is_empty() && s.now_ms > s.player_at_ms { s.now_ms - s.player_at_ms } else { 0 }
     std.num.min(p.progress_ms + gone, t.duration_ms)
 }
 

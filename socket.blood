@@ -12,6 +12,8 @@ pub struct Now {
     pub player: systol.api.Player = systol.api.Player {}
     /// When `player.progress_ms` was true.
     pub at_ms: u64 = 0
+    /// The song does not move on: it is paused, or Soloist still loads it.
+    pub still: bool = false
     pub volume: u64 = 0
     pub queue: Vec<systol.api.Track> = []
 }
@@ -74,7 +76,7 @@ priv struct WireSong {
 @derive(std.Json) priv struct WireItem { uri: Option<str>, decorations: Option<WireSong> }
 @derive(std.Json) priv struct WireEntry { item: Option<WireItem> }
 @derive(std.Json) priv struct WireContext { uri: Option<str> }
-@derive(Copy, std.Json) priv struct WirePlace { position_ms: Option<u64>, timestamp_ms: Option<u64> }
+@derive(Copy, std.Json) priv struct WirePlace { position_ms: Option<u64>, timestamp_ms: Option<u64>, speed: Option<f64> }
 @derive(std.Json) priv struct WireOptions { shuffle: Option<bool>, repeat: Option<str> }
 
 /// Any message. Each kind fills in its own part.
@@ -127,7 +129,7 @@ priv fn learn(mut n: Now, w: WireWord, whole: bool = false) -> bool {
     if w.logged_in is .Some(on) { n.signed_in = on }
     if w.is_active is .Some(on) { n.active = on }
     if w.volume is .Some(v) { n.volume = v }
-    if w.position is .Some(p) { n.player.progress_ms = p.position_ms ?? 0; n.at_ms = p.timestamp_ms ?? 0 }
+    if w.position is .Some(p) { n.player.progress_ms = p.position_ms ?? 0; n.at_ms = p.timestamp_ms ?? 0; n.still = p.speed == .Some(0.0) }
     if w.options is .Some(o) {
         n.player.shuffle = o.shuffle ?? false
         n.player.repeat = match o.repeat.clone() ?? "off" { "context" => .All, "track" => .One, _ => .Off }
