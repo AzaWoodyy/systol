@@ -116,6 +116,9 @@ priv fn Wall.more(mut w: Wall, visit: u64) -> Option<u64> {
 
 priv fn Wall.lost(mut w: Wall, visit: u64) { if visit == w.visit { w.loading = false; w.broken = true } }
 
+/// The albums and artists that a search for `text` found.
+pub struct Hits { pub text: str = "", pub albums: Vec<systol.api.Collection> = [], pub artists: Vec<systol.api.Collection> = [] }
+
 /// The songs of a list that was open before, so that it shows at once the next time.
 pub struct Shelf { pub source: systol.worker.Source, pub tracks: Vec<systol.api.Track>, pub next: Option<u64>, pub total: Option<u64> }
 
@@ -164,6 +167,12 @@ pub struct State {
 
     pub lists: Wall = Wall {}
     pub albums: Wall = Wall {}
+    /// The albums of the artist `discs_of`, the last one opened.
+    pub discs: Wall = Wall {}
+    pub discs_of: str = ""
+    pub hits: Hits = Hits {}
+    /// The search and the artist that led to the open list, for the way back.
+    pub trail: Vec<systol.worker.Source> = []
 
     pub source: systol.worker.Source = .Playlists
     pub visit: u64 = 0
@@ -525,7 +534,7 @@ pub fn State.title(s: State) -> str {
         .Liked => "Liked songs"
         .Albums => "Saved albums"
         .Playlist(c) => c.title.clone()
-        .Album(c) => c.title.clone()
+        .Album(c) | .Artist(c) => c.title.clone()
         .Search { text } => if text.is_empty() { "Search" } else { "Results for “$text”" }
     }
 }
@@ -544,10 +553,13 @@ priv fn want_playing(mut s: State, t: systol.api.Track) {
 
 pub fn State.cover(s: State, url: str) -> ui.ImageId { s.art.lookup(url) ?? ui.ImageId.none() }
 
+/// The wall that is open, or the one behind an open list.
+pub fn State.wall(s: State) -> view Wall from { s } { match s.source { .Albums => s.albums, .Artist(_) => s.discs, _ => s.lists } }
+
 /// The covers of the open list: those on screen, then those up to a screen away, the nearest first.
 priv fn State.near(s: State) -> Vec<str> {
-    let on_wall = s.source is .Playlists || s.source is .Albums
-    let count = match s.source { .Playlists => s.lists.items.len(), .Albums => s.albums.items.len(), .Album(_) => 0, _ => s.tracks.len() }
+    let on_wall = s.source.is_wall()
+    let count = match s.source { .Playlists => s.lists.items.len(), .Albums => s.albums.items.len(), .Artist(_) => s.discs.items.len(), .Album(_) => 0, _ => s.tracks.len() }
     let out: Vec<str> = []
     if count == 0 { return out }
     let (cols, side): (u64, f32) = if on_wall { systol.view.columns(s.sight.w - systol.view.SIDE * 2.0) } else { (1, 0.0) }
@@ -564,7 +576,7 @@ priv fn State.near(s: State) -> Vec<str> {
     for r in order {
         for i in r * cols..std.num.min((r + 1) * cols, count) {
             if out.len() >= NEAR_MOST { return out }
-            out.push(match s.source { .Playlists => s.lists.items[i].art.clone(), .Albums => s.albums.items[i].art.clone(), _ => s.tracks[i].art_small.clone() })
+            out.push(match s.source { .Playlists => s.lists.items[i].art.clone(), .Albums => s.albums.items[i].art.clone(), .Artist(_) => s.discs.items[i].art.clone(), _ => s.tracks[i].art_small.clone() })
         }
     }
     out
@@ -575,7 +587,8 @@ priv fn State.needed(s: State) -> Vec<str> {
     let out: Vec<str> = []
     for name in systol.ink.ALL { out.push(name.clone()) }
     if s.track() is .Some(t) { out.push(t.art_large.clone()); if s.full { out.push(t.art_big.clone()) } }
-    match s.source { .Playlist(c) | .Album(c) => out.push(c.art.clone()), _ => {} }
+    match s.source { .Playlist(c) | .Album(c) | .Artist(c) => out.push(c.art.clone()), _ => {} }
+    if s.source is .Search { .. } { for all in [s.hits.artists.clone(), s.hits.albums.clone()] { for c in all { out.push(c.art.clone()) } } }
     for url in s.near() { out.push(url.clone()) }
     // The panel is still drawn while the island closes over it.
     if s.panel is .Queue { for t in s.queue { out.push(t.art_small.clone()) } }
@@ -694,7 +707,8 @@ priv fn say(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn shelve(mut s: State, move shelf: Shelf) {
-    if shelf.tracks.is_empty() || shelf.source is .Search { .. } { return }
+    // A search nobody comes back to is gone.
+    if shelf.tracks.is_empty() || shelf.source is .Search { .. } && !s.trail.contains(shelf.source) { return }
     s.shelves.retain { old => old.source != shelf.source }
     s.shelves.push(shelf)
     if s.shelves.len() > SHELVES { let _ = s.shelves.remove(0) catch { std.NotFound => return } }
@@ -704,7 +718,7 @@ priv fn shelve(mut s: State, move shelf: Shelf) {
 priv fn put_back(mut s: State) {
     s.loading = false
     let tracks = std.mem.take(mut s.tracks)
-    if !(s.source is .Playlists || s.source is .Albums) { shelve(mut s, Shelf { source: s.source.clone(), tracks, next: s.next, total: s.total }) }
+    if !s.source.is_wall() { shelve(mut s, Shelf { source: s.source.clone(), tracks, next: s.next, total: s.total }) }
     s.next = .None
     s.total = .None
 }
@@ -718,6 +732,12 @@ priv fn take_down(mut s: State) {
     s.tracks = old.tracks
 }
 
+/// Leaves the way back to a search, whose songs nobody returns to.
+priv fn stray(mut s: State) {
+    s.trail = []
+    s.shelves.retain { old => !(old.source is .Search { .. }) }
+}
+
 priv fn go(mut s: State, move source: systol.worker.Source) {
     put_back(mut s)
     forgive(mut s)
@@ -728,11 +748,17 @@ priv fn go(mut s: State, move source: systol.worker.Source) {
         // What a wall shows stays until its new page is here.
         .Playlists => { s.lists.visit = s.visit; s.lists.loading = true; s.lists.broken = false }
         .Albums => { s.albums.visit = s.visit; s.albums.loading = true; s.albums.broken = false }
+        .Artist(c) => {
+            if c.id != s.discs_of { s.discs = Wall {}; s.discs_of = c.id.clone() }
+            s.discs.visit = s.visit
+            s.discs.loading = true
+            s.discs.broken = false
+        }
         _ => { s.loading = true; s.broken = false }
     }
     // A page opens at its top. Where a wall was left, `main` says right after.
-    if !(s.source is .Playlists || s.source is .Albums) { s.sight.y = 0.0 }
-    let own = match s.source { .Playlist(c) | .Album(c) => c.art.clone(), _ => "" }
+    if !(s.source is .Playlists | .Albums) { s.sight.y = 0.0 }
+    let own = match s.source { .Playlist(c) | .Album(c) | .Artist(c) => c.art.clone(), _ => "" }
     want_cover(mut s, own)
     want_near(mut s)
     s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 })
@@ -748,7 +774,7 @@ priv fn more_songs(mut s: State) {
 /// The open list has more songs, and nothing speaks against asking for them unbidden. After a
 /// failure only the listener asks again.
 pub fn State.can_load_ahead(s: State) -> bool {
-    s.next.is_some() && !s.loading && !s.broken && s.now_ms >= s.break_ms && !(s.source is .Playlists || s.source is .Albums)
+    s.next.is_some() && !s.loading && !s.broken && s.now_ms >= s.break_ms && !s.source.is_wall()
 }
 
 /// The listener comes near the end of the open list.
@@ -852,7 +878,8 @@ priv fn catch_up(mut s: State) {
         if s.queue_turn == s.turn { ask_queue(mut s) }
     }
     s.unheard = false
-    if s.broken && !(s.source is .Playlists || s.source is .Albums) { s.loading = true; s.broken = false; s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 }) }
+    if s.discs.broken && s.source is .Artist(_) { s.discs.loading = true; s.discs.broken = false; s.ask(.Open { visit: s.discs.visit, source: s.source.clone(), offset: 0 }) }
+    if s.broken && !s.source.is_wall() { s.loading = true; s.broken = false; s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 }) }
 }
 
 priv fn poll(mut s: State) {
@@ -1205,7 +1232,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SearchSettled { turn } => {
             let text = s.search.trim()
-            if turn == s.search_turn && !text.is_empty() { go(mut s, .Search { text }) }
+            if turn == s.search_turn && !text.is_empty() { s.trail = []; go(mut s, .Search { text }) }
         }
         .FocusSearch => cmds.focus(ui.key("root").child("body").child("bar").child("head").child("search"))
         .MoveWindow { twice } => s.errands.push(.MoveWindow { twice })
@@ -1214,15 +1241,21 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // failed search again keeps its words.
             if !(source is .Search { .. }) { s.search = "" }
             s.search_turn += 1
+            let on_wall = s.source.is_wall()
+            // Trying the same list again leads nowhere else.
+            if source != s.source {
+                if s.source is .Search { .. } | .Artist(_) && source is .Album(_) | .Artist(_) { s.trail.push(s.source.clone()) } else { stray(mut s) }
+            }
             // The tabs are outside the island too.
             shut(mut s)
             go(mut s, source)
-            take_off(mut s, mut cmds)
+            if on_wall { take_off(mut s, mut cmds) }
         }
         .Back => {
-            let home: systol.worker.Source = if s.source is .Album(_) { .Albums } else { .Playlists }
-            let wall = if home is .Albums { s.albums } else { s.lists }
-            if wall.items.is_empty() { go(mut s, home); return }
+            let home = s.trail.pop() ?? if s.source is .Album(_) { systol.worker.Source.Albums } else { .Playlists }
+            if home is .Search { text } { s.search = text.clone(); s.search_turn += 1 }
+            let hung = match home { .Albums => s.albums.items.len(), .Artist(_) => s.discs.items.len(), .Playlists => s.lists.items.len(), _ => 0 }
+            if hung == 0 { go(mut s, home); return }
             take_off(mut s, mut cmds)
             put_back(mut s)
             forgive(mut s)
@@ -1231,9 +1264,9 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             want_near(mut s)
         }
         .Land { flight } => if flight == s.flight { s.flying = .None }
-        .More => if s.source is .Playlists || s.source is .Albums {
+        .More => if s.source.is_wall() {
             let visit = s.visit + 1
-            let from = if s.source is .Albums { s.albums.more(visit) } else { s.lists.more(visit) }
+            let from = match s.source { .Albums => s.albums.more(visit), .Artist(_) => s.discs.more(visit), _ => s.lists.more(visit) }
             if from is .Some(offset) { s.visit = visit; s.ask(.Open { visit, source: s.source.clone(), offset }) }
         } else { more_songs(mut s) }
         .PlayRow { at } => play_row(mut s, at)
@@ -1436,6 +1469,7 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
         if n == s.visit { s.loading = false; s.broken = true }
         s.lists.lost(n)
         s.albums.lost(n)
+        s.discs.lost(n)
     }
     // The slider goes back, and the same volume can be asked for again.
     if !poll && visit.is_none() && unliked.is_none() && s.volume == s.volume_told && !(fault is .RateLimited { .. }) { s.volume = .None }
@@ -1508,6 +1542,10 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.seek = .None
     s.lists = Wall {}
     s.albums = Wall {}
+    s.discs = Wall {}
+    s.discs_of = ""
+    s.hits = Hits {}
+    s.trail = []
     s.tracks = []
     s.shelves = []
     s.source = .Playlists
@@ -1783,6 +1821,31 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
     if stirred || s.stirs() { s.quiet_ms = s.now_ms }
 }
 
+/// Adds a page of songs to the open list.
+priv fn take_songs(mut s: State, visit: u64, offset: u64, move page: systol.api.TrackPage) {
+    if visit == AHEAD_LIKED {
+        // Opened in the meantime, it has its own request.
+        if s.source is .Liked { return }
+        for old in s.shelves { if old.source is .Liked { return } }
+        shelve(mut s, Shelf { source: .Liked, tracks: page.tracks, next: page.next, total: page.total })
+        return
+    }
+    if visit != s.visit { return }
+    s.loading = false
+    s.broken = false
+    if offset == 0 {
+        // The list came off its shelf. The same start keeps the pages after it, if there still are any.
+        let same = page.next.is_some() && page.total == s.total && s.tracks.len() >= page.tracks.len() && !page.tracks.is_empty()
+        if same { for i in 0..page.tracks.len() { if s.tracks[i] != page.tracks[i] { same = false; break } } }
+        if same { return }
+        s.tracks = []
+        s.total = page.total
+    }
+    for t in move page.tracks { s.tracks.push(t) }
+    s.next = page.next
+    want_near(mut s)
+}
+
 priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>) {
     match r {
         .SignedIn => {
@@ -1834,31 +1897,17 @@ priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg
         .Speaker { news } => if s.account is .In { hear(mut s, news) }
         .Heard { now } => if s.account is .In { listen(mut s, now) }
         .PlayerKept => say(mut s, "The player's key is still on this Mac. Delete ~/Library/Application Support/Systol/soloist", mut cmds)
-        .Tracks { visit, offset, page } => {
-            if visit == AHEAD_LIKED {
-                // Opened in the meantime, it has its own request.
-                if s.source is .Liked { return }
-                for old in s.shelves { if old.source is .Liked { return } }
-                shelve(mut s, Shelf { source: .Liked, tracks: page.tracks, next: page.next, total: page.total })
-                return
+        .Tracks { visit, offset, page } => take_songs(mut s, visit, offset, page)
+        .Found { visit, offset, found } => {
+            if visit == s.visit && offset == 0 && s.source is .Search { text } {
+                for c in found.albums { want_cover(mut s, c.art) }
+                for c in found.artists { want_cover(mut s, c.art) }
+                s.hits = Hits { text: text.clone(), albums: found.albums, artists: found.artists }
             }
-            if visit != s.visit { return }
-            s.loading = false
-            s.broken = false
-            if offset == 0 {
-                // The list came off its shelf. The same start keeps the pages after it, if there still are any.
-                let same = page.next.is_some() && page.total == s.total && s.tracks.len() >= page.tracks.len() && !page.tracks.is_empty()
-                if same { for i in 0..page.tracks.len() { if s.tracks[i] != page.tracks[i] { same = false; break } } }
-                if same { return }
-                s.tracks = []
-                s.total = page.total
-            }
-            for t in move page.tracks { s.tracks.push(t) }
-            s.next = page.next
-            want_near(mut s)
+            take_songs(mut s, visit, offset, found.songs)
         }
         // The covers of a wall nobody looks at yet wait for a visit.
-        .Covers { visit, offset, page } => if s.lists.take(visit, offset, page) || s.albums.take(visit, offset, page) { want_near(mut s) }
+        .Covers { visit, offset, page } => if s.lists.take(visit, offset, page) || s.albums.take(visit, offset, page) || s.discs.take(visit, offset, page) { want_near(mut s) }
         .Words { uri, sheet } => {
             s.asking = false
             if s.lyrics_on && s.track() is .Some(t) && t.uri == uri { s.words = .Here { sheet } } else { want_words(mut s) }

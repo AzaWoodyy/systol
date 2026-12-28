@@ -2084,3 +2084,68 @@ test "a list without a name goes on where it was, though Soloist starts it at it
         assert s.progress() == 61_000
     }
 }
+
+fn found(id: str) -> systol.api.Collection { systol.api.Collection { id: id.clone(), uri: "spotify:x:$id", title: id.clone(), art: "https://i/$id" } }
+
+/// A search for “tide” that found a song, an album and an artist.
+fn searched() -> State {
+    let s = State { account: .In, now_ms: 1000 }
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .SearchText { text: "tide" }, mut cmds)
+    update(mut s, .SearchSettled { turn: s.search_turn }, mut cmds)
+    receive(mut s, .Found { visit: s.visit, offset: 0, found: systol.api.Found { songs: systol.api.TrackPage { tracks: [tune("a")], next: .Some(10) }, albums: [found("record")], artists: [found("band")] } }, mut cmds)
+    s
+}
+
+test "a search finds albums and artists with the songs, and the next page adds songs only" {
+    let s = searched()
+    let cmds = ui.Cmds.new<Msg>()
+    assert s.tracks == [tune("a")] && s.hits.text == "tide" && s.hits.albums == [found("record")] && s.hits.artists == [found("band")]
+    assert s.covers.contains("https://i/record") && s.covers.contains("https://i/band")
+    receive(mut s, .Found { visit: s.visit, offset: 10, found: systol.api.Found { songs: systol.api.TrackPage { tracks: [tune("b")] } } }, mut cmds)
+    assert s.tracks.len() == 2 && s.hits.artists.len() == 1
+    // An answer to the search before this one.
+    receive(mut s, .Found { visit: s.visit - 1, offset: 0, found: systol.api.Found { songs: systol.api.TrackPage { tracks: [] } } }, mut cmds)
+    assert s.tracks.len() == 2 && s.hits.artists.len() == 1
+}
+
+test "an artist opens into albums, and Back returns through the artist to the search" {
+    let s = searched()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Artist(found("band")) }, mut cmds)
+    assert s.search.is_empty() && s.title() == "band" && s.outbox.contains(.Open { visit: s.visit, source: .Artist(found("band")), offset: 0 })
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: systol.api.CollectionPage { items: [found("one"), found("two")], next: .Some(10) } }, mut cmds)
+    assert s.wall().items.len() == 2 && s.covers.contains("https://i/two")
+    update(mut s, .Go { source: .Album(found("two")) }, mut cmds)
+    s.outbox = []
+    update(mut s, .Back, mut cmds)
+    // The wall is still there, so nobody has to ask.
+    assert s.source == .Artist(found("band")) && s.wall().items.len() == 2 && s.outbox.is_empty()
+    update(mut s, .Back, mut cmds)
+    assert s.source == .Search { text: "tide" } && s.search == "tide" && s.tracks == [tune("a")] && s.trail.is_empty()
+    // Another artist does not show the albums of this one.
+    update(mut s, .Go { source: .Artist(found("other")) }, mut cmds)
+    assert s.wall().items.is_empty()
+    // A tab is no step on this way.
+    update(mut s, .Go { source: .Playlists }, mut cmds)
+    update(mut s, .Go { source: .Playlist(found("list")) }, mut cmds)
+    update(mut s, .Back, mut cmds)
+    assert s.source is .Playlists
+}
+
+test "an album of the search goes back to the search, and one of the library to its wall" {
+    let s = searched()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Album(found("record")) }, mut cmds)
+    // It has no wall to fly from.
+    assert s.flying.is_none()
+    // The list failed and is asked for again, which is no step either.
+    update(mut s, .Go { source: s.source.clone() }, mut cmds)
+    update(mut s, .Back, mut cmds)
+    assert s.source is .Search { .. }
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    update(mut s, .Go { source: .Album(found("record")) }, mut cmds)
+    assert s.flying == .Some("record")
+    update(mut s, .Back, mut cmds)
+    assert s.source is .Albums
+}

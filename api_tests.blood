@@ -40,14 +40,14 @@ test "a device without volume control reports none" {
 }
 
 test "search, albums and playlists read their own envelopes" {
-    assert search_tracks(r#"{"tracks":{"items":[TRACK],"next":"n","offset":10}}"#.replace("TRACK", track_json("s")))?.next == .Some(11)
+    assert search(r#"{"tracks":{"items":[TRACK],"next":"n","offset":10}}"#.replace("TRACK", track_json("s")))?.songs.next == .Some(11)
     assert saved_albums(r#"{"items":[{"album":{"id":"q","name":"Q","artists":[{"name":"Cy"}],"images":null}}],"next":null}"#)?.items[0].by == "Cy"
-    assert playlists(r#"{"items":[null,{"id":"p","name":"P","owner":{"display_name":"Me"},"images":null}],"next":null}"#)?.items[0].by == "Me"
+    assert covers(r#"{"items":[null,{"id":"p","name":"P","owner":{"display_name":"Me"},"images":null}],"next":null}"#)?.items[0].by == "Me"
 }
 
 test "`null` in place of a whole list is an empty one" {
     let none = r#"{"items":null,"next":null,"total":0}"#
-    assert saved_tracks(none)?.tracks.is_empty() && playlists(none)?.items.is_empty() && saved_albums(none)?.items.is_empty()
+    assert saved_tracks(none)?.tracks.is_empty() && covers(none)?.items.is_empty() && saved_albums(none)?.items.is_empty()
     assert album_tracks(none, Collection { id: "", uri: "", title: "" })?.tracks.is_empty()
     assert devices(r#"{"devices":null}"#)?.is_empty() && queue(r#"{"queue":null}"#)?.is_empty()
 }
@@ -59,4 +59,12 @@ test "error bodies give their reason, and other text gives nothing" {
 
 test "clock pads seconds and shows hours only when needed" {
     assert clock(0) == "0:00" && clock(61_000) == "1:01" && clock(3_725_000) == "1:02:05"
+}
+
+test "a search gives songs, albums and artists, whichever of them Spotify sends" {
+    let all = r#"{"tracks":{"items":[TRACK]},"albums":{"items":[{"id":"r","uri":"spotify:album:r","name":"Record","artists":[{"name":"Band"}]},null]},"artists":{"items":[{"id":"b","uri":"spotify:artist:b","name":"Band","images":[{"url":"u","width":300}]}]}}"#
+    let found = search(all.replace("TRACK", track_json("s")))?
+    assert found.songs.tracks.len() == 1 && found.albums.len() == 1 && found.albums[0].by == "Band" && found.artists[0].title == "Band" && found.artists[0].art == "u"
+    let none = search("{}")?
+    assert none.songs.tracks.is_empty() && none.albums.is_empty() && none.artists.is_empty()
 }

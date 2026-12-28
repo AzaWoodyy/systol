@@ -9,6 +9,8 @@ pub enum Source {
     Liked
     Playlist(systol.api.Collection)
     Album(systol.api.Collection)
+    /// Opens into albums.
+    Artist(systol.api.Collection)
     Search { text: str }
 }
 
@@ -84,6 +86,8 @@ pub enum Reply {
     Devices { all: Vec<systol.api.Device> }
     Tracks { visit: u64, offset: u64, page: systol.api.TrackPage }
     /// Playlists or albums.
+    /// The first page of a search, or the songs of a later one.
+    Found { visit: u64, offset: u64, found: systol.api.Found }
     Covers { visit: u64, offset: u64, page: systol.api.CollectionPage }
     Done
     Liked { uri: str, on: bool }
@@ -139,6 +143,9 @@ pub fn aimed(path: str, device: str) -> str { "$path${if path.contains("?") { "&
 @derive(std.Json) priv struct PlayTracksBody { uris: Vec<str>, position_ms: u64 }
 @derive(std.Json) priv struct MoveBody { device_ids: Vec<str> }
 
+/// It shows covers that open, and not songs.
+pub fn Source.is_wall(s: Source) -> bool { s is .Playlists | .Albums | .Artist(_) }
+
 pub fn Source.path(s: Source, offset: u64) -> str {
     let window = "limit=${systol.api.PAGE}&offset=$offset"
     match s {
@@ -147,7 +154,9 @@ pub fn Source.path(s: Source, offset: u64) -> str {
         .Albums => "/me/albums?$window"
         .Playlist(c) => "/playlists/${encoded(c.id)}/items?$window&additional_types=track,episode"
         .Album(c) => "/albums/${encoded(c.id)}/tracks?$window"
-        .Search { text } => "/search?type=track&limit=${systol.api.SEARCH_PAGE}&offset=$offset&q=${encoded(text)}"
+        .Artist(c) => "/artists/${encoded(c.id)}/albums?include_groups=album,single&limit=${systol.api.SHORT_PAGE}&offset=$offset"
+        // One request finds all three.
+        .Search { text } => "/search?type=${if offset == 0 { "track,album,artist" } else { "track" }}&limit=${systol.api.SHORT_PAGE}&offset=$offset&q=${encoded(text)}"
     }
 }
 
@@ -195,11 +204,11 @@ priv fn open(session: std.sync.Mutex<systol.session.Session>, replies: std.sync.
     needs { systol.mac.Bell, http.Client, std.sys.Clock } fails { systol.session.Fault }
 {
     let text = call(session, replies, .Get, source.path(offset))?
-    if source is .Playlists { return .Covers { visit, offset, page: systol.api.playlists(text) catch { _ => fail garbled() } } }
+    if source is .Playlists | .Artist(_) { return .Covers { visit, offset, page: systol.api.covers(text) catch { _ => fail garbled() } } }
     if source is .Albums { return .Covers { visit, offset, page: systol.api.saved_albums(text) catch { _ => fail garbled() } } }
+    if source is .Search { .. } { return .Found { visit, offset, found: systol.api.search(text) catch { _ => fail garbled() } } }
     let page = match source {
         .Album(c) => systol.api.album_tracks(text, c) catch { _ => fail garbled() }
-        .Search { .. } => systol.api.search_tracks(text) catch { _ => fail garbled() }
         _ => systol.api.saved_tracks(text) catch { _ => fail garbled() }
     }
     .Tracks { visit, offset, page }
