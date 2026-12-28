@@ -1362,15 +1362,15 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             say(mut s, "Added “${t.title}” to the queue.", mut cmds)
         }
         .Pick { at } => if s.tracks.get_cloned(at) is .Some(t) { pick(mut s, t) }
-        .AddTo { list } => if s.picked.clone() is .Some(track) {
+        // The panel still takes presses while it closes, and the second one of a double click must do nothing.
+        .AddTo { list } => if s.open && s.picked.clone() is .Some(track) {
             s.ask(.AddTo { list, track })
-            // A second press would add it twice.
             shut(mut s)
         }
         .ListName { text } => s.list_name = text
         .MakeList => {
             let name = s.list_name.trim()
-            if s.picked.clone() is .Some(track) && !name.is_empty() { s.ask(.MakeList { name, track }); shut(mut s) }
+            if s.open && s.picked.clone() is .Some(track) && !name.is_empty() { s.ask(.MakeList { name, track }); shut(mut s) }
         }
         .MoreLists => {
             s.list_pages += 1

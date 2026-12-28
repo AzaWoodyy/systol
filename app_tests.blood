@@ -2173,6 +2173,8 @@ test "a song goes in a playlist once a press, and shows there once Spotify has i
     // Asked once: it stays the same account.
     assert s.outbox.is_empty() && s.covers.contains("https://i/second")
     update(mut s, .AddTo { list: mine("own") }, mut cmds)
+    // The rest of a double click lands on the panel while it closes, maybe on the row above.
+    update(mut s, .AddTo { list: mine("second") }, mut cmds)
     assert !s.open && s.outbox == [.AddTo { list: mine("own"), track: tune("b") }] && s.notice.is_empty()
     receive(mut s, .AddedTo { list: mine("own"), track: tune("b") }, mut cmds)
     // Two pages are missing, and it comes with the last.
@@ -2221,6 +2223,7 @@ test "a new playlist hangs first on the wall, and takes the song" {
     update(mut s, .MakeList, mut cmds)
     assert s.open && s.outbox.is_empty()
     update(mut s, .ListName { text: " new " }, mut cmds)
+    update(mut s, .MakeList, mut cmds)
     update(mut s, .MakeList, mut cmds)
     assert !s.open && s.outbox == [.MakeList { name: "new", track: tune("a") }]
     s.outbox = []
