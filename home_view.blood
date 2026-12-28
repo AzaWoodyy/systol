@@ -1,0 +1,226 @@
+/// The first page: the liked songs, what was played last, the songs of the month and some from a year ago.
+namespace systol.view
+
+/// Its covers are smaller than those of a wall, for two more of them side by side.
+pub const HOME_W: f32 = 160.0
+/// Under a cover and its two lines of text.
+priv const ROW_GAP: f32 = 26.0
+/// Between the parts of the page.
+priv const PART_GAP: f32 = 34.0
+/// A row of songs inside a tile, and what keeps it from the tile's edge.
+priv const FEW_H: f32 = 48.0
+priv const EDGE: f32 = 12.0
+priv const NO_W: f32 = 30.0
+/// The name and the number of the liked songs, with the room around them.
+priv const LIKES_HEAD: f32 = 74.0
+/// The songs of the month stand in so many columns.
+priv const TOP_COLS: u64 = 3
+/// Fewer songs from a year ago than this are no row.
+priv const YEAR_LEAST: u64 = 3
+
+/// How many playlists and albums fill the two rows beside the liked songs. The songs played last take the room of two.
+pub fn recents_in(cols: u64) -> u64 { (cols * 2).saturating_sub(6) }
+
+/// The way a part comes up. What is below the window's edge is in place at once. See [[wall]].
+priv fn rise(mut v: ui.View<systol.app.Msg>, nth: u64, seen: bool) -> ui.StyleId {
+    let spring = motion.Spring { duration: 0.35 + nth.to_f32() * 0.12, bounce: 0.0 }
+    v.style(ui.Style { fade_enter: seen, enter_dy: if seen { 18.0 } else { 0.0 }, transition: .Curve(spring) })
+}
+
+priv fn heading(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, text: str) {
+    let st = type_style(mut v, 17.0, systol.look.HEAD, look.ink)
+    v.text("head", text, st)
+}
+
+/// The mark on a cover that a press plays, seen while the pointer is on it.
+priv fn go_mark(mut v: ui.View<systol.app.Msg>) {
+    v.decorative()
+    v.system_symbol("s", "play.fill", 18.0, 14.0, 2, .Color { color: c(systol.look.BLACK) })
+}
+
+/// A playlist or an album. A press opens it, and one on the round button plays it.
+priv fn opened(s: systol.app.State, o: systol.home.Opened, i: u64, side: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let a = o.list
+    let source = systol.worker.source_of(a)
+    let kind = if source is .Album(_) { "Album" } else { "Playlist" }
+    let on = s.player is .Some(p) && p.context == a.uri && !a.uri.is_empty()
+    v.stack_ix(i, ui.Box { w: .Fixed(side), h: .Fixed(side + CARD_FOOT - ROW_GAP) }) { mut v =>
+        v.on_click(.Go { source })
+        let me = v.scope_id()
+        v.col("what", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            cover(mut v, s, a.art, side, 8.0, .Some(a.id.clone()), me)
+            v.spacer("gap", .Fill, .Fixed(6.0))
+            let font = ui.Font.sized(13.0, systol.look.TEXT)
+            let title = v.style(ui.Style { font, color: .Some(c(if on { look.red_ink } else { look.ink })), hover_color: .Some(c(look.red_ink)), inherit_hover: true })
+            v.text("title", fit(mut v, a.title, side, font), title)
+            line(mut v, "by", if o.at_ms > 0 { "$kind, ${systol.home.ago(o.at_ms, s.now_ms, s.utc_offset)}" } else { kind }, side, 12.0, systol.look.TEXT, look.muted)
+        }
+        let shy = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true })
+        v.row("shy", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .End, justify: .End, pad: ui.Insets.all(8.0), style: shy }) { mut v =>
+            let hit = v.style(ui.Style {
+                font: ui.Font.sized(0.0, 0), corners: .Capsule, focus_for: inside(v, "play")
+                bg: .Some(c(0xf2f2f2)), hover_bg: .Some(c(0xffffff)), pressed_bg: .Some(c(0xd0d0d0))
+            })
+            v.stack("play", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0) }) { mut v =>
+                v.button_box("hit", "Play ${a.title}", .Fill, .Fill, hit, .PlayAll { list: a.clone() })
+                v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => go_mark(mut v) }
+            }
+        }
+    }
+    ringed(mut v)
+}
+
+/// A song in a tile, or with its number among those of the month. A press plays it and those after it.
+priv fn few_row(s: systol.app.State, part: systol.home.Part, t: systol.api.Track, i: u64, width: f32, tall: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let numbered = part is .Top
+    let on = s.track() is .Some(now) && now.uri == t.uri
+    let lit = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c(look.ink).with_alpha(0.08)), inherit_hover: true })
+    // The liked songs come first on the page, so they are set stronger.
+    let (size, face): (f32, u8) = if part is .Likes { (14.0, systol.look.BOLD) } else { (13.0, systol.look.TEXT) }
+    let text_w = width - 16.0 - 52.0 - if numbered { NO_W + 12.0 } else { 0.0 }
+    v.stack_ix(i, ui.Box { w: .Fixed(width), h: .Fixed(tall) }) { mut v =>
+        v.on_click(.PlayHome { part, at: i })
+        let ring = v.style(ui.Style { radius: 4.0, focus_for: v.scope_id() })
+        v.rect("lit", ui.Box { w: .Fill, h: .Fill, style: lit })
+        v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            if numbered {
+                let no = v.style(ui.Style { font: ui.Font.aligned(24.0, systol.look.HEAD, .Right), color: .Some(c(if on { look.red_ink } else { look.muted })) })
+                v.text_box("no", "${i + 1}", .Fixed(NO_W), .Hug, no)
+            }
+            cover(mut v, s, t.art_small, 40.0, 4.0)
+            v.col("what", ui.Box { w: .Fixed(text_w), gap: 2.0, style: ring }) { mut v =>
+                line(mut v, "t", t.title, text_w, size, face, if on { look.red_ink } else { look.ink })
+                line(mut v, "by", t.artists, text_w, 12.0, systol.look.TEXT, look.muted)
+            }
+        }
+    }
+    ringed(mut v)
+}
+
+/// The liked songs: a press opens them, and the last ones play from here.
+priv fn likes_tile(s: systol.app.State, w: f32, h: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let tile = v.style(ui.Style { radius: 8.0, clip_children: true, bg: .Some(c(look.raised)) })
+    v.stack("likes", ui.Box { w: .Fixed(w), h: .Fixed(h), style: tile }) { mut v =>
+        v.on_click(.Go { source: .Liked })
+        let me = v.scope_id()
+        let disc = s.cover(systol.ink.DISC)
+        let few = std.num.min(s.home.likes.len(), systol.home.FEW)
+        // The record sticks out over the corner, and ends above the words: on its dots they would be hard to read.
+        let d = std.f32.round(w * 1.04)
+        let seen = std.num.min(std.f32.round(d * 0.64), h - LIKES_HEAD - few.to_f32() * FEW_H - 10.0)
+        if !disc.is_none() { v.col("record", ui.Box { w: .Hug, h: .Fixed(seen), justify: .End, pad: inset(std.f32.round(w * 0.28), 0.0) }) { mut v => v.decorative(); v.image("disc", ui.Size { w: d, h: d }, disc) } }
+        v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: EDGE, top: 0.0, right: EDGE, bottom: 10.0 } }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, align: .End, gap: 12.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 10.0 } }) { mut v =>
+                let text_w = w - EDGE * 2.0 - 16.0 - if few > 0 { 108.0 } else { 0.0 }
+                v.col("what", ui.Box { w: .Fixed(text_w), gap: 2.0, style: v.style(ui.Style { radius: 4.0, focus_for: me }) }) { mut v =>
+                    line(mut v, "t", "Liked songs", text_w, 30.0, systol.look.BOLD, look.ink)
+                    if s.home.total is .Some(n) { line(mut v, "n", likes_text(n, s.home.fresh(s.now_ms)), text_w, 12.0, systol.look.TEXT, look.muted) }
+                }
+                if few > 0 { play_all(mut v, look, .PlayHome { part: .Likes, at: 0 }) }
+            }
+            for i in 0..few { few_row(s, .Likes, s.home.likes[i].track, i, w - EDGE * 2.0, FEW_H, mut v) }
+        }
+    }
+    ringed(mut v)
+}
+
+priv fn likes_text(n: u64, fresh: u64) -> str {
+    if n == 0 { return "Songs you like show up here." }
+    "${systol.home.thousands(n)} ${if n == 1 { "song" } else { "songs" }}${if fresh > 0 { ", $fresh new this week" } else { "" }}"
+}
+
+/// The songs played last, on any device.
+priv fn last_tile(s: systol.app.State, w: f32, h: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let tile = v.style(ui.Style { radius: 8.0, bg: .Some(c(look.raised)), pad: ui.Insets { left: 8.0, top: 14.0, right: 8.0, bottom: 8.0 } })
+    let row_h = std.num.min((h - 50.0) / systol.home.FEW.to_f32(), ROW_H)
+    v.col("last", ui.Box { w: .Fixed(w), h: .Fixed(h), style: tile }) { mut v =>
+        v.col("top", ui.Box { w: .Fill, h: .Fixed(28.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v => heading(mut v, look, "LAST SONGS") }
+        if s.home.songs.is_empty() { v.col("none", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => para(mut v, "t", "What you play shows up here.", w - 32.0, 13.0, look.muted) } }
+        for i in 0..std.num.min(s.home.songs.len(), systol.home.FEW) { few_row(s, .Songs, s.home.songs[i].track, i, w - 16.0, row_h, mut v) }
+    }
+}
+
+/// A song from a year ago. A press plays it and those after it.
+priv fn old_song(s: systol.app.State, t: systol.api.Track, i: u64, side: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let on = s.track() is .Some(now) && now.uri == t.uri
+    v.stack_ix(i, ui.Box { w: .Fixed(side), h: .Fixed(side + CARD_FOOT - ROW_GAP) }) { mut v =>
+        v.on_click(.PlayHome { part: .Year, at: i })
+        let me = v.scope_id()
+        v.col("what", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            cover(mut v, s, t.art_large, side, 8.0, .None, me)
+            v.spacer("gap", .Fill, .Fixed(6.0))
+            let font = ui.Font.sized(13.0, systol.look.TEXT)
+            let title = v.style(ui.Style { font, color: .Some(c(if on { look.red_ink } else { look.ink })), hover_color: .Some(c(look.red_ink)), inherit_hover: true })
+            v.text("title", fit(mut v, t.title, side, font), title)
+            line(mut v, "by", t.artists, side, 12.0, systol.look.TEXT, look.muted)
+        }
+        let shy = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true })
+        v.row("shy", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .End, justify: .End, pad: ui.Insets.all(8.0), style: shy }) { mut v =>
+            let disc = v.style(ui.Style { corners: .Capsule, bg: .Some(c(0xf2f2f2)) })
+            v.row("mark", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: disc }) { mut v => go_mark(mut v) }
+        }
+    }
+    ringed(mut v)
+}
+
+priv fn home(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let width = v.width() - SIDE * 2.0
+    let (cols, side) = columns(width, HOME_W)
+    let tall = side + CARD_FOOT - ROW_GAP
+    let two = side * 2.0 + CARD_GAP
+    // From the top of the page down to each part, to know which are on screen.
+    let under_wall = HEAD_H + tall * 2.0 + ROW_GAP + PART_GAP
+    let top_n = std.num.min(s.home.top.len(), systol.home.TOP)
+    let year_n = std.num.min(s.home.year.len(), cols)
+    v.scroll("home", ui.Box { h: .Fill, gap: PART_GAP, style: v.style(ui.Style { pad: ui.Insets { left: SIDE, top: 6.0, right: SIDE, bottom: UNDER } }) }) { mut v =>
+        v.row("wall", ui.Box { w: .Fill, gap: CARD_GAP, align: .Start, style: rise(mut v, 0, true) }) { mut v =>
+            likes_tile(s, two, tall * 2.0 + ROW_GAP, mut v)
+            let recents = s.recents(recents_in(cols))
+            let first = cols.saturating_sub(4)
+            v.col("rest", ui.Box { w: .Hug, gap: ROW_GAP }) { mut v =>
+                v.row("one", ui.Box { w: .Hug, gap: CARD_GAP, align: .Start }) { mut v =>
+                    for i in 0..std.num.min(first, recents.len()) { opened(s, recents[i], i, side, mut v) }
+                    last_tile(s, two, tall, mut v)
+                }
+                v.row("two", ui.Box { w: .Hug, gap: CARD_GAP, align: .Start }) { mut v => for i in first..recents.len() { opened(s, recents[i], i, side, mut v) } }
+            }
+        }
+        if !(s.taste is .Given) { v.col("top", ui.Box { w: .Fill, gap: 12.0, style: rise(mut v, 1, under_wall < v.height()) }) { mut v => heading(mut v, look, "ON REPEAT THIS MONTH"); taste(s, width, mut v) } }
+        else if top_n > 0 {
+            v.col("top", ui.Box { w: .Fill, gap: 12.0, style: rise(mut v, 1, under_wall - s.sight.y < v.height()) }) { mut v =>
+                heading(mut v, look, "ON REPEAT THIS MONTH")
+                let w = std.f32.floor((width - CARD_GAP * (TOP_COLS - 1).to_f32()) / TOP_COLS.to_f32())
+                let rows = systol.home.TOP / TOP_COLS
+                v.row("rank", ui.Box { w: .Fill, gap: CARD_GAP, align: .Start }) { mut v =>
+                    for k in 0..TOP_COLS {
+                        v.col_ix(k, ui.Box { w: .Fixed(w) }) { mut v => for i in k * rows..std.num.min((k + 1) * rows, top_n) { few_row(s, .Top, s.home.top[i], i, w, ROW_H, mut v) } }
+                    }
+                }
+            }
+        }
+        if year_n >= YEAR_LEAST {
+            v.col("year", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+                heading(mut v, look, "YOU LIKED THESE A YEAR AGO")
+                v.row("songs", ui.Box { w: .Fill, gap: CARD_GAP, align: .Start }) { mut v => for i in 0..year_n { old_song(s, s.home.year[i], i, side, mut v) } }
+            }
+        }
+        foot(s, mut v)
+    }
+}
+
+/// Sign-ins from before Systol asked for it do not let it know what was played.
+priv fn taste(s: systol.app.State, width: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    v.col("ask", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        let muted = look.muted
+        if s.taste is .Asked { para(mut v, "t", "Finish in your browser. This page follows along.", std.num.min(width, 640.0), 13.0, muted) }
+        else { para(mut v, "t", "Spotify has to allow Systol to see what you play. It asks once, in your browser.", std.num.min(width, 640.0), 13.0, muted) }
+        if s.taste is .Missing { pill(mut v, look, "allow", "Continue in the browser", false, .AskTaste) }
+    }
+}

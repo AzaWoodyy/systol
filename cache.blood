@@ -1,4 +1,4 @@
-/// Both walls as Spotify last sent them, with their covers, so that the next start shows them while it asks again.
+/// Both walls and the first page as Spotify last sent them, with their covers, so that the next start shows them while it asks again.
 /// They are in a folder of their own that macOS may empty.
 namespace systol.cache
 
@@ -7,17 +7,18 @@ namespace systol.cache
 pub struct Walls {
     pub lists: systol.api.CollectionPage = systol.api.CollectionPage { items: [] }
     pub albums: systol.api.CollectionPage = systol.api.CollectionPage { items: [] }
+    pub home: systol.home.Home = systol.home.Home {}
 }
 
 priv const LIST: str = "walls.json"
 
-pub fn Walls.is_empty(w: Walls) -> bool { w.lists.items.is_empty() && w.albums.items.is_empty() }
+pub fn Walls.is_empty(w: Walls) -> bool { w.lists.items.is_empty() && w.albums.items.is_empty() && w.home == systol.home.Home {} }
 
-/// One of the covers on the first page of a wall.
+/// One of the covers on the first page, or on that of a wall.
 pub fn Walls.shows(w: Walls, url: str) -> bool {
     for c in w.lists.items { if c.art == url { return true } }
     for c in w.albums.items { if c.art == url { return true } }
-    false
+    w.home.covers().contains(url)
 }
 
 /// A cover that changes gets another address, so a file never goes stale.
@@ -29,7 +30,7 @@ pub fn read(dir: str) -> Walls needs { std.sys.Fs } {
     std.json.decode<Walls>(text) ?? Walls {}
 }
 
-/// Keeps `walls`, and lets go of the covers that hang on neither. Empty walls leave nothing behind.
+/// Keeps `walls`, and lets go of the covers that hang nowhere in them. Empty walls leave nothing behind.
 pub fn write(dir: str, walls: Walls) needs { std.sys.Fs } fails { std.sys.IoError } {
     if walls.is_empty() {
         if std.sys.Fs.exists(dir)? { std.sys.Fs.remove_tree(dir)? }
@@ -40,6 +41,7 @@ pub fn write(dir: str, walls: Walls) needs { std.sys.Fs } fails { std.sys.IoErro
     let hung: Set<str> = Set.new()
     for c in walls.lists.items { let _ = hung.insert(name(c.art)) }
     for c in walls.albums.items { let _ = hung.insert(name(c.art)) }
+    for url in walls.home.covers() { let _ = hung.insert(name(url)) }
     for f in std.sys.Fs.list(dir)? { if f.name != LIST && !hung.contains(f.name) { std.sys.Fs.remove("$dir/${f.name}")? } }
 }
 

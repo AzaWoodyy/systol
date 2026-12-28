@@ -21,6 +21,10 @@ test "the next start finds the walls and the covers that hang on them, and nothi
         walls.lists.items = [list(1)]
         write(dir, walls)?
         assert cover(dir, "https://i.test/1") == .Some([1]) && cover(dir, "https://i.test/2").is_none() && cover(dir, "https://i.test/3") == .Some([3])
+        // The first page keeps its covers too, and is worth keeping without the walls.
+        let first = Walls { home: systol.home.Home { lists: [systol.home.Opened { list: list(3), at_ms: 7 }], total: .Some(1), year_at: 50 } }
+        write(dir, first)?
+        assert read(dir) == first && cover(dir, "https://i.test/1").is_none() && cover(dir, "https://i.test/3") == .Some([3])
         std.sys.write_text("$dir/walls.json", "{\"lists\":")?
         assert read(dir) == Walls {}
         write(dir, Walls {})?

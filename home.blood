@@ -1,0 +1,148 @@
+/// What the first page shows beside the two walls: the songs liked last, what was played last, and older favourites.
+/// Plain values, no I/O.
+namespace systol.home
+
+/// A song, and when it was liked or played.
+@derive(Eq, Show, std.Json)
+pub struct Dated { pub track: systol.api.Track, pub at_ms: u64 }
+
+/// A playlist or an album, and when it was last played.
+@derive(Eq, Show, std.Json)
+pub struct Opened { pub list: systol.api.Collection, pub at_ms: u64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Home {
+    /// The liked songs, the latest first, and how many there are in all.
+    pub likes: Vec<Dated> = []
+    pub total: Option<u64> = .None
+    /// What was played last, on any device, the latest first.
+    pub songs: Vec<Dated> = []
+    pub lists: Vec<Opened> = []
+    /// The songs of the month, the most played first.
+    pub top: Vec<systol.api.Track> = []
+    /// Songs liked about a year ago. `year_at` is where they stand among the liked ones, and `year_ms` when that was found.
+    pub year: Vec<systol.api.Track> = []
+    pub year_at: u64 = 0
+    pub year_ms: u64 = 0
+}
+
+/// The rows of songs on the page.
+@derive(Copy, Eq, Show)
+pub enum Part { Likes, Songs, Top, Year }
+
+/// The rows shown of the liked songs and of those played last.
+pub const FEW: u64 = 3
+pub const TOP: u64 = 9
+/// More playlists and albums than the widest window shows.
+priv const LISTS: u64 = 40
+priv const SONGS: u64 = 20
+priv const YEAR: u64 = 24
+
+pub const DAY_MS: u64 = 86_400_000
+/// How far from a year ago a like may be.
+priv const ABOUT_MS: u64 = 30 * DAY_MS
+
+pub fn Home.songs_of(h: Home, part: Part) -> Vec<systol.api.Track> {
+    match part {
+        .Likes => h.likes.map { d => d.track.clone() }
+        .Songs => h.songs.map { d => d.track.clone() }
+        .Top => h.top.clone()
+        .Year => h.year.clone()
+    }
+}
+
+/// Every cover the page can show.
+pub fn Home.covers(h: Home) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..std.num.min(h.likes.len(), FEW) { out.push(h.likes[i].track.art_small.clone()) }
+    for i in 0..std.num.min(h.songs.len(), FEW) { out.push(h.songs[i].track.art_small.clone()) }
+    for o in h.lists { out.push(o.list.art.clone()) }
+    for t in h.top { out.push(t.art_small.clone()) }
+    for t in h.year { out.push(t.art_large.clone()) }
+    out
+}
+
+/// `track` was played at `at_ms`. False when that is no news.
+pub fn Home.hear(mut h: Home, track: systol.api.Track, at_ms: u64) -> bool {
+    for old in h.songs { if old.track.uri == track.uri && old.at_ms >= at_ms { return false } }
+    if h.songs.len() >= SONGS && h.songs[h.songs.len() - 1].at_ms >= at_ms { return false }
+    h.songs.retain { old => old.track.uri != track.uri }
+    let at = h.songs.find_index({ old => old.at_ms < at_ms }) ?? h.songs.len()
+    h.songs.insert(at, Dated { track: track.clone(), at_ms }) catch { std.NotFound => return false }
+    h.songs.truncate(SONGS)
+    true
+}
+
+/// `list` was played at `at_ms`. False when that is no news.
+pub fn Home.open(mut h: Home, list: systol.api.Collection, at_ms: u64) -> bool {
+    for old in h.lists { if old.list.uri == list.uri && old.at_ms >= at_ms { return false } }
+    if h.lists.len() >= LISTS && h.lists[h.lists.len() - 1].at_ms >= at_ms { return false }
+    h.lists.retain { old => old.list.uri != list.uri }
+    let at = h.lists.find_index({ old => old.at_ms < at_ms }) ?? h.lists.len()
+    h.lists.insert(at, Opened { list: list.clone(), at_ms }) catch { std.NotFound => return false }
+    h.lists.truncate(LISTS)
+    true
+}
+
+/// Takes over the new name or cover of what is in `known`. False when nothing changed.
+pub fn Home.rename(mut h: Home, known: Vec<systol.api.Collection>) -> bool {
+    let news = false
+    for o in mut h.lists { for c in known { if c.uri == o.list.uri && c != o.list { o.list = c.clone(); news = true } } }
+    news
+}
+
+/// How many of the liked songs are not older than a week. The page of them may end before the week does.
+pub fn Home.fresh(h: Home, now_ms: u64) -> u64 { h.likes.filter({ d => d.at_ms + 7 * DAY_MS > now_ms }).len() }
+
+/// `1284` as `1,284`.
+pub fn thousands(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let rest = n % 1000
+    "${thousands(n / 1000)},${if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }}$rest"
+}
+
+/// When something was played, in words that follow a comma. `zone` is how far the clock of this Mac is ahead of UTC, in seconds.
+pub fn ago(at_ms: u64, now_ms: u64, zone: i64) -> str {
+    let mins = now_ms.saturating_sub(at_ms) / 60_000
+    let day = local_day(at_ms, zone)
+    let days = local_day(now_ms, zone) - day
+    // Midnight alone does not make it yesterday.
+    if mins < 60 { return if mins < 2 { "just now" } else { "$mins min ago" } }
+    if days <= 0 || mins < 6 * 60 { return "${mins / 60} h ago" }
+    if days == 1 { return "yesterday" }
+    if days < 7 { return std.time.weekday_long(std.time.weekday(std.time.civil_from_days(day))) }
+    if days < 14 { return "last week" }
+    if days < 60 { return "${days / 7} weeks ago" }
+    "${days / 30} months ago"
+}
+
+priv fn local_day(ms: u64, zone: i64) -> i64 { ((ms / 1000).to_i64() + zone) / 86_400 }
+
+/// The search for the songs liked a year ago. Spotify lists the likes from the latest on and finds none by date, so each
+/// page looked at halves the part of the list they can be in: from `lo` up to `hi`.
+@derive(Copy, Eq, Show)
+pub struct Seek { pub lo: u64 = 0, pub hi: u64, pub want_ms: u64 }
+
+@derive(Eq, Show)
+pub enum Step {
+    /// Look at the page that starts here.
+    Look { offset: u64 }
+    /// The search is over. There are none when the account is younger, or nothing was liked then.
+    Found { songs: Vec<systol.api.Track> }
+}
+
+/// What the page of `dated` songs from `offset` on tells.
+pub fn Seek.step(mut k: Seek, offset: u64, dated: Vec<Dated>) -> Step {
+    let n = dated.len()
+    let newer = dated.filter({ d => d.at_ms > k.want_ms }).len()
+    if newer == 0 { k.hi = std.num.min(k.hi, offset) } else if newer == n { k.lo = std.num.max(k.lo, offset + n) }
+    let here = newer > 0 && newer < n
+    if !here && k.lo < k.hi { return .Look { offset: std.num.max(k.lo, (k.lo + k.hi) / 2 - std.num.min((k.lo + k.hi) / 2, systol.api.PAGE / 2)) } }
+    let near = dated.filter { d => std.num.max(d.at_ms, k.want_ms) - std.num.min(d.at_ms, k.want_ms) <= ABOUT_MS }
+    // From the day itself on, or a little sooner when the page ends before that is enough.
+    let before = near.filter({ d => d.at_ms > k.want_ms }).len()
+    let from = std.num.min(before, near.len().saturating_sub(YEAR))
+    let songs: Vec<systol.api.Track> = []
+    for i in from..std.num.min(from + YEAR, near.len()) { songs.push(near[i].track.clone()) }
+    .Found { songs }
+}

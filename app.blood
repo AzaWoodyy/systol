@@ -35,6 +35,10 @@ pub enum Msg {
     More
     /// `only` plays the songs that show and no others.
     PlayRow { at: u64, only: bool = false }
+    /// A song of the first page, and those after it.
+    PlayHome { part: systol.home.Part, at: u64 }
+    /// A playlist or an album from its first song, without opening it.
+    PlayAll { list: systol.api.Collection }
     PlayQueued { at: u64 }
     Enqueue { at: u64 }
     /// Opens the island on the playlists that the song at `at` can go in.
@@ -47,6 +51,8 @@ pub enum Msg {
     TakeOut { track: systol.api.Track }
     /// Asks Spotify's permission to change playlists, in the browser.
     AskLeave
+    /// Asks Spotify's permission to know what was played, in the browser.
+    AskTaste
     TogglePlay
     Next
     Previous
@@ -171,7 +177,7 @@ pub enum Doubt {
     Differs
 }
 
-/// Whether Spotify lets Systol change playlists. Sign-ins from before it asked for that do not.
+/// Whether Spotify lets Systol do something that sign-ins from before it asked for that do not allow.
 @derive(Copy, Eq, Show)
 pub enum Leave {
     /// As far as Systol knows.
@@ -202,6 +208,20 @@ pub struct State {
     /// What is on the disk for the next start, and whether that is newer than the files.
     pub walls: systol.cache.Walls = systol.cache.Walls {}
     pub walls_new: bool = false
+    pub home: systol.home.Home = systol.home.Home {}
+    /// When it was last asked what was played.
+    pub home_ms: Option<u64> = .None
+    /// A song was liked, or no longer is.
+    pub likes_stale: bool = false
+    /// The search for the songs liked a year ago, while it runs.
+    pub year: Option<systol.home.Seek> = .None
+    /// What was played in a playlist whose name is not known yet, the playlists asked for by themselves, and their answers.
+    pub plays: Vec<systol.api.Play> = []
+    pub sought: Set<str> = Set.new()
+    pub named_lists: Vec<systol.api.Collection> = []
+    /// The playlist or album to play as soon as its songs are here, and how many were asked for.
+    pub starting: Option<systol.api.Collection> = .None
+    pub starts: u64 = 0
     /// The search and the artist that led to the open list, for the way back.
     pub trail: Vec<systol.worker.Source> = []
 
@@ -288,6 +308,8 @@ pub struct State {
     pub picked: Option<systol.api.Track> = .None
     pub list_name: str = ""
     pub leave: Leave = .Given
+    /// The same for what was played.
+    pub taste: Leave = .Given
     /// How many pages of the playlists the panel asked for.
     pub list_pages: u64 = 0
 
@@ -440,8 +462,11 @@ priv const SIFT_REACH: u64 = 500
 /// Visits of the lists asked for before anyone opens them.
 priv const AHEAD_ALBUMS: u64 = systol.worker.AHEAD
 priv const AHEAD_LIKED: u64 = AHEAD_ALBUMS + 1
-/// Visits of the pages the panel of playlists asks for count up from here.
-priv const AHEAD_LISTS: u64 = AHEAD_LIKED + 1
+priv const AHEAD_YEAR: u64 = AHEAD_LIKED + 1
+/// The first page of the playlists. Visits of the pages their panel asks for count up from here.
+priv const AHEAD_LISTS: u64 = AHEAD_YEAR + 1
+/// Visits of what is played without being opened count up from here.
+priv const AHEAD_STARTS: u64 = AHEAD_LISTS + (1 << 20)
 /// Spotify limits how often an app may ask, so a volume drag speaks five times a second at most.
 priv const VOLUME_REST_MS: i64 = 200
 /// Two for each loader. More would only pile up decoded, faster than the window takes them.
@@ -460,7 +485,7 @@ priv const NEAR_MOST: u64 = 160
 priv const PICK_FIRST: str = "Pick a song to start."
 
 pub fn State.start(demo: bool, client_id: str, refresh: str) -> State {
-    let s = State { demo, client_id: client_id.clone() }
+    let s = State { demo, client_id: client_id.clone(), source: .Home }
     s.ask(.Restore { client_id: client_id.clone(), refresh: refresh.clone() })
     for name in systol.ink.ALL { want_cover(mut s, name) }
     s
@@ -587,6 +612,7 @@ priv fn State.comes(s: State) -> bool { s.speaker is .Starting | .Asleep | .Rest
 
 pub fn State.title(s: State) -> str {
     match s.source {
+        .Home => "Home"
         .Playlists => "Playlists"
         .Liked => "Liked songs"
         .Albums => "Saved albums"
@@ -615,6 +641,7 @@ pub fn State.wall(s: State) -> view Wall from { s } { match s.source { .Albums =
 
 /// The covers of the open list: those on screen, then those up to a screen away, the nearest first.
 priv fn State.near(s: State) -> Vec<str> {
+    if s.source is .Home { return home_covers(s) }
     let on_wall = s.source.is_wall()
     let count = match s.source { .Playlists => s.lists.items.len(), .Albums => s.albums.items.len(), .Artist(_) => s.discs.items.len(), .Album(_) => 0, _ => s.count() }
     let out: Vec<str> = []
@@ -748,6 +775,7 @@ pub fn State.drop_covers(mut s: State, most: u64) -> Vec<ui.ImageId> {
     let hung: Set<str> = Set.new()
     for c in s.lists.items { let _ = hung.insert(c.art.clone()) }
     for c in s.albums.items { let _ = hung.insert(c.art.clone()) }
+    for url in s.home.covers() { let _ = hung.insert(url.clone()) }
     let stale: Vec<str> = []
     // A cover still loading has no weight yet, so it keeps its place, or its pixels would arrive with no owner.
     for last in [false, true] {
@@ -839,6 +867,7 @@ priv fn go(mut s: State, move source: systol.worker.Source) {
     s.visit += 1
     take_down(mut s)
     match s.source {
+        .Home => {}
         // What a wall shows stays until its new page is here.
         .Playlists => { s.lists.visit = s.visit; s.lists.loading = true; s.lists.broken = false }
         .Albums => { s.albums.visit = s.visit; s.albums.loading = true; s.albums.broken = false }
@@ -851,11 +880,12 @@ priv fn go(mut s: State, move source: systol.worker.Source) {
         _ => { s.loading = true; s.broken = false }
     }
     // A page opens at its top. Where a wall was left, `main` says right after.
-    if !(s.source is .Playlists | .Albums) { s.sight.y = 0.0 }
+    if !(s.source is .Home | .Playlists | .Albums) { s.sight.y = 0.0 }
     if s.source is .Playlist(_) { want_me(mut s) }
     let own = match s.source { .Playlist(c) | .Album(c) | .Artist(c) => c.art.clone(), _ => "" }
     want_cover(mut s, own)
     want_near(mut s)
+    if s.source is .Home { refresh_home(mut s); return }
     s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 })
 }
 
@@ -1003,6 +1033,7 @@ priv fn catch_up(mut s: State) {
         if s.queue_turn == s.turn { ask_queue(mut s) }
     }
     s.unheard = false
+    if s.source is .Home { refresh_home(mut s) }
     if s.discs.broken && s.source is .Artist(_) { s.discs.loading = true; s.discs.broken = false; s.ask(.Open { visit: s.discs.visit, source: s.source.clone(), offset: 0 }) }
     if s.broken && !s.source.is_wall() { s.loading = true; s.broken = false; s.ask(.Open { visit: s.visit, source: s.source.clone(), offset: 0 }) }
 }
@@ -1021,6 +1052,8 @@ priv fn command(mut s: State, move c: systol.worker.Command) {
     if !s.held.is_empty() && c is .Previous { return }
     s.turn += 1
     s.calm_looks = 0
+    // The listener wants something else by now.
+    s.starting = .None
     let started: Option<(str, Vec<str>)> = match c {
         .PlayIn { context, .. } => .Some((context.clone(), []))
         .PlayTracks { uris, .. } => .Some(("", uris.clone()))
@@ -1202,6 +1235,7 @@ pub fn State.recall(mut s: State, move last: systol.last.Last) { s.kept = last.c
 pub fn State.rehang(mut s: State, move walls: systol.cache.Walls) {
     s.lists = Wall.of(walls.lists)
     s.albums = Wall.of(walls.albums)
+    s.home = walls.home.clone()
     s.walls = walls
 }
 
@@ -1270,6 +1304,13 @@ priv fn let_volume_go(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.stands_in() || s.here() { tell_volume(mut s, mut cmds) } else { s.volume = .None }
 }
 
+/// As many songs as Spotify takes at once.
+priv fn uris_from(tracks: Vec<systol.api.Track>, at: u64) -> Vec<str> {
+    let uris: Vec<str> = []
+    for i in at..std.num.min(tracks.len(), at + TRACKS_AT_ONCE) { uris.push(tracks[i].uri.clone()) }
+    uris
+}
+
 priv fn play_row(mut s: State, at: u64, only: bool) {
     let .Some(t) = s.song(at) else { return }
     // A song that was looked for goes on in its list, as if it had been scrolled to.
@@ -1292,7 +1333,7 @@ priv fn play_row(mut s: State, at: u64, only: bool) {
 /// Presses that ask something of Spotify at once. The volume waits by itself.
 priv fn Msg.commands(m: Msg) -> bool {
     match m {
-        .PlayRow { .. } | .PlayQueued { .. } | .Enqueue { .. } | .TogglePlay | .Next | .Previous | .SeekTo { .. } | .Shuffle | .Repeat | .Like | .MoveTo { .. } | .AddTo { .. } | .MakeList | .TakeOut { .. } => true
+        .PlayRow { .. } | .PlayHome { .. } | .PlayAll { .. } | .PlayQueued { .. } | .Enqueue { .. } | .TogglePlay | .Next | .Previous | .SeekTo { .. } | .Shuffle | .Repeat | .Like | .MoveTo { .. } | .AddTo { .. } | .MakeList | .TakeOut { .. } => true
         _ => false
     }
 }
@@ -1379,7 +1420,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SignOut => {
             s.errands.push(.Speaker { order: .Forget })
             // A yes that comes after this must not sign in again.
-            if s.leave is .Asked { s.ask(.Interrupt) }
+            if s.leave is .Asked || s.taste is .Asked { s.ask(.Interrupt) }
             s.ask(.SignOut)
         }
         .SearchText { text } => {
@@ -1410,14 +1451,14 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let broken = if s.source.is_wall() { s.wall().broken } else { s.broken }
             if there && (source != s.source || !broken) { return }
             // Trying the same list again leads nowhere else.
-            if source != s.source { if source is .Album(_) | .Artist(_) { s.trail.push(s.source.clone()) } else { stray(mut s) } }
+            if source != s.source { if source is .Album(_) | .Artist(_) || s.source is .Home && source is .Playlist(_) { s.trail.push(s.source.clone()) } else { stray(mut s) } }
             go(mut s, source)
             if on_wall { take_off(mut s, mut cmds) }
         }
         .Back => {
             let home = s.trail.pop() ?? if s.source is .Album(_) { systol.worker.Source.Albums } else { .Playlists }
             if home is .Search { text } { s.search = text.clone(); s.search_turn += 1 }
-            let hung = match home { .Albums => s.albums.items.len(), .Artist(c) if c.id == s.discs_of => s.discs.items.len(), .Playlists => s.lists.items.len(), _ => 0 }
+            let hung = match home { .Albums => s.albums.items.len(), .Artist(c) if c.id == s.discs_of => s.discs.items.len(), .Playlists => s.lists.items.len(), .Home => 1, _ => 0 }
             if hung == 0 { go(mut s, home); return }
             take_off(mut s, mut cmds)
             put_back(mut s)
@@ -1433,6 +1474,14 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if from is .Some(offset) { s.visit = visit; s.ask(.Open { visit, source: s.source.clone(), offset }) }
         } else { s.sift_reach = s.tracks.len() + SIFT_REACH; more_songs(mut s) }
         .PlayRow { at, only } => play_row(mut s, at, only)
+        .PlayHome { part, at } => {
+            let tracks = s.home.songs_of(part)
+            let .Some(t) = tracks.get_cloned(at) else { return }
+            assume(mut s, t)
+            command(mut s, .PlayTracks { uris: uris_from(tracks, at) })
+            bring(mut s)
+        }
+        .PlayAll { list } => play_all(mut s, list)
         .PlayQueued { at } => {
             let uris: Vec<str> = []
             for i in at..s.queue.len() { uris.push(s.queue[i].uri.clone()) }
@@ -1472,6 +1521,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .TakeOut { track } => if s.source is .Playlist(c) { s.picked = .None; s.ask(.TakeOut { list: c.clone(), track }) }
         .AskLeave => { s.leave = .Asked; s.ask(.SignIn { client_id: s.client_id.clone() }) }
+        .AskTaste => { s.taste = .Asked; s.ask(.SignIn { client_id: s.client_id.clone() }) }
         .TogglePlay => {
             let on = s.playing()
             if s.track().is_none() { say(mut s, PICK_FIRST, mut cmds); return }
@@ -1541,6 +1591,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Like => {
             let (.Some(t), .Some(on)) = (s.track(), s.liked) else { return }
             s.liked = .Some(!on)
+            s.likes_stale = true
             s.ask(.Like { uri: t.uri, on: !on })
         }
         .Show { panel } => if s.full && panel is .Lyrics { turn_full(mut s, mut cmds) } else if s.open && s.panel == panel { shut(mut s) } else if !(panel is .Lists) { show(mut s, panel) }
@@ -1650,16 +1701,26 @@ priv fn explain(s: State, f: systol.session.Fault) -> str {
     }
 }
 
-priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, unasked: bool, mut cmds: ui.Cmds<Msg>) {
+priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, unasked: bool, history: bool, mut cmds: ui.Cmds<Msg>) {
     if poll { s.polling = false }
     // Jobs queued behind a sign-out fail this way, and the window already shows it, or the next sign-in.
     if fault is .Nobody || fault is .SignedOut && s.account is .Out { return }
+    if history {
+        // The page asks again when it is opened next, or once Spotify answers.
+        s.home_ms = .None
+        // Without it the page still has the rest. A playlist may be gone, or not be for everyone.
+        if fault is .NotAllowed { s.taste = .Missing; return }
+        if fault is .Refused { .. } | .Stumbled { .. } | .NoDevice | .NeedsPremium { return }
+    }
     if poll { s.misses += 1 }
     if visit is .Some(n) {
         if n == s.visit { s.loading = false; s.broken = true }
         s.lists.lost(n)
         s.albums.lost(n)
         s.discs.lost(n)
+        if n == AHEAD_YEAR { s.year = .None }
+        if n == AHEAD_LIKED { s.likes_stale = true }
+        if n == AHEAD_STARTS + s.starts { s.starting = .None }
     }
     // The slider goes back, and the same volume can be asked for again.
     if !poll && visit.is_none() && unliked.is_none() && s.volume == s.volume_told && !(fault is .RateLimited { .. }) { s.volume = .None }
@@ -1743,7 +1804,16 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.sift = systol.sift.Sift {}
     s.sifted = []
     s.shelves = []
-    s.source = .Playlists
+    s.source = .Home
+    s.home = systol.home.Home {}
+    s.home_ms = .None
+    s.likes_stale = false
+    s.year = .None
+    s.plays = []
+    s.sought = Set.new()
+    s.named_lists = []
+    s.starting = .None
+    s.taste = .Given
     s.key = ""
     shut(mut s)
     s.words = .Unasked
@@ -1810,7 +1880,7 @@ priv fn see_player(mut s: State, move player: Option<systol.api.Player>) {
         // Look again just after the song ends, not up to twenty seconds later.
         let at = s.progress()
         if s.playing() && t.duration_ms > at { wait = std.num.min(wait, t.duration_ms - at + AFTER_SONG_MS) }
-        if t.uri != before { ask_liked(mut s); forget_words(mut s) }
+        if t.uri != before { ask_liked(mut s); forget_words(mut s); note(mut s) }
         if t.uri != before || s.queue_turn != s.turn { ask_queue(mut s) }
     } else {
         if !s.resting { nothing_plays(mut s) }
@@ -2039,6 +2109,13 @@ priv fn keep_art(mut page: systol.api.CollectionPage, old: Vec<systol.api.Collec
 
 /// Adds a page of songs to the open list.
 priv fn take_songs(mut s: State, visit: u64, offset: u64, move page: systol.api.TrackPage) {
+    if visit == AHEAD_YEAR { take_year(mut s, offset, page); return }
+    if visit >= AHEAD_STARTS {
+        if visit != AHEAD_STARTS + s.starts { return }
+        if s.starting.take() is .Some(list) && page.tracks.get_cloned(0) is .Some(t) { begin(mut s, list, t) }
+        return
+    }
+    if offset == 0 && (visit == AHEAD_LIKED || visit == s.visit && s.source is .Liked) { take_likes(mut s, page) }
     if visit == AHEAD_LIKED {
         // Opened in the meantime, it has its own request.
         if s.source is .Liked { return }
@@ -2066,11 +2143,15 @@ priv fn take_songs(mut s: State, visit: u64, offset: u64, move page: systol.api.
 priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>) {
     match r {
         .SignedIn => {
+            if s.taste is .Asked { s.taste = .Given; refresh_home(mut s); return }
             if s.leave is .Asked { s.leave = .Given; if s.picked.is_none() { shut(mut s) }; say(mut s, "Systol can change your playlists now.", mut cmds); return }
             s.account = .In
-            go(mut s, .Playlists)
+            go(mut s, .Home)
             poll(mut s)
             s.ask(.Devices)
+            s.lists.visit = AHEAD_LISTS
+            s.lists.loading = true
+            s.ask(.Open { visit: AHEAD_LISTS, source: .Playlists, offset: 0 })
             s.albums.visit = AHEAD_ALBUMS
             s.ask(.Open { visit: AHEAD_ALBUMS, source: .Albums, offset: 0 })
             s.ask(.Open { visit: AHEAD_LIKED, source: .Liked, offset: 0 })
@@ -2081,7 +2162,7 @@ priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg
             signed_out(mut s, mut cmds)
         }
         // An earlier sign-in may have got its yes after this one was asked for.
-        .OpenBrowser { url } => if !(s.account is .In) || s.leave is .Asked { s.errands.push(.Browse { url }) }
+        .OpenBrowser { url } => if !(s.account is .In) || s.leave is .Asked || s.taste is .Asked { s.errands.push(.Browse { url }) }
         .Keep { client_id, refresh } => s.errands.push(.Keep { client_id, refresh })
         .Player { turn, player } => {
             s.polling = false
@@ -2130,6 +2211,8 @@ priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg
             if offset == 0 && visit == s.lists.visit && s.walls.lists != page { s.walls.lists = page.clone(); s.walls_new = true }
             if offset == 0 && visit == s.albums.visit && s.walls.albums != page { s.walls.albums = page.clone(); s.walls_new = true }
             if s.lists.take(visit, offset, page) || s.albums.take(visit, offset, page) || s.discs.take(visit, offset, page) { want_near(mut s); want_lists(mut s) }
+            if visit < AHEAD_STARTS && s.home.rename(page.items) { keep_home(mut s) }
+            if !s.plays.is_empty() { digest(mut s) }
         }
         .Words { uri, sheet } => {
             s.asking = false
@@ -2137,7 +2220,16 @@ priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg
         }
         // Soloist tells by itself.
         .Done => if !s.hears() { s.poll_at_ms = s.now_ms + SETTLE_MS }
-        .Liked { uri, on } => if s.track() is .Some(t) && t.uri == uri { s.liked = .Some(on) }
+        .Liked { uri, on } => {
+            if s.track() is .Some(t) && t.uri == uri { s.liked = .Some(on) }
+            if s.likes_stale && s.source is .Home { refresh_home(mut s) }
+        }
+        .Recent { plays } => { for p in plays { s.plays.push(p.clone()) }; digest(mut s) }
+        .Top { tracks } => {
+            keep_faces(mut tracks, s.home.top)
+            if tracks != s.home.top { s.home.top = tracks; keep_home(mut s) }
+        }
+        .Named { list } => { s.named_lists.push(list); digest(mut s) }
         .Me { id } => { s.me = id; want_lists(mut s) }
         .ListMade { list, track } => {
             s.list_name = ""
@@ -2164,7 +2256,7 @@ priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg
             }
             say(mut s, "Removed “${track.title}” from “${list.title}”.", mut cmds)
         }
-        .Failed { fault, visit, unliked, poll, unasked } => failed(mut s, fault, visit, unliked, poll, unasked, mut cmds)
+        .Failed { fault, visit, unliked, poll, unasked, history } => failed(mut s, fault, visit, unliked, poll, unasked, history, mut cmds)
         .Finished { lane } => if lane is .Presses {
             s.open_presses -= 1
             if s.open_presses == 0 && s.settles_ms.is_some() { s.settles_ms = .Some(s.now_ms + if s.fresh { PIECES_MS } else { NOTHING_NEW_MS }) }

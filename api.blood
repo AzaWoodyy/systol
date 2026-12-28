@@ -75,6 +75,16 @@ pub struct TrackPage {
     pub total: Option<u64> = .None
 }
 
+/// A song that was played, and the playlist or album it was played in, or an empty `context`.
+@derive(Eq, Show)
+pub struct Play {
+    pub track: Track
+    pub at_ms: u64
+    pub context: str = ""
+    /// The album of the song.
+    pub album: Option<Collection> = .None
+}
+
 /// What a search found. The next pages hold songs only.
 @derive(Eq, Show)
 pub struct Found {
@@ -139,6 +149,8 @@ priv struct WireDevice {
 @derive(std.Json) priv struct WireDevices { devices: Option<Vec<WireDevice>> }
 
 @derive(std.Json) priv struct WireContext { uri: Option<str> }
+@derive(std.Json) priv struct WirePlay { track: Option<WireTrack>, played_at: Option<str>, context: Option<WireContext> }
+@derive(std.Json) priv struct WirePlays { items: Option<Vec<Option<WirePlay>>> }
 
 @derive(std.Json)
 priv struct WirePlayer {
@@ -230,6 +242,12 @@ priv fn next_offset(next: Option<str>, offset: u64, n: u64) -> Option<u64> {
     if next.is_some() && n > 0 { .Some(offset + n) } else { .None }
 }
 
+/// A time as Spotify writes it, in milliseconds since 1970, or 0.
+pub fn moment(text: str) -> u64 {
+    let t = std.time.parse_rfc3339(text) catch { std.Malformed => return 0 }
+    if t.ns < 0 { 0 } else { t.ns.to_u64() / 1_000_000 }
+}
+
 pub fn saved_tracks(json: str) -> TrackPage fails { std.json.Bad } {
     let page = std.json.decode<WireSavedPage>(json)?
     let sent = page.items ?? []
@@ -267,6 +285,24 @@ pub fn album_tracks(json: str, album: Collection) -> TrackPage fails { std.json.
     page
 }
 
+/// The songs of the month.
+pub fn top(json: str) -> Vec<Track> fails { std.json.Bad } { plain_tracks(std.json.decode<WireTrackPage>(json)?).tracks }
+
+/// What was played last on any device, the latest first.
+pub fn recent(json: str) -> Vec<Play> fails { std.json.Bad } {
+    let out: Vec<Play> = []
+    for entry in std.json.decode<WirePlays>(json)?.items ?? [] {
+        let .Some(p) = entry else { continue }
+        let .Some(w) = p.track else { continue }
+        let .Some(track) = track_of(w) else { continue }
+        out.push(Play {
+            track, at_ms: moment(p.played_at ?? ""), context: if p.context is .Some(c) { c.uri.clone() ?? "" } else { "" }
+            album: if w.album is .Some(a) { collection_of(a) } else { .None }
+        })
+    }
+    out
+}
+
 pub fn search(json: str) -> Found fails { std.json.Bad } {
     let WireSearch { tracks, albums, artists } = std.json.decode<WireSearch>(json)?
     Found {
@@ -289,8 +325,8 @@ priv fn plain_covers(move page: WireListPage) -> CollectionPage {
     CollectionPage { items, next: next_offset(page.next, page.offset, sent.len()), total: page.total }
 }
 
-/// A playlist that was just made.
-pub fn made(json: str) -> Option<Collection> fails { std.json.Bad } { collection_of(std.json.decode<WireCollection>(json)?) }
+/// A single playlist.
+pub fn one(json: str) -> Option<Collection> fails { std.json.Bad } { collection_of(std.json.decode<WireCollection>(json)?) }
 
 /// The id of the account that is signed in.
 pub fn me(json: str) -> str fails { std.json.Bad } { std.json.decode<WireMe>(json)?.id }
