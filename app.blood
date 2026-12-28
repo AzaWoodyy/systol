@@ -500,7 +500,7 @@ pub fn State.rest_ms(s: State) -> Option<u64> {
 
 /// When the player on this Mac may stop, or Spotify is asked whether it may. An answer that failed is asked for again.
 priv fn State.sleeps_ms(s: State) -> Option<u64> {
-    if s.demo || s.polling || !(s.speaker is .Ready { .. }) || s.stirs() || s.open && s.panel is .Devices && !s.hidden { return .None }
+    if s.demo || s.polling || !(s.speaker is .Ready { .. }) || s.stirs() { return .None }
     let at = std.num.max(s.quiet_ms + SLEEP_MS, s.break_ms)
     .Some(if s.misses > 0 { std.num.max(at, s.poll_at_ms) } else { at })
 }
@@ -885,7 +885,7 @@ priv fn show(mut s: State, move panel: Panel) {
             if s.open_presses == 0 && (s.queue_turn == s.turn || s.track().is_none()) { ask_queue(mut s) }
         }
         // Another device can only pick this Mac while its player runs.
-        .Devices => { rouse(mut s); s.ask(.Devices) }
+        .Devices => { rouse(mut s); s.quiet_ms = s.now_ms; s.ask(.Devices) }
         .Lists => { want_me(mut s); want_lists(mut s) }
     }
 }
@@ -1746,6 +1746,8 @@ priv fn doze(mut s: State, at: u64) {
     // They do not agree, so better not cut the music off.
     if !elsewhere && s.heard is .Some(now) && now.player.playing { s.quiet_ms = s.now_ms; return }
     part(mut s, .Asleep)
+    // This Mac leaves the list, and opening it again brings it back.
+    if s.panel is .Devices { shut(mut s) }
     s.errands.push(.Speaker { order: .Rest })
 }
 
