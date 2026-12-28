@@ -274,6 +274,9 @@ pub struct State {
     pub list_pages: u64 = 0
 
     pub speaker: systol.speaker.Speaker = .Off
+    /// The id and the name this Mac has among the devices. See [[systol.speaker.News]].
+    pub own_id: Option<str> = .None
+    pub own_name: str = systol.speaker.NAME
     /// What Soloist said last, or `.None` when it cannot be heard. See [[State.hears]].
     pub heard: Option<systol.socket.Now> = .None
     /// After a command, when to believe Soloist again: until then the window shows what the command will bring.
@@ -1731,7 +1734,9 @@ priv fn hear(mut s: State, news: systol.speaker.News) {
     match news {
         .NeedsKey => { s.speaker = .NeedsKey; s.setup = true }
         .Installing => s.speaker = .Installing
-        .Running => {
+        .Running { id, name } => {
+            s.own_id = id.clone()
+            s.own_name = name.clone()
             s.speaker = .Starting
             s.speaker_since_ms = std.num.max(s.now_ms, s.break_ms)
             s.speaker_look_ms = if s.mac.is_empty() { s.break_ms } else { std.num.max(s.now_ms + SIGNED_IN_MS, s.break_ms) }
@@ -1759,7 +1764,8 @@ priv fn hear(mut s: State, news: systol.speaker.News) {
 priv fn find_speaker(mut s: State) {
     if !(s.speaker is .Starting || s.speaker is .Unpaired) { return }
     for d in s.devices {
-        if d.name != systol.speaker.NAME { continue }
+        let own = if s.own_id is .Some(id) { d.id == id } else { d.name == s.own_name }
+        if !own { continue }
         s.speaker = .Ready { device: d.id.clone() }
         s.mac = d.id.clone()
         s.quiet_ms = s.now_ms
@@ -1875,7 +1881,7 @@ priv fn see_heard(mut s: State) {
     // Then it lost its song, or another device plays.
     if now.player.track.is_none() { distrust(mut s); return }
     let id = if s.speaker is .Ready { device } { device.clone() } else { return }
-    let mac = systol.api.Device { id, name: systol.speaker.NAME, active: true, volume: s.loud }
+    let mac = systol.api.Device { id, name: s.own_name.clone(), active: true, volume: s.loud }
     let missing = false
     if now.player.track.take() is .Some(t) {
         let t = name(s, t)

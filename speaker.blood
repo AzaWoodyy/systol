@@ -2,7 +2,6 @@
 /// from Spotify, keeps it running while the window is open, and drives it like any other device.
 namespace systol.speaker
 
-/// The name Spotify's apps show for this Mac.
 pub const NAME: str = "Systol"
 /// How loud this Mac is before anyone set it.
 pub const VOLUME: u64 = 40
@@ -31,7 +30,14 @@ pub enum Order {
 }
 
 @derive(Eq, Show)
-pub enum News { NeedsKey, Installing, Running, Restarting, Stopped { why: str } }
+pub enum News {
+    NeedsKey
+    Installing
+    /// Another Mac on the account may run Systol too, so `id` tells which device is this one. `.None` at the very first start.
+    Running { id: Option<str>, name: str }
+    Restarting
+    Stopped { why: str }
+}
 
 /// What the window knows about the player.
 @derive(Eq, Show)
@@ -119,6 +125,21 @@ priv fn watch(mut child: std.sys.IoChild, orders: std.sync.Channel<Order>, every
 
 /// Where Soloist writes down the port of its [[systol.socket]].
 priv fn port_file(base: str) -> str { "$base/soloist/ws.port" }
+
+/// The id Spotify lists this Mac under. Soloist makes it up at its first start and keeps it.
+priv fn own_id(base: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$base/soloist/.device_id") catch { std.sys.IoError { .. } | std.Malformed => return .None }
+    if text.trim().is_empty() { .None } else { .Some(text.trim()) }
+}
+
+/// The name Spotify's apps show for this Mac, with the one it has in System Settings.
+priv fn own_name() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/sbin/scutil")
+    for a in ["--get", "ComputerName"] { std.sys.arg(mut cmd, a) }
+    let out = std.sys.Process.run(cmd) catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => return NAME }
+    let mac = out.stdout.trim()
+    if mac.is_empty() { NAME } else { "$NAME ($mac)" }
+}
 
 /// Watches the player, and passes its port on as soon as it has one. The window works without, on the Web API alone.
 priv fn follow(mut child: std.sys.IoChild, base: str, orders: std.sync.Channel<Order>, asks: std.sync.Channel<systol.socket.Ask>) -> End needs { std.sys.Fs } {
@@ -209,8 +230,10 @@ priv fn obey(base: str, cache: str, order: Order, mut pauses: Vec<u64>, orders: 
     let volume = std.num.min(systol.last.read(base).volume ?? VOLUME, 100)
     // The port of the last one would lead nowhere, or to another program.
     let stale = (try std.sys.Fs.remove(port_file(base))).is_err() && has(port_file(base))
-    let child = script(PLAY, [base.clone(), NAME, cache.clone(), "$volume"]) catch { std.sys.IoError { .. } => { tell(replies, .Stopped { why: "the player did not start" }); return .None } }
-    tell(replies, .Running)
+    let name = own_name()
+    let id = own_id(base)
+    let child = script(PLAY, [base.clone(), name.clone(), cache.clone(), "$volume"]) catch { std.sys.IoError { .. } => { tell(replies, .Stopped { why: "the player did not start" }); return .None } }
+    tell(replies, .Running { id, name })
     let since = std.sync.wait_clock_ns()
     let end = if stale { watch(mut child, orders, 2_000) } else { follow(mut child, base, orders, asks) }
     stop(move child)

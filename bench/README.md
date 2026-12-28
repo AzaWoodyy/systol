@@ -27,7 +27,7 @@ python3 build.py .. systol-now           # and `systol-alone alone`, or another 
 To play, sign in once more for `play.py`, mute the Mac, and note what it says so you can put it back:
 
 ```sh
-export SPOTIFY_CLIENT_ID=YOUR_CLIENT_ID DEVICE=Systol ALBUM=spotify:album:AN_ALBUM
+export SPOTIFY_CLIENT_ID=YOUR_CLIENT_ID DEVICE="Systol (NAME OF YOUR MAC)" ALBUM=spotify:album:AN_ALBUM
 python3 play.py login && python3 play.py state
 ./run.sh play 3 new.txt Systol=./systol-now
 rm token.json

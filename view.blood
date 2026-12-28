@@ -400,7 +400,7 @@ priv fn setup(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
                 .Unpaired => {
                     v.text("what", "One last step, needed only once.", muted)
                     step(mut v, look, "one", "1. Open Spotify on this Mac. The phone app may not show a new player.")
-                    step(mut v, look, "two", "2. Play a song, open the list of devices and pick “${systol.speaker.NAME}”.")
+                    step(mut v, look, "two", "2. Play a song, open the list of devices and pick “${s.own_name}”.")
                     v.text("grey", "If the devices are greyed out, play another song first.", muted)
                     v.text("then", "This page closes by itself, and you can quit Spotify.", muted)
                     pill(mut v, look, "later", "Not now", false, .Later)

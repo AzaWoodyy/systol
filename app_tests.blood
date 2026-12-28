@@ -809,11 +809,14 @@ test "previous restarts a song that is under way, and leaves one that has just b
     assert s.outbox.len() == 2 && s.outbox.contains(.Do { command: .Previous })
 }
 
+/// What Soloist's start tells on this Mac.
+const RUNNING: systol.speaker.News = .Running { id: .Some("mac"), name: "Systol (Desk)" }
+
 /// Signed in with nothing playing anywhere, and Soloist just started at time 1000.
 fn silent() -> State {
     let s = State { account: .In, now_ms: 1000, poll_at_ms: 900_000 }
     let cmds = ui.Cmds.new<Msg>()
-    receive(mut s, .Speaker { news: .Running }, mut cmds)
+    receive(mut s, .Speaker { news: RUNNING }, mut cmds)
     s
 }
 
@@ -834,6 +837,24 @@ test "this Mac takes over once, paused, when no device plays" {
     s.now_ms += 10_000
     receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
     assert s.poll_at_ms == s.now_ms + 30_000
+}
+
+test "another Mac with Systol is not taken for this one" {
+    let s = silent()
+    let cmds = ui.Cmds.new<Msg>()
+    let air = systol.api.Device { id: "air", name: "Systol" }
+    receive(mut s, .Devices { all: [air.clone()] }, mut cmds)
+    assert s.speaker == .Starting
+    receive(mut s, .Devices { all: [air.clone(), this_mac()] }, mut cmds)
+    assert s.speaker == .Ready { device: "mac" }
+}
+
+test "at its very first start, this Mac goes by its name" {
+    let s = State { account: .In, now_ms: 1000, poll_at_ms: 900_000 }
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Speaker { news: .Running { id: .None, name: "Systol (Desk)" } }, mut cmds)
+    receive(mut s, .Devices { all: [systol.api.Device { id: "air", name: "Systol (Air)" }, systol.api.Device { id: "new", name: "Systol (Desk)" }] }, mut cmds)
+    assert s.speaker == .Ready { device: "new" }
 }
 
 test "a device that already plays keeps playing" {
@@ -1940,7 +1961,7 @@ test "the player stops after five minutes without music, and Play starts it agai
     s.errands = []
     update(mut s, .TogglePlay, mut cmds)
     assert s.errands == [.Speaker { order: .Start }] && s.playing() && sent(s).is_empty()
-    receive(mut s, .Speaker { news: .Running }, mut cmds)
+    receive(mut s, .Speaker { news: RUNNING }, mut cmds)
     receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
     assert sent(s) == [.PlayIn { context: "spotify:playlist:p", track: "spotify:track:a", at_ms: 61_000 }]
 }
@@ -1974,7 +1995,7 @@ test "opening the devices starts the player again, so that another one can pick 
     update(mut s, .Show { panel: .Devices }, mut cmds)
     assert s.errands == [.Speaker { order: .Start }] && s.speaker == .Starting && s.returns()
     s.now_ms += 1
-    receive(mut s, .Speaker { news: .Running }, mut cmds)
+    receive(mut s, .Speaker { news: RUNNING }, mut cmds)
     // Soloist says when the account knows it. Until then a look could only find the one that is gone.
     s.outbox = []
     update(mut s, .Tick, mut cmds)
@@ -2014,7 +2035,7 @@ test "songs added to the queue of a song at rest come after it, and into Spotify
         update(mut s, .TogglePlay, mut cmds)
         update(mut s, .TogglePlay, mut cmds)
         if skip { update(mut s, .Next, mut cmds) }
-        receive(mut s, .Speaker { news: .Running }, mut cmds)
+        receive(mut s, .Speaker { news: RUNNING }, mut cmds)
         receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
         if skip { assert sent(s) == [.PlayTracks { uris: ["spotify:track:x", "spotify:track:y", "spotify:track:b", "spotify:track:c"] }] } else {
             assert sent(s) == [.PlayIn { context: "spotify:playlist:p", track: "spotify:track:a", at_ms: 61_000 }, .Enqueue { uri: "spotify:track:x" }, .Enqueue { uri: "spotify:track:y" }]
@@ -2039,7 +2060,7 @@ test "after a crash the music goes on where it stopped, and a pause stays one" {
         receive(mut s, .Speaker { news: .Restarting }, mut cmds)
         assert s.speaker == .Restarting && s.playing() == on && !s.setup && sent(s).is_empty()
         s.now_ms += 2000
-        receive(mut s, .Speaker { news: .Running }, mut cmds)
+        receive(mut s, .Speaker { news: RUNNING }, mut cmds)
         receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
         assert sent(s) == if on { [.PlayTracks { uris: ["spotify:track:a", "spotify:track:b", "spotify:track:c"], at_ms: 6000 }] } else { [] }
     }
