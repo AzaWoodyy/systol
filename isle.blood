@@ -13,7 +13,7 @@ priv const VOLUME_W: f32 = 84.0
 /// Where the line being sung sits in the panel, from its top.
 priv const EYE: f32 = 0.36
 /// As good as at once: what the hand moves must not trail behind it.
-priv const HELD: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.01, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.01, bounce: 0.0 } }
+priv const HELD: motion.Token = motion.Token { enter: motion.Spring { duration: 0.01, bounce: 0.0 }, exit: motion.Spring { duration: 0.01, bounce: 0.0 } }
 
 /// How large the words are: their size, the height of a line, the room after each verse and the width.
 @derive(Copy)
@@ -32,8 +32,8 @@ priv fn isle(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let look = systol.look.on_glass(s.dark)
     let most = std.num.min(TALL, v.height() - 90.0)
     let h = if s.hold is .Some(by) { v.spring("isle", held(by.from + by.up, most), HELD) }
-        else if s.open { v.spring("isle", most, ui.motion.MORPH) }
-        else { v.spring("isle", BAR_H, ui.motion.SETTLE) }
+        else if s.open { v.spring("isle", most, motion.MORPH) }
+        else { v.spring("isle", BAR_H, motion.SETTLE) }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let glass = v.style(ui.Style {
         overlay: true, frost: 1.0, radius: 20.0, clip_children: true, focus_for: v.scope_id().child("over").child("isle").child("grip")
@@ -249,7 +249,7 @@ priv fn verses(s: systol.app.State, lines: Vec<systol.lyrics.Line>, timed: bool,
     let song = if s.track() is .Some(t) { t.uri } else { "" }
     let goal = if s.reading is .Some(to) { to } else if s.line() is .Some(i) { i.to_f32() } else { 0.0 }
     // Named after the song, so the next one starts at its top.
-    let at = std.num.clamp(v.spring("verse:$song", goal, if s.reading.is_some() { HELD } else { ui.motion.REFLOW }), 0.0, last)
+    let at = std.num.clamp(v.spring("verse:$song", goal, if s.reading.is_some() { HELD } else { motion.REFLOW }), 0.0, last)
     let font = ui.Font.sized(p.pt, systol.look.BOLD)
     let words: Vec<(u64, Vec<str>)> = []
     let eye = std.num.min(at.to_u64(), n - 1)
@@ -358,7 +358,7 @@ priv fn full(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let w = wide - edge * 2.0 - side - edge
     let pt = std.f32.round(std.num.clamp(w / 17.0, 26.0, 48.0))
     let print = Print { pt, line: std.f32.round(pt * 1.28), gap: std.f32.round(pt * 0.6), w }
-    let come = v.style(ui.Style { fade_enter: true, transition: .Curve(ui.motion.Spring { duration: 0.42, bounce: 0.0 }) })
+    let come = v.style(ui.Style { fade_enter: true, transition: .Curve(motion.Spring { duration: 0.42, bounce: 0.0 }) })
     v.row("full", ui.Box { w: .Fill, h: .Fill, align: .Start, gap: edge, pad: inset(edge, HEAD_H), style: come }) { mut v =>
         v.col("song", ui.Box { w: .Fixed(side), h: .Fixed(tall), justify: .Center, gap: 6.0 }) { mut v =>
             if s.track() is .Some(t) {

@@ -133,7 +133,7 @@ priv fn cover(mut v: ui.View<systol.app.Msg>, s: systol.app.State, url: str, sid
     // The toolkit cuts at the place of arrival, so a cover on its way has square corners, and it
     // flies over the rest.
     let flies = of.is_some() && of == s.flying
-    let round = if of is .Some(name) { v.spring("round:$name", if flies { 0.0 } else { radius }, ui.motion.SNAP) } else { radius }
+    let round = if of is .Some(name) { v.spring("round:$name", if flies { 0.0 } else { radius }, motion.SNAP) } else { radius }
     let box = v.style(ui.Style {
         focus_for, radius: if flies { 0.0 } else { round }, clip_children: !flies, overlay: flies, blocks_input: false
         bg: if id.is_none() { .Some(c(look.raised)) } else { .None }
@@ -141,7 +141,7 @@ priv fn cover(mut v: ui.View<systol.app.Msg>, s: systol.app.State, url: str, sid
     v.stack("cover", ui.Box { w: .Fixed(side), h: .Fixed(side), style: box }) { mut v =>
         v.decorative()
         if !id.is_none() {
-            let art = v.style(ui.Style { transition: .Curve(ui.motion.REFLOW.enter), overlay: flies, blocks_input: false })
+            let art = v.style(ui.Style { transition: .Curve(motion.REFLOW.enter), overlay: flies, blocks_input: false })
             v.image_styled("art", ui.Size { w: side, h: side }, id, art)
             if of is .Some(name) { v.shared("cover:$name") }
         }
