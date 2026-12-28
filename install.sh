@@ -24,6 +24,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>CFBundleShortVersionString</key><string>0.1.12</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <!-- Without this, macOS keeps much of the memory that Systol and its player gave back. -->
+    <key>LSEnvironment</key><dict><key>MallocSpaceEfficient</key><string>1</string></dict>
     <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
