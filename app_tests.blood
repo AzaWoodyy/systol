@@ -881,6 +881,20 @@ test "an unpaired player opens the setup page after eight seconds, and pairing c
     assert !s.setup
 }
 
+test "a player that could not sign in is told apart from one that waits to be picked, until it starts again" {
+    let s = silent()
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Speaker { news: .Refused }, mut cmds)
+    s.now_ms = 10_000
+    update(mut s, .Tick, mut cmds)
+    assert s.speaker == .Unpaired && s.setup && s.refused
+    // It may still find its way in by itself.
+    receive(mut s, .Devices { all: [this_mac()] }, mut cmds)
+    assert !s.setup
+    receive(mut s, .Speaker { news: .Running { id: .None, name: "Systol" } }, mut cmds)
+    assert !s.refused
+}
+
 test "the search for the player stops after Not now, waits when Spotify asks, and a dead player gets no commands" {
     let s = State { account: .In, speaker: .Unpaired, setup: true, poll_at_ms: 90_000 }
     let cmds = ui.Cmds.new<Msg>()

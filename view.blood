@@ -397,7 +397,14 @@ priv fn setup(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
                         pill(mut v, look, "later", "Not now", false, .Later)
                     }
                 }
-                .Unpaired => {
+                .Unpaired => if s.refused {
+                    v.text("what", "The player could not sign in to Spotify. If this Mac is online, your Soloist key may no longer work.", muted)
+                    v.row("go", ui.Box { gap: 10.0 }) { mut v =>
+                        pill(mut v, look, "again", "Try again", true, .StartSpeaker)
+                        pill(mut v, look, "key", "Use another key", false, .ChangeKey)
+                        pill(mut v, look, "later", "Not now", false, .Later)
+                    }
+                } else {
                     v.text("what", "One last step, needed only once.", muted)
                     step(mut v, look, "one", "1. Open Spotify on this Mac. The phone app may not show a new player.")
                     step(mut v, look, "two", "2. Play a song, open the list of devices and pick “${s.own_name}”.")

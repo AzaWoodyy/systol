@@ -96,6 +96,30 @@ test "the player goes by the name of its Mac, and an empty id is none" {
     }
 }
 
+test "a player that cannot sign in says so, and is left to run" {
+    provide { systol.mac.Bell, std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer t.close_quiet()
+        let base = "${t.path()}/Systol"
+        std.sys.Fs.make_dir_all("$base/bin")?
+        std.sys.Fs.make_dir_all("$base/soloist/credentials")?
+        std.sys.write_text("$base/soloist/credentials/api_key", "k")?
+        std.sys.write_text("$base/bin/soloist", "#!/bin/sh\necho '2026-12-28 20:22:59.365: login failed: make sure the API key is valid'\nsleep 1\n")?
+        allow("700", "$base/bin/soloist")?
+        let orders = std.sync.Channel.new<Order>(0)
+        let asks = std.sync.Channel.new<systol.socket.Ask>(0)
+        let replies = std.sync.Channel.new<systol.worker.Reply>(0)
+        let pauses: Vec<u64> = []
+        assert obey(base, "$base/cache", .Start, mut pauses, orders, asks, replies) == .None
+        let news: Vec<News> = []
+        while replies.try_recv() is .Ok(r) { if r is .Speaker { news: n } { news.push(n.clone()) } }
+        assert news == [.Running { id: .None, name: own_name() }, .Refused, .Stopped { why: "the player stopped" }]
+        std.sync.Channel.release(move orders)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move replies)
+    }
+}
+
 test "a player that stops by itself starts again after each pause, and then stays off" {
     provide { systol.mac.Bell, std.sys.Host } {
         let t = std.r#test.TempDir.new()?
