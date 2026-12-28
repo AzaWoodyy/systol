@@ -23,10 +23,9 @@ fn opened(s: State) -> Vec<str> { s.home.lists.map { o => o.list.id.clone() } }
 test "playlists played last wait for their names, and only those on no page are asked for" {
     let s = at_home()
     let cmds = ui.Cmds.new<Msg>()
-    let album = systol.api.Collection { id: "al", uri: "spotify:album:al", title: "Album" }
     let plays: Vec<systol.api.Play> = []
     for (name, at_ms, context) in [("a", 40u64, "spotify:playlist:p"), ("b", 30, "spotify:playlist:far"), ("c", 20, "spotify:album:al"), ("d", 10, ""), ("e", 50, "spotify:playlist:p")] {
-        plays.push(systol.api.Play { track: tune(name), at_ms, context: context.clone(), album: .Some(album.clone()) })
+        plays.push(systol.api.Play { track: systol.api.Track { album: "Album", album_id: "al", ..tune(name) }, at_ms, context: context.clone() })
     }
     receive(mut s, .Recent { plays }, mut cmds)
     assert s.home.songs.len() == 5 && opened(s) == ["al"] && s.outbox.is_empty()

@@ -44,7 +44,7 @@ fn lists() -> Vec<systol.api.Collection> {
 
 fn records() -> Vec<systol.api.Collection> {
     let out: Vec<systol.api.Collection> = []
-    for i in 0..4u64 { out.push(systol.api.Collection { id: "$i", uri: "demo:album:$i", title: RECORDS[i].clone(), by: BANDS[i].clone(), art: "demo:$i" }) }
+    for i in 0..4u64 { out.push(systol.api.Collection { id: "$i", uri: "spotify:album:$i", title: RECORDS[i].clone(), by: BANDS[i].clone(), art: "demo:$i" }) }
     out
 }
 
@@ -110,7 +110,9 @@ fn Stage.plays(g: Stage) -> Vec<systol.api.Play> {
     let (all, discs) = (lists(), records())
     for i in 0..10u64 {
         let list = if i % 3 == 1 { discs[i / 3].clone() } else { all[i + 1].clone() }
-        out.push(systol.api.Play { track: song(i * 5 + 5), at_ms: g.at_ms.saturating_sub((i * i * 2 + 1) * 3_600_000), context: list.uri.clone(), album: if i % 3 == 1 { .Some(list) } else { .None } })
+        // The songs of a record are every fourth.
+        let track = if i % 3 == 1 { song(i / 3 + 8) } else { song(i * 5 + 5) }
+        out.push(systol.api.Play { track, at_ms: g.at_ms.saturating_sub((i * i * 2 + 1) * 3_600_000), context: list.uri.clone() })
     }
     out
 }

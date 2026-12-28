@@ -81,8 +81,6 @@ pub struct Play {
     pub track: Track
     pub at_ms: u64
     pub context: str = ""
-    /// The album of the song.
-    pub album: Option<Collection> = .None
 }
 
 /// What a search found. The next pages hold songs only.
@@ -295,10 +293,7 @@ pub fn recent(json: str) -> Vec<Play> fails { std.json.Bad } {
         let .Some(p) = entry else { continue }
         let .Some(w) = p.track else { continue }
         let .Some(track) = track_of(w) else { continue }
-        out.push(Play {
-            track, at_ms: moment(p.played_at ?? ""), context: if p.context is .Some(c) { c.uri.clone() ?? "" } else { "" }
-            album: if w.album is .Some(a) { collection_of(a) } else { .None }
-        })
+        out.push(Play { track, at_ms: moment(p.played_at ?? ""), context: if p.context is .Some(c) { c.uri.clone() ?? "" } else { "" } })
     }
     out
 }

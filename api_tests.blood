@@ -91,7 +91,7 @@ test "a playlist names the account it belongs to, and so does the one just made"
 test "what was played last tells when and where, and leaves out what is no song" {
     let plays = recent(r#"{"items":[{"track":TRACK,"played_at":"2026-01-02T03:04:05.678Z","context":{"uri":"spotify:playlist:p"}},null,{"track":null},{"track":TRACK,"played_at":"?","context":null}]}"#.replace("TRACK", track_json("one")))?
     assert plays.len() == 2 && plays[0].at_ms == 1_767_323_045_678 && plays[0].context == "spotify:playlist:p"
-    assert (if plays[0].album is .Some(a) { a.id == "al" } else { false }) && plays[1].at_ms == 0 && plays[1].context.is_empty()
+    assert (if plays[0].track.record() is .Some(a) { a.id == "al" } else { false }) && plays[1].at_ms == 0 && plays[1].context.is_empty()
 }
 
 test "the liked songs tell when they were liked" {

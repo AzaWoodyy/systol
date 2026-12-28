@@ -92,7 +92,8 @@ priv fn digest(mut s: State) {
     let waiting: Vec<systol.api.Play> = []
     for p in std.mem.take(mut s.plays) {
         if s.home.hear(p.track, p.at_ms) { news = true }
-        let list = if p.album is .Some(a) && a.uri == p.context { p.album.clone() } else { s.known(p.context) }
+        // A song brings the album it is on, which the listener may not have saved.
+        let list: Option<systol.api.Collection> = if s.known(p.context) is .Some(c) { .Some(c) } else if p.track.record() is .Some(a) && a.uri == p.context { .Some(a) } else { .None }
         if list is .Some(c) { if s.home.open(c, p.at_ms) { news = true } }
         else if p.context.starts_with("spotify:playlist:") {
             // Only the last time counts.
