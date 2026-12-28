@@ -34,7 +34,7 @@ priv fn tab(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, key: str, la
         font: ui.Font.sized(13.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 7.0), focus_for: inside(v, key), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear())
         color: .Some(c(if on { look.ink } else { look.muted })), hover_color: .Some(c(look.ink))
     })
-    let grown = v.spring(key, if on { 1.0 } else { 0.0 }, ui.motion.SNAP)
+    let grown = v.spring(key, if on { 1.0 } else { 0.0 }, motion.SNAP)
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(30.0) }) { mut v =>
         v.button_box("hit", label, .Fill, .Fill, st, move msg)
         v.canvas("rule", ui.Size { w, h: 30.0 }) { mut k, _ =>
@@ -53,7 +53,7 @@ priv fn header(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let name = type_style(mut v, 26.0, systol.look.WORDMARK, systol.look.RED)
     v.stack("bar", ui.Box { w: .Fill, h: .Fixed(HEAD_H) }) { mut v =>
         v.row("bare", ui.Box { w: .Fill, h: .Fill }) { mut v => v.spacer("s", .Fill, .Fill) }
-        v.on_input({ move ev => if ev.kind is .Down { clicks, .. } { ui.Reply.Send(systol.app.Msg.MoveWindow { twice: clicks == 2 }) } else { ui.Reply<systol.app.Msg>.Pass } })
+        v.on_input({ move ev => if ev.kind is .Down { button: .Left, clicks } { ui.Reply.Send(systol.app.Msg.MoveWindow { twice: clicks == 2 }) } else { ui.Reply<systol.app.Msg>.Pass } })
         v.row("head", ui.Box { h: .Fixed(HEAD_H), align: .Center, gap: 22.0, style: pad }) { mut v =>
             v.text("name", NAME, name)
             tab(mut v, look, "lists", "Playlists", s.source is .Playlists, .Go { source: .Playlists })
@@ -122,7 +122,7 @@ priv fn wall(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     v.scroll(if albums { "albums" } else { "lists" }, ui.Box { h: .Fill, gap: 26.0, style: v.style(ui.Style { pad: ui.Insets { left: SIDE, top: 6.0, right: SIDE, bottom: UNDER } }) }) { mut v =>
         for r in 0..(w.items.len() + cols - 1) / cols {
             // Lower rows take longer to land, so the wall fills from the top.
-            let spring = ui.motion.Spring { duration: 0.35 + std.num.min(r, 4).to_f32() * 0.12, bounce: 0.0 }
+            let spring = motion.Spring { duration: 0.35 + std.num.min(r, 4).to_f32() * 0.12, bounce: 0.0 }
             // A row below the window's edge is in place at once: nobody would see it move, and the window would draw all the while.
             let seen = HEAD_H + r.to_f32() * (side + CARD_FOOT) - s.sight.y < v.height()
             let hang = v.style(ui.Style { fade_enter: seen, enter_dy: if seen { 18.0 } else { 0.0 }, transition: .Curve(spring) })
@@ -153,7 +153,7 @@ priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover:
             if with_cover { cover(mut v, s, t.art_small, 40.0, 4.0) }
             v.col("what", ui.Box { w: .Fixed(text_w), gap: 2.0, style: ring }) { mut v =>
                 let plays = t.uri == now
-                let room = if plays { v.spring("bars", if s.playing() { 1.0 } else { 0.0 }, ui.motion.SNAP) * BARS_ROOM } else { 0.0 }
+                let room = if plays { v.spring("bars", if s.playing() { 1.0 } else { 0.0 }, motion.SNAP) * BARS_ROOM } else { 0.0 }
                 v.row("title", ui.Box { w: .Fixed(text_w), pad: inset(room, 0.0) }) { mut v =>
                     line(mut v, "t", t.title, text_w - room, 13.0, systol.look.TEXT, if plays { look.red_ink } else { look.ink })
                 }
@@ -261,7 +261,7 @@ priv fn page(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let width = std.num.min(v.width() - SIDE * 2.0 - side - 44.0, 860.0)
     // The cover travels, and the rest comes up behind it. Each part lies on the stage itself:
     // the toolkit fades in what is new, but not what is new inside something new.
-    let rise = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: .Curve(ui.motion.Spring { duration: 0.42, bounce: 0.0 }) })
+    let rise = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: .Curve(motion.Spring { duration: 0.42, bounce: 0.0 }) })
     if of.is_some() { v.col("back${s.visit}", ui.Box { w: .Hug, pad: inset(SIDE, 6.0), style: rise }) { mut v => back(mut v, look) } }
     v.col("cover${s.visit}", ui.Box { w: .Hug, pad: inset(SIDE, 40.0) }) { mut v =>
         cover(mut v, s, if of is .Some(a) { a.art.clone() } else { "" }, side, 8.0, if of is .Some(a) { .Some(a.id.clone()) } else { .None })
