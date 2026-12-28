@@ -16,7 +16,7 @@ def png(i):
     return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 300, 300, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress((b"\0" + color * 300) * 300)) + part(b"IEND", b"")
 
 images = lambda i: [{"url": f"{HERE}/cover/{i}.png", "width": 300}]
-song = lambda i: {"uri": f"spotify:track:t{i}", "name": f"Song {i}", "duration_ms": 200_000, "artists": [{"name": f"Band {i % 9}"}],
+song = lambda i: {"uri": f"spotify:track:t{i}", "name": f"Song {i}", "duration_ms": 200_000, "artists": [{"id": f"b{i % 9}", "name": f"Band {i % 9}"}],
                   "album": {"id": f"a{i % 30}", "uri": f"spotify:album:a{i % 30}", "name": f"Album {i % 30}", "images": images(i % 30)}}
 page = lambda items, q: {"items": items[q["offset"]:q["offset"] + q["limit"]], "offset": q["offset"], "total": len(items), "next": "more" if q["offset"] + q["limit"] < len(items) else None}
 LISTS = [{"id": f"p{i}", "uri": f"spotify:playlist:p{i}", "name": f"Playlist {i}", "images": images(i), "owner": {"id": "you", "display_name": "You"}} for i in range(40)]
@@ -37,6 +37,7 @@ def answer(method, path, q):
     if path == "/v1/me/albums": return page(ALBUMS, q)
     if path == "/v1/me/tracks" or path.startswith("/v1/playlists/"): return page(SONGS, q)
     if path.startswith("/v1/albums/"): return page([song(i) for i in range(12)], q)
+    if path.startswith("/v1/artists/"): return page([a["album"] for a in ALBUMS if a["album"]["artists"][0]["name"] == "Band " + path.split("/")[3][1:]], q)
     if path == "/v1/search": return {"tracks": page([song(i) for i in range(10)], q)}
     if path == "/v1/me/player/devices": return {"devices": [DEVICE]}
     if path == "/v1/me/player/queue": return {"queue": [song(int(now // 200) + i) for i in range(1, 21)]}
