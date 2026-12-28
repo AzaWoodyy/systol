@@ -2056,6 +2056,38 @@ test "the player stops after five minutes without music, and Play starts it agai
     assert sent(s) == [.PlayIn { context: "spotify:playlist:p", track: "spotify:track:a", at_ms: 61_000 }]
 }
 
+test "the walls of the last run hang at once, make way for what Spotify sends, and leave with a sign-out" {
+    let old = systol.cache.Walls { lists: hung(["p", "q"], .Some(50)), albums: hung(["x"], .None) }
+    let s = State.start(false, "id", "refresh")
+    let cmds = ui.Cmds.new<Msg>()
+    s.rehang(old.clone())
+    assert s.take_walls().is_none()
+    receive(mut s, .SignedIn, mut cmds)
+    assert s.wall().items == old.lists.items && s.wall().loading && s.albums.items == old.albums.items
+    assert s.outbox.contains(.Open { visit: s.visit, source: .Playlists, offset: 0 })
+    let covers = s.take_covers()
+    assert covers.contains(old.lists.items[0].art) && s.walls.shows(old.lists.items[0].art) && !s.walls.shows("https://i.test/song")
+    // The same page is no news. Another one takes its place, and the pages behind it are not kept.
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: old.lists.clone() }, mut cmds)
+    assert s.take_walls().is_none() && !s.wall().loading
+    receive(mut s, .Covers { visit: AHEAD_ALBUMS, offset: 0, page: hung(["y"], .Some(1)) }, mut cmds)
+    receive(mut s, .Covers { visit: AHEAD_ALBUMS, offset: 1, page: hung(["z"], .None) }, mut cmds)
+    assert s.albums.items.len() == 2
+    assert s.take_walls() == .Some(systol.cache.Walls { albums: hung(["y"], .Some(1)), ..old.clone() }) && s.take_walls().is_none()
+    // The same cover on another server is no news either, and another cover is.
+    let moved = old.lists.clone()
+    moved.items[0].art = "https://j/p"
+    receive(mut s, .Covers { visit: s.visit, offset: 0, page: moved.clone() }, mut cmds)
+    assert s.take_walls().is_none() && s.wall().items == old.lists.items
+    for art in ["https://i/one/default", "https://i/two/default"] {
+        moved.items[0].art = art.clone()
+        receive(mut s, .Covers { visit: s.visit, offset: 0, page: moved.clone() }, mut cmds)
+        assert s.wall().items == moved.items && s.take_walls().is_some()
+    }
+    receive(mut s, .SignedOut { client_id: "" }, mut cmds)
+    assert s.take_walls() == .Some(systol.cache.Walls {}) && s.lists.items.is_empty()
+}
+
 test "the player does not stop while it plays, during a break, or when Soloist says that it plays" {
     let s = hearing()
     let cmds = ui.Cmds.new<Msg>()

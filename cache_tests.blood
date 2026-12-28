@@ -1,0 +1,30 @@
+namespace systol.cache
+
+fn list(n: u64) -> systol.api.Collection { systol.api.Collection { id: "$n", uri: "spotify:playlist:$n", title: "“$n”", art: "https://i.test/$n" } }
+
+test "the next start finds the walls and the covers that hang on them, and nothing after a sign-out" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer t.close_quiet()
+        let dir = "${t.path()}/walls"
+        assert read(dir) == Walls {}
+        // Nobody is signed in, so there is no folder and no cover goes anywhere.
+        assert !keep_cover(dir, "https://i.test/1", [1])
+        let walls = Walls {
+            lists: systol.api.CollectionPage { items: [list(1), list(2)], next: .Some(50), total: .Some(61) }
+            albums: systol.api.CollectionPage { items: [list(3)] }
+        }
+        write(dir, walls)?
+        for n in 1..4 { assert keep_cover(dir, "https://i.test/$n", [n.to_u8()]) }
+        assert read(dir) == walls && cover(dir, "https://i.test/2") == .Some([2])
+        // One playlist is gone, and its cover goes with it.
+        walls.lists.items = [list(1)]
+        write(dir, walls)?
+        assert cover(dir, "https://i.test/1") == .Some([1]) && cover(dir, "https://i.test/2").is_none() && cover(dir, "https://i.test/3") == .Some([3])
+        std.sys.write_text("$dir/walls.json", "{\"lists\":")?
+        assert read(dir) == Walls {}
+        write(dir, Walls {})?
+        assert !std.sys.Fs.exists(dir)?
+        write(dir, Walls {})?
+    }
+}

@@ -22,7 +22,7 @@ pub struct Track {
 }
 
 /// A playlist, an album or an artist: something with a cover that opens into tracks or albums.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Collection {
     pub id: str
     pub uri: str
@@ -74,7 +74,7 @@ pub struct Found {
     pub artists: Vec<Collection> = []
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct CollectionPage {
     pub items: Vec<Collection>
     pub next: Option<u64> = .None
