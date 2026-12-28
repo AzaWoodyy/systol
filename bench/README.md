@@ -24,6 +24,8 @@ python3 build.py .. systol-now           # and `systol-alone alone`, or another 
 ./run.sh idle 3 new.txt Systol=./systol-now
 ```
 
+This program has no app around it, so macOS does not give it the memory setting of the installed app. For the numbers of the installed one, measure `/Applications/Systol.app/Contents/MacOS/systol`.
+
 To play, sign in once more for `play.py`, mute the Mac, and note what it says so you can put it back:
 
 ```sh
