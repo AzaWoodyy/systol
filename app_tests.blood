@@ -781,13 +781,29 @@ test "picking a device brings what starts the song again there, and picking the 
         update(mut s, .MoveTo { at: 0 }, mut cmds)
         assert s.outbox.is_empty()
         update(mut s, .MoveTo { at: 1 }, mut cmds)
-        let again: Vec<systol.worker.Command> = [.PlayTracks { uris: ["spotify:track:a", "spotify:track:b"], at_ms: 60_000 }, .Shuffle { on: true }]
+        let again: Vec<systol.worker.Command> = [.PlayTracks { uris: ["spotify:track:a", "spotify:track:b"], at_ms: 60_000 }]
         if !on { again.push(.Pause) }
+        again.push(.Shuffle { on: true })
         assert s.outbox == [.Do { command: .MoveTo { device: "phone", again } }]
+        // An older list of devices does not send it there twice.
+        receive(mut s, .Devices { all: [mac.clone(), systol.api.Device { id: "phone", name: "Phone" }] }, mut cmds)
+        s.outbox = []
+        update(mut s, .MoveTo { at: 1 }, mut cmds)
+        assert s.outbox.is_empty()
         // Back at once, before any answer.
         update(mut s, .MoveTo { at: 0 }, mut cmds)
-        assert s.outbox.len() == 2
+        assert s.outbox.len() == 1
     }
+}
+
+test "a song that only rests here does not start on the device that is picked" {
+    let s = again("spotify:album:x")
+    let cmds = ui.Cmds.new<Msg>()
+    assert s.resting
+    s.devices = [systol.api.Device { id: "phone", name: "Phone" }]
+    s.outbox = []
+    update(mut s, .MoveTo { at: 0 }, mut cmds)
+    assert sent(s) == [.MoveTo { device: "phone" }]
 }
 
 test "a song on its way to another device stays on screen while Spotify has none for a moment" {
