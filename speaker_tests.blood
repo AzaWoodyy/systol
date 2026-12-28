@@ -41,10 +41,11 @@ test "a sign-out deletes the player's key, and says so when it cannot" {
     }
 }
 
-/// Stands in for Soloist and writes down the volume it is given.
+/// Stands in for Soloist and writes down the volume and the name it is given.
 const STAND_IN: str = r#"#!/bin/sh
 while [ $# -gt 1 ]; do
     if [ "$1" = --initial-volume ]; then echo "$2" > "$0.heard"; fi
+    if [ "$1" = --device-name ]; then echo "$2" > "$0.name"; fi
     shift
 done
 "#
@@ -77,6 +78,24 @@ test "the player starts as loud as it last was" {
     }
 }
 
+test "the player goes by the name of its Mac, and an empty id is none" {
+    provide { systol.mac.Bell, std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer t.close_quiet()
+        let base = "${t.path()}/Systol"
+        std.sys.Fs.make_dir_all("$base/bin")?
+        std.sys.Fs.make_dir_all("$base/soloist/credentials")?
+        std.sys.write_text("$base/soloist/credentials/api_key", "k")?
+        std.sys.write_text("$base/bin/soloist", STAND_IN)?
+        allow("700", "$base/bin/soloist")?
+        let _ = started_at(base)?
+        assert own_name().starts_with("Systol (") && std.sys.Fs.read_text("$base/bin/soloist.name")?.trim() == own_name()
+        assert own_id(base).is_none()
+        std.sys.write_text("$base/soloist/.device_id", "\n")?
+        assert own_id(base).is_none()
+    }
+}
+
 test "a player that stops by itself starts again after each pause, and then stays off" {
     provide { systol.mac.Bell, std.sys.Host } {
         let t = std.r#test.TempDir.new()?
@@ -85,6 +104,7 @@ test "a player that stops by itself starts again after each pause, and then stay
         std.sys.Fs.make_dir_all("$base/bin")?
         std.sys.Fs.make_dir_all("$base/soloist/credentials")?
         std.sys.write_text("$base/soloist/credentials/api_key", "k")?
+        std.sys.write_text("$base/soloist/.device_id", "me\n")?
         std.sys.write_text("$base/bin/soloist", STAND_IN)?
         allow("700", "$base/bin/soloist")?
         let orders = std.sync.Channel.new<Order>(0)
@@ -97,7 +117,8 @@ test "a player that stops by itself starts again after each pause, and then stay
         assert obey(base, "$base/cache", .Rest, mut pauses, orders, asks, replies) == .None && has("$base/bin/soloist")
         let news: Vec<News> = []
         while replies.try_recv() is .Ok(r) { if r is .Speaker { news: n } { news.push(n.clone()) } }
-        assert news == [.Running, .Restarting, .Running, .Stopped { why: "the player stopped" }]
+        let on = News.Running { id: .Some("me"), name: own_name() }
+        assert news == [on.clone(), .Restarting, on, .Stopped { why: "the player stopped" }]
         std.sync.Channel.release(move orders)
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move replies)
