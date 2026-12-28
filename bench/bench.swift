@@ -46,6 +46,9 @@ func covered(_ root: pid_t) -> Double {
 func start(_ a: [String]) -> pid_t {
     var pid: pid_t = 0; var fa: posix_spawn_file_actions_t?; posix_spawn_file_actions_init(&fa)
     posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0); posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0)
+    // An app opened from the Finder gets these from macOS. Here nobody else sets them.
+    let bundle = a[0].components(separatedBy: "/Contents/MacOS/")[0]
+    for (k, v) in NSDictionary(contentsOfFile: bundle + "/Contents/Info.plist")?["LSEnvironment"] as? [String: String] ?? [:] { setenv(k, v, 1) }
     let argv = a.map { strdup($0) } + [nil]
     precondition(posix_spawn(&pid, a[0], &fa, nil, argv, environ) == 0, "spawn"); return pid
 }
