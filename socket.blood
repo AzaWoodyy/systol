@@ -57,7 +57,7 @@ priv const TRIES: u64 = 3
 
 @derive(std.Json) priv struct WireName { name: Option<str> }
 @derive(std.Json) priv struct WireOwn { identity: Option<WireName> }
-@derive(std.Json) priv struct WireEntity { decorations: Option<WireOwn> }
+@derive(std.Json) priv struct WireEntity { uri: Option<str>, decorations: Option<WireOwn> }
 @derive(std.Json) priv struct WireOther { entity: Option<WireEntity> }
 @derive(std.Json) priv struct WireCover { url: str, size: Option<str> }
 @derive(std.Json) priv struct WireLooks { cover: Option<Vec<WireCover>> }
@@ -99,6 +99,13 @@ priv fn name_of(o: WireOther) -> str {
     if o.entity is .Some(e) && e.decorations is .Some(d) && d.identity is .Some(i) { i.name.clone() ?? "" } else { "" }
 }
 
+/// The end of an address such as `spotify:album:4E1i`, if `o` is of that `kind`.
+priv fn id_of(o: WireOther, kind: str) -> str {
+    let .Some(e) = o.entity else { return "" }
+    let uri = e.uri.clone() ?? ""
+    std.text.strip_prefix(uri, "spotify:$kind:") ?? ""
+}
+
 priv fn cover(d: WireSong, size: str) -> str {
     if d.visual_identity is .Some(l) && l.cover is .Some(all) { for c in all { if c.size is .Some(name) && name == size { return c.url.clone() } } }
     ""
@@ -116,10 +123,9 @@ priv fn track_of(w: WireItem) -> Option<systol.api.Track> {
     if d.playback is .Some(p) { t.duration_ms = p.duration_ms ?? 0 }
     // An episode goes by its show, as it does in what the Web API sends.
     if t.uri.starts_with("spotify:episode:") { t.artists = std.mem.take(mut t.album); return .Some(t) }
-    let makers: Vec<str> = []
-    if d.creators is .Some(all) { for c in all { makers.push(name_of(c)) } }
-    if makers.len() > 0 { t.lead = makers[0].len() }
-    t.artists = std.text.join(makers, ", ")
+    if d.parent is .Some(p) { t.album_id = id_of(p, "album") }
+    if d.creators is .Some(all) { for c in all { t.makers.push(systol.api.Maker { id: id_of(c, "artist"), name: name_of(c) }) } }
+    t.artists = std.text.join(t.makers.map({ m => m.name.clone() }), ", ")
     .Some(t)
 }
 

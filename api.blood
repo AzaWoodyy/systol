@@ -6,14 +6,21 @@ pub const PAGE: u64 = 50
 /// Personal-tier apps get at most ten search results, or albums of an artist, a page.
 pub const SHORT_PAGE: u64 = 10
 
+/// Someone who made a song. The id is empty where the source gives none.
+@derive(Eq, Show, std.Json)
+pub struct Maker { pub id: str = "", pub name: str }
+
 @derive(Eq, Show, std.Json)
 pub struct Track {
     pub uri: str
     pub title: str
     pub artists: str = ""
-    /// How many bytes of `artists` name the first one. A name may hold a comma itself.
-    pub lead: u64 = 0
+    /// The same one by one, since a name may hold a comma itself. Empty for an episode.
+    pub makers: Vec<Maker> = []
     pub album: str = ""
+    pub album_id: str = ""
+    /// Who the album is by, where the source says so.
+    pub album_by: str = ""
     pub art_small: str = ""
     pub art_large: str = ""
     /// For the lyrics that fill the screen.
@@ -84,7 +91,7 @@ pub struct CollectionPage {
 }
 
 @derive(std.Json) priv struct WireImage { url: str, width: Option<u32> }
-@derive(std.Json) priv struct WireArtist { name: Option<str> }
+@derive(std.Json) priv struct WireArtist { id: Option<str>, name: Option<str> }
 @derive(std.Json) priv struct WireOwner { id: Option<str>, display_name: Option<str> }
 @derive(std.Json) priv struct WireMe { id: str }
 
@@ -170,18 +177,33 @@ priv fn names(artists: Option<Vec<WireArtist>>) -> str {
     std.text.join(out, ", ")
 }
 
-/// The length of the first of [[names]].
-priv fn lead(artists: Option<Vec<WireArtist>>) -> u64 {
-    if artists is .Some(all) { for a in all { if a.name is .Some(n) { return n.len() } } }
-    0
+priv fn makers(artists: Option<Vec<WireArtist>>) -> Vec<Maker> {
+    let out: Vec<Maker> = []
+    if artists is .Some(all) { for a in all { if a.name is .Some(name) { out.push(Maker { id: a.id.clone() ?? "", name: name.clone() }) } } }
+    out
+}
+
+/// The page of someone who made a song. A song brings no picture of them.
+pub fn Maker.page(m: Maker) -> Option<Collection> {
+    if m.id.is_empty() { return .None }
+    .Some(Collection { id: m.id.clone(), uri: "spotify:artist:${m.id}", title: m.name.clone() })
+}
+
+/// The page of the album the song is on.
+pub fn Track.record(t: Track) -> Option<Collection> {
+    if t.album_id.is_empty() { return .None }
+    let by = if !t.album_by.is_empty() || t.makers.is_empty() { t.album_by.clone() } else { t.makers[0].name.clone() }
+    .Some(Collection { id: t.album_id.clone(), uri: "spotify:album:${t.album_id}", title: t.album.clone(), by, art: t.art_large.clone() })
 }
 
 /// `.None` for entries Spotify no longer resolves, which it sends without a uri.
 priv fn track_of(w: WireTrack) -> Option<Track> {
     let .Some(uri) = w.uri.clone() else { return .None }
-    let t = Track { uri, title: w.name.clone() ?? "Untitled", artists: names(w.artists), lead: lead(w.artists), duration_ms: w.duration_ms ?? 0 }
+    let t = Track { uri, title: w.name.clone() ?? "Untitled", artists: names(w.artists), makers: makers(w.artists), duration_ms: w.duration_ms ?? 0 }
     if w.album is .Some(a) {
         t.album = a.name.clone() ?? ""
+        t.album_id = a.id.clone() ?? ""
+        t.album_by = names(a.artists)
         t.art_small = pick_image(a.images, 64)
         t.art_large = pick_image(a.images, 300)
         t.art_big = pick_image(a.images, 640)
@@ -236,6 +258,8 @@ pub fn album_tracks(json: str, album: Collection) -> TrackPage fails { std.json.
     let page = plain_tracks(std.json.decode<WireTrackPage>(json)?)
     for t in mut page.tracks {
         t.album = album.title.clone()
+        t.album_id = album.id.clone()
+        t.album_by = album.by.clone()
         t.art_small = album.art.clone()
         t.art_large = album.art.clone()
         t.art_big = album.art.clone()

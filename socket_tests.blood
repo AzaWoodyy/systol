@@ -1,7 +1,7 @@
 namespace systol.socket
 
 /// As Soloist sent it, without the parts nobody reads.
-const PLAYS: str = r#"{"type":"playback_state","status":"playing","item":{"uri":"spotify:track:1h2x","entity_type":"track","decorations":{"identity":{"name":"Superstition - Single Version"},"visual_identity":{"cover":[{"url":"https://i/64","size":"small"},{"url":"https://i/300","size":"default"},{"url":"https://i/640","size":"large"},{"url":"https://i/640","size":"xlarge"}]},"parent":{"entity":{"uri":"spotify:album:4E1i","decorations":{"identity":{"name":"The Definitive Collection"}}}},"creators":[{"entity":{"decorations":{"identity":{"name":"Stevie Wonder"}}}},{"entity":{"decorations":{"identity":{"name":"Someone"}}}}],"playback":{"duration_ms":245493,"content_ratings":[]}}},"audio_quality":{"tier":"high","source_bit_depth":null},"context":{"uri":"spotify:playlist:p","entity_type":"unknown","decorations":{}},"position":{"position_ms":1,"timestamp_ms":1798455774035,"speed":1},"volume":40,"is_active":true,"options":{"shuffle":true,"repeat":"context","playback_speed":1,"modes":{"context_enhancement":"NONE"}},"available_actions":{"pause":{}}}"#
+const PLAYS: str = r#"{"type":"playback_state","status":"playing","item":{"uri":"spotify:track:1h2x","entity_type":"track","decorations":{"identity":{"name":"Superstition - Single Version"},"visual_identity":{"cover":[{"url":"https://i/64","size":"small"},{"url":"https://i/300","size":"default"},{"url":"https://i/640","size":"large"},{"url":"https://i/640","size":"xlarge"}]},"parent":{"entity":{"uri":"spotify:album:4E1i","decorations":{"identity":{"name":"The Definitive Collection"}}}},"creators":[{"entity":{"uri":"spotify:artist:7guD","decorations":{"identity":{"name":"Stevie Wonder"}}}},{"entity":{"decorations":{"identity":{"name":"Someone"}}}}],"playback":{"duration_ms":245493,"content_ratings":[]}}},"audio_quality":{"tier":"high","source_bit_depth":null},"context":{"uri":"spotify:playlist:p","entity_type":"unknown","decorations":{}},"position":{"position_ms":1,"timestamp_ms":1798455774035,"speed":1},"volume":40,"is_active":true,"options":{"shuffle":true,"repeat":"context","playback_speed":1,"modes":{"context_enhancement":"NONE"}},"available_actions":{"pause":{}}}"#
 
 fn entry(name: str) -> str { "{\"uid\":\"x\",\"source\":\"context\",\"item\":{\"uri\":\"spotify:track:$name\",\"decorations\":{\"identity\":{\"name\":\"$name\"}}}}" }
 
@@ -19,7 +19,7 @@ test "what Soloist says adds up to one picture" {
     assert n == Now { signed_in: true }
     take(mut n, PLAYS)
     let song = systol.api.Track {
-        uri: "spotify:track:1h2x", title: "Superstition - Single Version", artists: "Stevie Wonder, Someone", lead: 13, album: "The Definitive Collection"
+        uri: "spotify:track:1h2x", title: "Superstition - Single Version", artists: "Stevie Wonder, Someone", makers: [systol.api.Maker { id: "7guD", name: "Stevie Wonder" }, systol.api.Maker { name: "Someone" }], album: "The Definitive Collection", album_id: "4E1i"
         art_small: "https://i/64", art_large: "https://i/300", art_big: "https://i/640", duration_ms: 245_493
     }
     let p = systol.api.Player { track: .Some(song), playing: true, progress_ms: 1, shuffle: true, repeat: .All, context: "spotify:playlist:p" }
