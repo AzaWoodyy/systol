@@ -1,9 +1,9 @@
 """Prints the README's tables from the results and writes the chart: report.py RESULTS CHART.html
 
-A tie is a tie: one median inside the range of the other app, or medians closer than the 5 % that one session moves
-by itself. Between sessions the same build moved by up to 41 %, so apps are only compared within one.
+A tie is a tie: one median inside the range of the other app, or medians closer than 5 %. The same build moves by much
+more between two sessions, so RESULTS holds a single one.
 """
-import base64, html, json, pathlib, re, statistics, sys
+import base64, html, pathlib, re, statistics, sys
 here = pathlib.Path(__file__).resolve().parent
 LAUNCH = [("window on screen", "launches", "window_ms", 1, "ms", 0), ("calm after", "launches", "calm_ms", .001, "s", 2),
           ("processor time to open", "launches", "cpu_s", 1, "s", 2), ("memory after opening", "launches", "mem", 1, "MB", 0)]
@@ -14,7 +14,7 @@ PANELS = [
     ("Next to Spotify's app", "Spotify", [(m, "Systol", "Spotify", 1.05) for m in LAUNCH + IDLE + PLAY],
      "Spotify's app plays by itself. Systol plays through Soloist, Spotify's player without a window."),
     ("Next to Spotifast", "Spotifast", [(m, "Systol", "Spotifast", 1.05) for m in LAUNCH + IDLE + PLAY],
-     "Both play through Soloist, so what differs is the window around it."),
+     "Both use Soloist. Spotifast 0.19.0 also opens a sound output of its own."),
 ]
 
 def read(folder):

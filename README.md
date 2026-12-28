@@ -116,7 +116,7 @@ Medians, with the lowest and highest run and the number of runs. Measured on 28 
 | Memory, playing | 162 MB (149–162, n=3) | 860 MB (854–888, n=3) | 5.3× less |
 | Power, playing | 4.3 mW (3.4–5.2, n=3) | 82.6 mW (82.1–113.1, n=3) | 19× less |
 
-**Next to Spotifast.** Both play through Soloist, so what differs is the window around it.
+**Next to Spotifast.** Both use Soloist. Spotifast 0.19.0 also opens a sound output of its own.
 
 | | Systol | Spotifast | |
 |---|---|---|---|
@@ -132,8 +132,8 @@ Medians, with the lowest and highest run and the number of runs. Measured on 28 
 
 How to read it:
 
-- **Only the last column claims anything.** It says tie, and the chart draws a full gray bar, when one median lies inside the other app's range, or when the two are closer than the 5 % a session moves by itself.
-- **The ratios move from day to day.** The same Spotify took 45 % of a core while playing on 25 December and 28 % here, so that ratio went from 16× to 9.5×. Systol 0.1.0 took 2.9 % and 138 MB then, 0.1.12 takes 2.9 % and 162 MB here. Take the ratios as rough.
+- **Only the last column claims anything.** It says tie, and the chart draws a full gray bar, when one median lies inside the other app's range, or when the two are closer than 5 %.
+- **Take the ratios as rough.** The same Spotify took 45 % of a core while playing on 25 December and 28 % here, and we do not know why. That alone took the ratio from 16× to 9.5×. Systol 0.1.0 took 2.2 to 2.9 % and 119 to 138 MB then, and 0.1.12 takes 3.0 % and 162 MB here.
 - **Calm after opening** is a tie with Spotifast. It depends on how fast Soloist signs in.
 
 The tools and every run used here are in [`bench/`](bench/README.md).
