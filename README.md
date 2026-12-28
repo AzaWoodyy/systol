@@ -6,7 +6,7 @@ An unofficial macOS client for Spotify, written in [Blood](https://github.com/an
 
 Your playlists and albums fill the window with their covers. What plays sits in an island at the bottom, which opens on the lyrics, the next songs, the devices or your playlists: press its icons, or pull it up. A press beside it closes it. The lyrics can also fill the screen. It also searches songs, albums and artists, and controls play, seek, volume, shuffle, repeat, queue and likes. The + of a song adds it to one of your playlists or to a new, private one, and the − in a playlist of your own takes it out. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
 
-While a song plays, it takes 9.5 times less processor and 5.3 times less memory than Spotify's own app: see the [benchmark](#benchmark).
+While a song plays, it takes 9.5 to 16 times less processor than Spotify's own app, depending on the session, and 7.1 times less memory: see the [benchmark](#benchmark).
 
 The look is that of [blood-lang.org](https://blood-lang.org): its red ink, its near-black, its dotted textures and its fonts. It follows the light or dark setting of macOS, also while Systol runs, and its **Reduce motion** setting: the island, the covers and the lyrics then arrive at once, and only fades stay. The site is only dark, so the light version is ours.
 
@@ -100,41 +100,42 @@ Lyrics are off until you turn them on. Spotify hands out none to other apps, so 
 
 ![Bars of Systol against Spotify and Spotifast. The tables below hold the same numbers](docs/benchmark.png)
 
-Medians, with the lowest and highest run and the number of runs. Measured on 28 December 2026 on a MacBook Pro with an M2 Pro and 16 GB, macOS 27.2.1, on power, with the window in sight and the sound muted. Systol 0.1.12, Spotify 1.3.14.3042 and Spotifast 0.19.0, as they are released, took turns in one session of 24 minutes.
+Medians, with the lowest and highest run and the number of runs. Measured on 28 December 2026 on a MacBook Pro with an M2 Pro and 16 GB, macOS 27.2.1, on power, with the window in sight and the sound muted. Systol 0.1.13, Spotify 1.3.14.3042 and Spotifast 0.19.0, as they are released, took turns in one session of 24 minutes.
 
 **Next to Spotify's app.** Spotify's app plays by itself. Systol plays through Soloist, Spotify's player without a window.
 
 | | Systol | Spotify | |
 |---|---|---|---|
-| Window on screen | 199 ms (193–207, n=8) | 442 ms (423–524, n=8) | 2.2× less |
-| Calm after | 2.27 s (1.43–3.25, n=8) | 6.59 s (4.86–7.55, n=8) | 2.9× less |
-| Processor time to open | 1.09 s (1.00–1.13, n=8) | 8.13 s (7.33–9.70, n=8) | 7.5× less |
-| Memory after opening | 116 MB (115–130, n=8) | 994 MB (966–1029, n=8) | 8.6× less |
-| Processor, idle | 0.85 % (0.81–1.78, n=3) | 5.10 % (5.01–5.46, n=3) | 6.0× less |
-| Memory, idle | 118 MB (117–119, n=3) | 863 MB (846–876, n=3) | 7.3× less |
-| Processor, playing | 2.95 % (2.93–2.96, n=3) | 27.94 % (27.05–28.57, n=3) | 9.5× less |
-| Memory, playing | 162 MB (149–162, n=3) | 860 MB (854–888, n=3) | 5.3× less |
-| Power, playing | 4.3 mW (3.4–5.2, n=3) | 82.6 mW (82.1–113.1, n=3) | 19× less |
+| Window on screen | 210 ms (200–383, n=8) | 450 ms (437–1025, n=8) | 2.1× less |
+| Calm after | 2.70 s (1.15–3.25, n=8) | 6.63 s (6.46–8.43, n=8) | 2.5× less |
+| Processor time to open | 1.14 s (1.00–1.18, n=8) | 8.07 s (7.20–8.86, n=8) | 7.1× less |
+| Memory after opening | 97 MB (95–98, n=8) | 992 MB (967–1040, n=8) | 10× less |
+| Processor, idle | 0.82 % (0.79–1.28, n=3) | 4.43 % (4.25–4.84, n=3) | 5.4× less |
+| Memory, idle | 97 MB (96–98, n=3) | 846 MB (834–847, n=3) | 8.7× less |
+| Processor, playing | 2.84 % (2.39–2.94, n=3) | 43.51 % (43.28–45.66, n=3) | 15× less |
+| Memory, playing | 126 MB (113–131, n=3) | 891 MB (883–895, n=3) | 7.1× less |
+| Power, playing | 3.7 mW (3.6–4.9, n=3) | 174.8 mW (170.1–199.3, n=3) | 47× less |
 
 **Next to Spotifast.** Both use Soloist. Spotifast 0.19.0 also opens a sound output of its own.
 
 | | Systol | Spotifast | |
 |---|---|---|---|
-| Window on screen | 199 ms (193–207, n=8) | 304 ms (299–312, n=8) | 1.5× less |
-| Calm after | 2.27 s (1.43–3.25, n=8) | 2.74 s (2.22–8.13, n=8) | tie |
-| Processor time to open | 1.09 s (1.00–1.13, n=8) | 1.46 s (1.40–1.60, n=8) | 1.3× less |
-| Memory after opening | 116 MB (115–130, n=8) | 211 MB (202–213, n=8) | 1.8× less |
-| Processor, idle | 0.85 % (0.81–1.78, n=3) | 2.04 % (1.85–2.19, n=3) | 2.4× less |
-| Memory, idle | 118 MB (117–119, n=3) | 182 MB (179–190, n=3) | 1.5× less |
-| Processor, playing | 2.95 % (2.93–2.96, n=3) | 8.45 % (8.41–8.57, n=3) | 2.9× less |
-| Memory, playing | 162 MB (149–162, n=3) | 206 MB (195–230, n=3) | 1.3× less |
-| Power, playing | 4.3 mW (3.4–5.2, n=3) | 14.8 mW (14.7–15.1, n=3) | 3.4× less |
+| Window on screen | 210 ms (200–383, n=8) | 333 ms (323–1043, n=8) | tie |
+| Calm after | 2.70 s (1.15–3.25, n=8) | 2.40 s (2.27–3.49, n=8) | tie |
+| Processor time to open | 1.14 s (1.00–1.18, n=8) | 1.46 s (1.42–1.56, n=8) | 1.3× less |
+| Memory after opening | 97 MB (95–98, n=8) | 217 MB (216–219, n=8) | 2.2× less |
+| Processor, idle | 0.82 % (0.79–1.28, n=3) | 1.61 % (1.55–1.75, n=3) | 2.0× less |
+| Memory, idle | 97 MB (96–98, n=3) | 188 MB (182–196, n=3) | 1.9× less |
+| Processor, playing | 2.84 % (2.39–2.94, n=3) | 8.35 % (8.18–8.79, n=3) | 2.9× less |
+| Memory, playing | 126 MB (113–131, n=3) | 203 MB (194–204, n=3) | 1.6× less |
+| Power, playing | 3.7 mW (3.6–4.9, n=3) | 12.9 mW (12.3–15.1, n=3) | 3.5× less |
 
 How to read it:
 
 - **Only the last column claims anything.** It says tie, and the chart draws a full gray bar, when one median lies inside the other app's range, or when the two are closer than 5 %.
-- **Take the ratios as rough.** The same Spotify took 45 % of a core while playing on 25 December and 28 % here, and we do not know why. That alone took the ratio from 16× to 9.5×. Systol 0.1.0 took 2.2 to 2.9 % and 119 to 138 MB then, and 0.1.12 takes 3.0 % and 162 MB here.
-- **Calm after opening** is a tie with Spotifast. It depends on how fast Soloist signs in.
+- **Take the ratios as rough.** The same Spotify took 45 % of a core while playing on 25 December, 28 % in the session before this one and 44 % here, and we do not know why. That moves the ratio between 9.5× and 16×, while Systol stayed between 2.2 and 3.0 %.
+- **Memory** is what 0.1.13 changes. An hour before, 0.1.12 took 118 MB idle and 162 MB while playing on this Mac. Here it is 97 and 126 MB.
+- **The window and the calm after opening** are ties with Spotifast. The first launch of each app was the slowest, and Systol's took 383 ms, more than Spotifast's median. The other seven took 200 to 213 ms, against 323 to 347 ms. How long until calm depends on how fast Soloist signs in.
 
 The tools and every run used here are in [`bench/`](bench/README.md).
 
