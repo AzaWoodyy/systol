@@ -328,7 +328,7 @@ priv fn devices(s: systol.app.State, tall: f32, mut v: ui.View<systol.app.Msg>) 
     v.scroll("rows", ui.Box { w: .Fixed(INNER), h: .Fixed(tall), gap: 2.0 }) { mut v =>
         if s.track().is_some() && s.volume_now().is_none() { v.text("own", "This device sets its volume itself.", muted) }
         if s.devices.is_empty() { v.text("none", "Open Spotify on a computer or phone and it shows up here.", muted) }
-        if !(s.speaker is .Off || s.speaker is .Ready { .. }) { pill(mut v, look, "here", "Play on this Mac", false, .SetUp) }
+        if s.returns() { v.text("wakes", "Starting the player on this Mac…", muted) } else if !(s.speaker is .Off || s.speaker is .Ready { .. }) { pill(mut v, look, "here", "Play on this Mac", false, .SetUp) }
         for i in 0..s.devices.len() {
             let d = s.devices[i]
             let here = if s.speaker is .Ready { device } { device == d.id } else { false }

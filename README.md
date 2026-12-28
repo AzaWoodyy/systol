@@ -70,7 +70,9 @@ The sound comes from [Soloist](https://developer.spotify.com/documentation/soloi
 
 Play, pause, next, previous, the place in the song, the volume, shuffle, repeat and **Add to queue** then go straight to Soloist, over a connection that stays on this Mac. They do not count toward Spotify's limit, and they work while Spotify refuses more requests. To start a song from a list, Systol still asks Spotify. Soloist's connection has no password: while Systol is open, another program on this Mac could use it to control the music and to see what plays. It listens on `127.0.0.1` only, on a port that changes with each start, so other computers cannot reach it.
 
-Soloist runs only while Systol is open. A build works for 90 days, and Systol then downloads the next one by itself. The program, your key and its sign-in are in `~/Library/Application Support/Systol`, its cache in `~/Library/Caches/Systol`. **Sign out** deletes the key and the sign-in, or says that it could not.
+Soloist runs only while Systol is open. It stops after five minutes without music here, and **Systol** then leaves the list of devices in other Spotify apps. Play brings it back in about a second, and so does opening **Devices**. If Soloist stops by itself, Systol starts it again after 2, 10 and then 30 seconds, and the music goes on where it was.
+
+A build works for 90 days. Systol gets the next one after 30, during such a pause, and checks each time that it is Soloist and that Spotify signed it. The program, your key and its sign-in are in `~/Library/Application Support/Systol`, its cache in `~/Library/Caches/Systol`. **Sign out** deletes the key and the sign-in, or says that it could not.
 
 ## Where you left off
 
