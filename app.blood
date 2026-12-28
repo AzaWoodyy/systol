@@ -1157,10 +1157,12 @@ priv fn Msg.outside(m: Msg) -> bool {
 }
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let stirred = s.stirs()
     apply(mut s, msg, mut cmds)
     let_go(mut s)
     let_volume_go(mut s, mut cmds)
-    if s.stirs() { s.quiet_ms = s.now_ms }
+    // Nothing wakes the app during a long song behind a hidden window, so its end counts too.
+    if stirred || s.stirs() { s.quiet_ms = s.now_ms }
 }
 
 priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -1774,10 +1776,11 @@ priv fn adopt(mut s: State) {
 }
 
 pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>) {
+    let stirred = s.stirs()
     take_in(mut s, r, mut cmds)
     let_go(mut s)
     let_volume_go(mut s, mut cmds)
-    if s.stirs() { s.quiet_ms = s.now_ms }
+    if stirred || s.stirs() { s.quiet_ms = s.now_ms }
 }
 
 priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>) {

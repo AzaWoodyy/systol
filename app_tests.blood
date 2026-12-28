@@ -1984,6 +1984,21 @@ test "opening the devices starts the player again, so that another one can pick 
     assert s.outbox.contains(.Devices)
 }
 
+test "the five minutes count from when the music stopped, and not from the last news before that" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    s.hidden = true
+    // A long song plays behind a hidden window, where nothing wakes the app. Then a phone pauses it.
+    s.now_ms += 400_000
+    receive(mut s, .Heard { now: .Some(heard(systol.api.Player { playing: false, ..playing("a", 405_000) }, s.now_ms)) }, mut cmds)
+    let stopped = s.now_ms
+    // Before it rests, it asks whether another device plays.
+    s.now_ms = stopped + 299_999
+    assert asks_now(mut s) == 0
+    s.now_ms += 1
+    assert asks_now(mut s) == 1
+}
+
 test "songs added to the queue of a song at rest come after it, and into Spotify's queue once it plays" {
     // The second is added while the player starts again, and Next may be pressed then too.
     for skip in [false, true] {
