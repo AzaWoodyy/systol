@@ -3,8 +3,8 @@ namespace systol.api
 
 pub const ROOT: str = "https://api.spotify.com/v1"
 pub const PAGE: u64 = 50
-/// Personal-tier apps get at most ten search results a page.
-pub const SEARCH_PAGE: u64 = 10
+/// Personal-tier apps get at most ten search results, or albums of an artist, a page.
+pub const SHORT_PAGE: u64 = 10
 
 @derive(Eq, Show, std.Json)
 pub struct Track {
@@ -21,7 +21,7 @@ pub struct Track {
     pub duration_ms: u64 = 0
 }
 
-/// A playlist or an album: something with a cover that opens into tracks.
+/// A playlist, an album or an artist: something with a cover that opens into tracks or albums.
 @derive(Eq, Show)
 pub struct Collection {
     pub id: str
@@ -64,6 +64,14 @@ pub struct TrackPage {
     pub total: Option<u64> = .None
 }
 
+/// What a search found. The next pages hold songs only.
+@derive(Eq, Show)
+pub struct Found {
+    pub songs: TrackPage
+    pub albums: Vec<Collection> = []
+    pub artists: Vec<Collection> = []
+}
+
 @derive(Eq, Show)
 pub struct CollectionPage {
     pub items: Vec<Collection>
@@ -101,8 +109,8 @@ priv struct WireTrack {
 @derive(std.Json) priv struct WireSaved { track: Option<WireTrack>, item: Option<WireTrack> }
 @derive(std.Json) priv struct WireSavedPage { items: Option<Vec<Option<WireSaved>>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
 @derive(std.Json) priv struct WireTrackPage { items: Option<Vec<Option<WireTrack>>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
-@derive(std.Json) priv struct WireSearch { tracks: Option<WireTrackPage> }
 @derive(std.Json) priv struct WireListPage { items: Option<Vec<Option<WireCollection>>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
+@derive(std.Json) priv struct WireSearch { tracks: Option<WireTrackPage>, albums: Option<WireListPage>, artists: Option<WireListPage> }
 @derive(std.Json) priv struct WireSavedAlbum { album: Option<WireCollection> }
 @derive(std.Json) priv struct WireAlbumPage { items: Option<Vec<Option<WireSavedAlbum>>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
 
@@ -229,13 +237,19 @@ pub fn album_tracks(json: str, album: Collection) -> TrackPage fails { std.json.
     page
 }
 
-pub fn search_tracks(json: str) -> TrackPage fails { std.json.Bad } {
-    let found = std.json.decode<WireSearch>(json)?
-    if move found.tracks is .Some(page) { plain_tracks(move page) } else { TrackPage { tracks: [] } }
+pub fn search(json: str) -> Found fails { std.json.Bad } {
+    let WireSearch { tracks, albums, artists } = std.json.decode<WireSearch>(json)?
+    Found {
+        songs: if move tracks is .Some(page) { plain_tracks(move page) } else { TrackPage { tracks: [] } }
+        albums: if move albums is .Some(page) { plain_covers(move page).items } else { [] }
+        artists: if move artists is .Some(page) { plain_covers(move page).items } else { [] }
+    }
 }
 
-pub fn playlists(json: str) -> CollectionPage fails { std.json.Bad } {
-    let page = std.json.decode<WireListPage>(json)?
+/// A page of playlists, or of an artist's albums.
+pub fn covers(json: str) -> CollectionPage fails { std.json.Bad } { plain_covers(std.json.decode<WireListPage>(json)?) }
+
+priv fn plain_covers(move page: WireListPage) -> CollectionPage {
     let sent = page.items ?? []
     let items: Vec<Collection> = []
     for entry in sent {

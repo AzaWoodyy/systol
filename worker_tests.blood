@@ -140,7 +140,9 @@ test "commands and lists use the paths Spotify documents" {
     assert Command.Repeat { mode: .All }.request().1 == "/me/player/repeat?state=context"
     let p = systol.api.Collection { id: "p", uri: "", title: "" }
     assert Source.Playlist(p).path(50) == "/playlists/p/items?limit=50&offset=50&additional_types=track,episode"
-    assert Source.Search { text: "a&b c" }.path(0) == "/search?type=track&limit=10&offset=0&q=a%26b%20c"
+    assert Source.Search { text: "a&b c" }.path(0) == "/search?type=track,album,artist&limit=10&offset=0&q=a%26b%20c"
+    assert Source.Search { text: "a" }.path(10) == "/search?type=track&limit=10&offset=10&q=a"
+    assert Source.Artist(systol.api.Collection { id: "b", uri: "spotify:artist:b", title: "B" }).path(10) == "/artists/b/albums?include_groups=album,single&limit=10&offset=10"
 }
 
 test "each job ends with one Finished, failed or not" {

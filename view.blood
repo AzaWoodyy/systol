@@ -13,6 +13,10 @@ priv const CARD_GAP: f32 = 18.0
 /// From one row of covers to the next, without the cover: its two lines of text and the gaps.
 pub const CARD_FOOT: f32 = 72.0
 priv const HERO: f32 = 300.0
+/// An artist or album among the search results.
+priv const TILE_W: f32 = 190.0
+priv const TILE_H: f32 = 48.0
+priv const TILE_GAP: f32 = 14.0
 pub const ROW_H: f32 = 54.0
 /// The bars in front of a title, and the gap behind them.
 priv const BARS_ROOM: f32 = 22.0
@@ -65,7 +69,7 @@ priv fn header(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
                 font: ui.Font.sized(13.0, systol.look.TEXT), radius: 8.0, pad: ui.Insets.xy(10.0, 7.0), color: .Some(c(if s.search.is_empty() { look.muted } else { look.ink }))
                 caret_ink: .Some(c(look.ink)), bg: .Some(c(look.raised))
             })
-            v.field("search", "Search songs", s.search, ui.FieldSpec { w: .Fixed(210.0), style: field }) { move text => .SearchText { text } }
+            v.field("search", "Search", s.search, ui.FieldSpec { w: .Fixed(210.0), style: field }) { move text => .SearchText { text } }
         }
     }
 }
@@ -97,7 +101,7 @@ priv fn tail(s: systol.app.State, empty: bool, loading: bool, broken: bool, more
 priv fn card(s: systol.app.State, a: systol.api.Collection, i: u64, side: f32, mut v: ui.View<systol.app.Msg>) {
     let look = systol.look.look(s.dark)
     v.col_ix(i, ui.Box { w: .Fixed(side), gap: 3.0 }) { mut v =>
-        v.on_click(.Go { source: if s.source is .Albums { .Album(a.clone()) } else { .Playlist(a.clone()) } })
+        v.on_click(.Go { source: if s.source is .Playlists { .Playlist(a.clone()) } else { .Album(a.clone()) } })
         let me = v.scope_id()
         cover(mut v, s, a.art, side, 8.0, .Some(a.id.clone()), me)
         v.spacer("gap", .Fill, .Fixed(6.0))
@@ -115,11 +119,13 @@ pub fn columns(width: f32) -> (u64, f32) {
     (n, std.f32.floor((width - CARD_GAP * (n - 1).to_f32()) / n.to_f32()))
 }
 
+/// Each artist has a wall of their own, which opens at its top.
+priv fn wall_key(s: systol.app.State) -> str { match s.source { .Albums => "albums", .Artist(a) => "discs${a.id}", _ => "lists" } }
+
 priv fn wall(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let (cols, side) = columns(v.width() - SIDE * 2.0)
-    let albums = s.source is .Albums
-    let w = if albums { s.albums } else { s.lists }
-    v.scroll(if albums { "albums" } else { "lists" }, ui.Box { h: .Fill, gap: 26.0, style: v.style(ui.Style { pad: ui.Insets { left: SIDE, top: 6.0, right: SIDE, bottom: UNDER } }) }) { mut v =>
+    let w = s.wall()
+    v.scroll(wall_key(s), ui.Box { h: .Fill, gap: 26.0, style: v.style(ui.Style { pad: ui.Insets { left: SIDE, top: 6.0, right: SIDE, bottom: UNDER } }) }) { mut v =>
         for r in 0..(w.items.len() + cols - 1) / cols {
             // Lower rows take longer to land, so the wall fills from the top.
             let spring = motion.Spring { duration: 0.35 + std.num.min(r, 4).to_f32() * 0.12, bounce: 0.0 }
@@ -171,7 +177,8 @@ priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover:
 
 priv fn empty_text(s: systol.app.State) -> str {
     match s.source {
-        .Search { .. } => "Nothing matched. Try fewer words."
+        .Search { .. } => if s.hits.albums.is_empty() && s.hits.artists.is_empty() { "Nothing matched. Try fewer words." } else { "No songs matched." }
+        .Artist(_) => "Spotify lists no albums by this artist."
         .Playlists => "Playlists you make or save in Spotify show up here."
         .Albums => "Albums you save in Spotify show up here."
         .Liked => "Songs you like show up here."
@@ -181,7 +188,7 @@ priv fn empty_text(s: systol.app.State) -> str {
 
 /// The song the open list is scrolled to, rounded down to a whole step.
 pub fn first_song(s: systol.app.State) -> u64 {
-    if s.source is .Playlists || s.source is .Albums { return 0 }
+    if s.source.is_wall() { return 0 }
     let row = (std.num.max(s.sight.y, 0.0) / ROW_H).to_u64()
     row - row % STEP
 }
@@ -216,7 +223,7 @@ pub fn nears_end(s: systol.app.State, w: ui.Scene<systol.app.Msg>) -> bool {
 
 /// Where the bars of the song that plays go, or `.None` when they cannot be seen. See [[systol.mac.MacSys.bars]].
 pub fn bars_at(s: systol.app.State, w: ui.Scene<systol.app.Msg>) -> Option<(f32, f32)> {
-    if !s.playing() || s.hidden || s.setup || s.full || s.source is .Playlists || s.source is .Albums { return .None }
+    if !s.playing() || s.hidden || s.setup || s.full || s.source.is_wall() { return .None }
     let .Some(t) = s.track() else { return .None }
     let rows = list_id(s)
     let .Some(list) = w.rect_of(rows) else { return .None }
@@ -243,7 +250,52 @@ priv fn results(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let width = std.num.min(v.width() - SIDE * 2.0, 860.0)
     v.col("results", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
         v.col("title", ui.Box { w: .Fixed(width), pad: ui.Insets.xy(8.0, 4.0) }) { mut v => line(mut v, "t", s.title(), width - 16.0, 20.0, systol.look.TEXT, look.ink) }
+        if s.source is .Search { text } && text == s.hits.text {
+            tiles(s, "artists", s.hits.artists, true, width - 16.0, mut v)
+            tiles(s, "records", s.hits.albums, false, width - 16.0, mut v)
+        }
         rows(s, width, true, mut v)
+    }
+}
+
+/// The first artists or albums a search found, side by side.
+priv fn tiles(s: systol.app.State, key: str, all: Vec<systol.api.Collection>, people: bool, width: f32, mut v: ui.View<systol.app.Msg>) {
+    if all.is_empty() { return }
+    let look = systol.look.look(s.dark)
+    let n = std.num.clamp(((width + TILE_GAP) / (TILE_W + TILE_GAP)).to_u64(), 1, 4)
+    let w = std.f32.floor((width - TILE_GAP * (n - 1).to_f32()) / n.to_f32())
+    let text_w = w - TILE_H - 10.0
+    v.row(key, ui.Box { w: .Fixed(width), gap: TILE_GAP }) { mut v =>
+        for i in 0..std.num.min(all.len(), n) {
+            let a = all[i]
+            v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(TILE_H), align: .Center, gap: 10.0 }) { mut v =>
+                v.on_click(.Go { source: if people { .Artist(a.clone()) } else { .Album(a.clone()) } })
+                let ring = v.style(ui.Style { radius: 4.0, focus_for: v.scope_id() })
+                cover(mut v, s, a.art, TILE_H, if people { TILE_H / 2.0 } else { 4.0 })
+                v.col("what", ui.Box { w: .Fixed(text_w), gap: 2.0, style: ring }) { mut v =>
+                    let font = ui.Font.sized(13.0, systol.look.TEXT)
+                    let title = v.style(ui.Style { font, color: .Some(c(look.ink)), hover_color: .Some(c(look.red_ink)), inherit_hover: true })
+                    v.text("t", fit(mut v, a.title, text_w, font), title)
+                    line(mut v, "by", if people { "Artist" } else { a.by.clone() }, text_w, 12.0, systol.look.TEXT, look.muted)
+                }
+            }
+            ringed(mut v)
+        }
+    }
+}
+
+/// An artist: the picture and name over the wall of albums.
+priv fn artist(s: systol.app.State, a: systol.api.Collection, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    v.col("artist", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+        v.col("top", ui.Box { w: .Fill, gap: 10.0, pad: inset(SIDE, 6.0) }) { mut v =>
+            back(mut v, look, "‹ Back")
+            v.row("who", ui.Box { align: .Center, gap: 16.0 }) { mut v =>
+                cover(mut v, s, a.art, 64.0, 32.0)
+                line(mut v, "name", a.title, v.width() - SIDE * 2.0 - 80.0, 28.0, systol.look.TEXT, look.ink)
+            }
+        }
+        wall(s, mut v)
     }
 }
 
@@ -262,7 +314,7 @@ priv fn page(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     // The cover travels, and the rest comes up behind it. Each part lies on the stage itself:
     // the toolkit fades in what is new, but not what is new inside something new.
     let rise = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: .Curve(motion.Spring { duration: 0.42, bounce: 0.0 }) })
-    if of.is_some() { v.col("back${s.visit}", ui.Box { w: .Hug, pad: inset(SIDE, 6.0), style: rise }) { mut v => back(mut v, look) } }
+    if of.is_some() { v.col("back${s.visit}", ui.Box { w: .Hug, pad: inset(SIDE, 6.0), style: rise }) { mut v => back(mut v, look, if s.trail.is_empty() { "‹ All covers" } else { "‹ Back" }) } }
     v.col("cover${s.visit}", ui.Box { w: .Hug, pad: inset(SIDE, 40.0) }) { mut v =>
         cover(mut v, s, if of is .Some(a) { a.art.clone() } else { "" }, side, 8.0, if of is .Some(a) { .Some(a.id.clone()) } else { .None })
     }
@@ -282,12 +334,12 @@ priv fn page(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     v.row("songs${s.visit}", ui.Box { w: .Fill, h: .Fill, pad: inset(SIDE + side + 44.0, 0.0), style: rise }) { mut v => rows(s, width, !(s.source is .Album(_)), mut v) }
 }
 
-priv fn back(mut v: ui.View<systol.app.Msg>, look: systol.look.Look) {
+priv fn back(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, label: str) {
     let st = v.style(ui.Style {
         font: ui.Font.sized(13.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 4.0), focus_for: v.scope_id().child("back")
         color: .Some(c(look.muted)), hover_color: .Some(c(look.ink)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear())
     })
-    v.button_styled("back", "‹ All covers", st, .Back)
+    v.button_styled("back", label, st, .Back)
 }
 
 priv fn play_all(mut v: ui.View<systol.app.Msg>, look: systol.look.Look) {
@@ -411,6 +463,7 @@ pub fn list_id(s: systol.app.State) -> ui.Id {
     match s.source {
         .Playlists => stage.child("lists")
         .Albums => stage.child("albums")
+        .Artist(_) => stage.child("artist").child(wall_key(s))
         .Search { .. } => stage.child("results").child("rows${s.visit}")
         _ => stage.child("songs${s.visit}").child("rows${s.visit}")
     }
@@ -442,6 +495,7 @@ pub fn draw(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
                 v.stack("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     match s.source {
                         .Playlists | .Albums => wall(s, mut v)
+                        .Artist(a) => artist(s, a, mut v)
                         .Search { .. } => results(s, mut v)
                         _ => page(s, mut v)
                     }

@@ -4,7 +4,7 @@
 
 An unofficial macOS client for Spotify, written in [Blood](https://github.com/anomalyco/blood).
 
-Your playlists and albums fill the window with their covers. What plays sits in an island at the bottom, which opens on the lyrics, the next songs or the devices: press its icons, or pull it up. A press beside it closes it. The lyrics can also fill the screen. It also searches songs and controls play, seek, volume, shuffle, repeat, queue and likes. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
+Your playlists and albums fill the window with their covers. What plays sits in an island at the bottom, which opens on the lyrics, the next songs or the devices: press its icons, or pull it up. A press beside it closes it. The lyrics can also fill the screen. It also searches songs, albums and artists, and controls play, seek, volume, shuffle, repeat, queue and likes. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
 
 While a song plays, it takes 16 times less processor and 6.5 times less memory than Spotify's own app: see the [benchmark](#benchmark).
 

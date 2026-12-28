@@ -48,6 +48,8 @@ fn records() -> Vec<systol.api.Collection> {
     out
 }
 
+fn band(i: u64) -> systol.api.Collection { systol.api.Collection { id: "band$i", uri: "demo:artist:$i", title: BANDS[i].clone(), art: "demo:${i + 5}" } }
+
 struct Stage { player: systol.api.Player, at_ms: u64, queue: Vec<systol.api.Track>, likes: Vec<str>, phone: bool = false }
 
 fn Stage.new(now: u64) -> Stage {
@@ -129,8 +131,11 @@ fn Stage.answer(mut g: Stage, job: systol.worker.Job) -> systol.worker.Reply {
             .Search { text } => {
                 let hits: Vec<systol.api.Track> = []
                 for t in songs(0, 12) { if holds(t.title, text) || holds(t.artists, text) { hits.push(t.clone()) } }
-                .Tracks { visit, offset, page: systol.api.TrackPage { tracks: hits } }
+                let artists: Vec<systol.api.Collection> = []
+                for i in 0..BANDS.len { if holds(BANDS[i], text) { artists.push(band(i)) } }
+                .Found { visit, offset, found: systol.api.Found { songs: systol.api.TrackPage { tracks: hits }, albums: records().filter { r => holds(r.title, text) || holds(r.by, text) }, artists } }
             }
+            .Artist(a) => .Covers { visit, offset, page: systol.api.CollectionPage { items: records().filter { r => r.by == a.title } } }
             .Album(c) => {
                 let tracks: Vec<systol.api.Track> = []
                 for i in 0..3u64 { tracks.push(song(number(c.id) + i * 4)) }
