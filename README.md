@@ -78,6 +78,8 @@ A build works for 90 days. Systol gets the next one after 30, during such a paus
 
 Systol opens as loud as this Mac was, with the last song in its playlist or album, paused where it was. Spotify hears of it when you press Play, because it cannot load a song without playing it. Play pressed before this Mac is ready waits for it, a few seconds at most. So does a volume set that early. If Spotify itself still has a song, from this Mac or another device, that one shows instead. A list that Spotify has no name for, such as your liked songs, goes on with up to a hundred songs. All of this is in `last.json` in the same folder, and **Sign out** deletes the song from it.
 
+Your playlists and saved albums show at once too, as they were last time, while Systol asks Spotify for them again. The first fifty of each and their covers are in `~/Library/Caches/Systol/walls`, about 1 MB. A cover goes when it is on neither wall any more, and **Sign out** deletes them all.
+
 ## Lyrics
 
 Lyrics are off until you turn them on. Spotify hands out none to other apps, so Systol can look for them on [LRCLIB](https://lrclib.net), a free library, and asks you first. If you say yes, it sends LRCLIB the title, first artist, album and length of the song that plays, only while the lyrics are open, in the island or in full screen, and nothing about your account. **stop asking it**, under the lyrics, takes that back.

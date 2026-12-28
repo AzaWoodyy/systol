@@ -116,6 +116,9 @@ priv fn Wall.take(mut w: Wall, visit: u64, offset: u64, page: systol.api.Collect
     true
 }
 
+/// A wall with only its first page.
+priv fn Wall.of(page: systol.api.CollectionPage) -> Wall { Wall { items: page.items.clone(), next: page.next, total: page.total } }
+
 /// Gets ready for the page after the last one, and says where it starts.
 priv fn Wall.more(mut w: Wall, visit: u64) -> Option<u64> {
     if w.loading { return .None }
@@ -191,6 +194,9 @@ pub struct State {
     pub discs: Wall = Wall {}
     pub discs_of: str = ""
     pub hits: Hits = Hits {}
+    /// What is on the disk for the next start, and whether that is newer than the files.
+    pub walls: systol.cache.Walls = systol.cache.Walls {}
+    pub walls_new: bool = false
     /// The search and the artist that led to the open list, for the way back.
     pub trail: Vec<systol.worker.Source> = []
 
@@ -1144,6 +1150,20 @@ priv fn bring(mut s: State) { if s.held.is_empty() { for uri in std.mem.take(mut
 /// Takes up what the last run left.
 pub fn State.recall(mut s: State, move last: systol.last.Last) { s.kept = last.clone(); s.last = last }
 
+/// Hangs the walls as the last run left them. Whoever signs in has their first pages asked for again.
+pub fn State.rehang(mut s: State, move walls: systol.cache.Walls) {
+    s.lists = Wall.of(walls.lists)
+    s.albums = Wall.of(walls.albums)
+    s.walls = walls
+}
+
+/// The walls to put on the disk, once after each change.
+pub fn State.take_walls(mut s: State) -> Option<systol.cache.Walls> {
+    if !s.walls_new { return .None }
+    s.walls_new = false
+    .Some(s.walls.clone())
+}
+
 /// What to save for the next start, when there is news or the window closes.
 pub fn State.keep(mut s: State, leaving: bool = false) -> Option<systol.last.Last> {
     if !(s.unkept || leaving && s.account is .In) { return .None }
@@ -1656,6 +1676,8 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.seek = .None
     s.lists = Wall {}
     s.albums = Wall {}
+    s.walls = systol.cache.Walls {}
+    s.walls_new = true
     s.discs = Wall {}
     s.discs_of = ""
     s.hits = Hits {}
@@ -1946,6 +1968,15 @@ pub fn receive(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg>
     if stirred || s.stirs() { s.quiet_ms = s.now_ms }
 }
 
+/// The name of the picture at `url`, without the server it is on.
+priv fn picture(url: str) -> str { let parts = url.split("/"); parts[parts.len() - 1].clone() }
+
+/// Spotify names another server for the same cover from one answer to the next. The address it had stays, so that the
+/// cover on screen does too.
+priv fn keep_art(mut page: systol.api.CollectionPage, old: Vec<systol.api.Collection>) {
+    for c in mut page.items { for o in old { if o.id == c.id && picture(o.art) == picture(c.art) { c.art = o.art.clone() } } }
+}
+
 /// Adds a page of songs to the open list.
 priv fn take_songs(mut s: State, visit: u64, offset: u64, move page: systol.api.TrackPage) {
     if visit == AHEAD_LIKED {
@@ -2033,7 +2064,12 @@ priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg
             take_songs(mut s, visit, offset, found.songs)
         }
         // The covers of a wall nobody looks at yet wait for a visit.
-        .Covers { visit, offset, page } => if s.lists.take(visit, offset, page) || s.albums.take(visit, offset, page) || s.discs.take(visit, offset, page) { want_near(mut s); want_lists(mut s) }
+        .Covers { visit, offset, page } => {
+            keep_art(mut page, if visit == s.lists.visit { s.lists.items } else if visit == s.albums.visit { s.albums.items } else { [] })
+            if offset == 0 && visit == s.lists.visit && s.walls.lists != page { s.walls.lists = page.clone(); s.walls_new = true }
+            if offset == 0 && visit == s.albums.visit && s.walls.albums != page { s.walls.albums = page.clone(); s.walls_new = true }
+            if s.lists.take(visit, offset, page) || s.albums.take(visit, offset, page) || s.discs.take(visit, offset, page) { want_near(mut s); want_lists(mut s) }
+        }
         .Words { uri, sheet } => {
             s.asking = false
             if s.lyrics_on && s.track() is .Some(t) && t.uri == uri { s.words = .Here { sheet } } else { want_words(mut s) }

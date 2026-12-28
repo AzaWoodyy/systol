@@ -210,9 +210,9 @@ pub fn draw_cover(n: u64) -> image.Image {
     image.Image { w: side.to_u32(), h: side.to_u32(), pixels }
 }
 
-pub fn run_art(wanted: std.sync.Channel<str>, ready: std.sync.Channel<systol.worker.Art>) needs { systol.mac.Bell } {
+pub fn run_art(wanted: std.sync.Channel<systol.worker.Want>, ready: std.sync.Channel<systol.worker.Art>) needs { systol.mac.Bell } {
     loop {
-        let url = wanted.recv() catch { std.sync.ChannelClosed => break }
+        let systol.worker.Want { url, .. } = wanted.recv() catch { std.sync.ChannelClosed => break }
         let got = if systol.ink.draw(url) is .Some(im) { im } else { draw_cover(std.num.parse_u64(url.replace("demo:", "")) ?? 0) }
         let _ = ready.send(systol.worker.Art { url, image: .Some(got) })
         systol.mac.Bell.ring()

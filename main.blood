@@ -22,8 +22,8 @@ priv fn serve(demo: bool, session: std.sync.Mutex<session.Session>, asks: std.sy
     if demo { systol.demo.run(jobs, replies) } else { systol.worker.run(session, asks, answers, jobs, replies) }
 }
 
-priv fn serve_art(demo: bool, wanted: std.sync.Channel<str>, ready: std.sync.Channel<worker.Art>) needs { mac.Bell, http.Client } {
-    if demo { systol.demo.run_art(wanted, ready) } else { systol.worker.run_art(wanted, ready) }
+priv fn serve_art(demo: bool, home: str, wanted: std.sync.Channel<worker.Want>, ready: std.sync.Channel<worker.Art>) needs { mac.Bell, http.Client, std.sys.Fs } {
+    if demo { systol.demo.run_art(wanted, ready) } else { systol.worker.run_art(walls(home), wanted, ready) }
 }
 
 priv fn serve_speaker(demo: bool, home: str, orders: std.sync.Channel<speaker.Order>, asks: std.sync.Channel<socket.Ask>, replies: std.sync.Channel<worker.Reply>)
@@ -38,12 +38,16 @@ priv fn serve_lyrics(demo: bool, wanted: std.sync.Channel<api.Track>, replies: s
 
 priv fn folder(home: str) -> str { "$home/Library/Application Support/Systol" }
 
+/// Beside the songs that Soloist keeps.
+priv fn walls(home: str) -> str { "$home/Library/Caches/Systol/walls" }
+
 /// This file is there while the listener allows LRCLIB. The demo asks each time, and nothing leaves it.
 priv fn consent(home: str) -> str { "${folder(home)}/lyrics-from-lrclib" }
 
 /// Saves what the next start picks up, when that changed.
 priv fn remember(mut s: app.State, home: str, leaving: bool = false) needs { std.sys.Fs, std.sys.Stdio } {
     if s.demo { return }
+    if s.take_walls() is .Some(w) && (try systol.cache.write(walls(home), w)).is_err() { std.sys.Stdio.eprintln("systol: the walls in ${walls(home)} were not brought up to date") }
     let .Some(last) = s.keep(leaving) else { return }
     if (try systol.last.write(folder(home), last)).is_err() { std.sys.Stdio.eprintln("systol: the song and the volume were not saved for the next start") }
 }
@@ -149,9 +153,9 @@ pub fn main() -> u8 {
         let looks = std.sync.Channel.new<worker.Job>(0)
         let presses = std.sync.Channel.new<worker.Job>(0)
         let replies = std.sync.Channel.new<worker.Reply>(0)
-        let wanted = std.sync.Channel.new<str>(0)
+        let wanted = std.sync.Channel.new<worker.Want>(0)
         let ready = std.sync.Channel.new<worker.Art>(0)
-        let faces = std.sync.Channel.new<str>(0)
+        let faces = std.sync.Channel.new<worker.Want>(0)
         let painted = std.sync.Channel.new<worker.Art>(0)
         let home = std.os.env("HOME") ?? ""
         let orders = std.sync.Channel.new<speaker.Order>(0)
@@ -167,13 +171,13 @@ pub fn main() -> u8 {
             let sound = fork { serve_speaker(o.demo, home, orders, asks, replies) }
             let hearing = fork { systol.socket.run(asks, answers, replies) }
             // They mostly wait for the network, and a wall shows some thirty covers at once.
-            let art_one = fork { serve_art(o.demo, wanted, ready) }
-            let art_two = fork { serve_art(o.demo, wanted, ready) }
-            let art_three = fork { serve_art(o.demo, wanted, ready) }
-            let art_four = fork { serve_art(o.demo, wanted, ready) }
-            let art_five = fork { serve_art(o.demo, wanted, ready) }
-            let art_six = fork { serve_art(o.demo, wanted, ready) }
-            let face = fork { serve_art(o.demo, faces, painted) }
+            let art_one = fork { serve_art(o.demo, home, wanted, ready) }
+            let art_two = fork { serve_art(o.demo, home, wanted, ready) }
+            let art_three = fork { serve_art(o.demo, home, wanted, ready) }
+            let art_four = fork { serve_art(o.demo, home, wanted, ready) }
+            let art_five = fork { serve_art(o.demo, home, wanted, ready) }
+            let art_six = fork { serve_art(o.demo, home, wanted, ready) }
+            let face = fork { serve_art(o.demo, home, faces, painted) }
             let words = fork { serve_lyrics(o.demo, unsung, replies) }
             let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
             if mac.MacSys.add_fonts() < look.FONTS.len().to_i32() { std.sys.Stdio.eprintln("systol: macOS refused one of the app's fonts") }
@@ -182,7 +186,7 @@ pub fn main() -> u8 {
             let saved = if o.demo { keychain.SignIn {} } else { recall() }
             let s = app.State.start(o.demo, saved.client_id, saved.refresh)
             s.lyrics_on = !o.demo && (std.sys.Fs.exists(consent(home)) catch { std.sys.IoError { .. } => false })
-            if !o.demo { s.recall(systol.last.read(folder(home))) }
+            if !o.demo { s.recall(systol.last.read(folder(home))); s.rehang(systol.cache.read(walls(home))) }
             s.dark = mac.MacSys.is_dark() != 0
             s.calm = mac.MacSys.is_calm() != 0
             s.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { std.sys.IoError { .. } => 0 }
@@ -208,7 +212,7 @@ pub fn main() -> u8 {
                     s.look(seen)
                     if systol.view.first_song(s) != first { r.invalidate(ui.app.MAIN) }
                 }
-                for url in s.take_covers() { let _ = wanted.send(url.clone()) }
+                for url in s.take_covers() { let _ = wanted.send(worker.Want { url: url.clone(), kept: s.walls.shows(url) }) }
                 let dropped = s.drop_covers(app.COVERS_WEIGH)
                 for id in dropped { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(id) } }
                 // What was last described, also out of sight, names them still, and the next cover may take their place.
@@ -240,7 +244,7 @@ pub fn main() -> u8 {
                 if at is .Some((x, y)) { mac.MacSys.bars(how, x, y, look.look(s.dark).red_ink) } else { mac.MacSys.bars(0, 0.0, 0.0, 0) }
                 while painted.try_recv() is .Ok(art) { if art.url == s.told.art && art.image is .Some(im) { mac.MacSys.paint(im.pixels, im.w, im.h); s.faced = art.url.clone() } }
                 if s.shown() is .Some(t) { mac.MacSys.shows(std.bytes.of_str(t.title), std.bytes.of_str(t.artists), t.duration_ms, t.at_ms, if t.playing { 1 } else { 0 }, if t.face { 1 } else { 0 }) }
-                for url in std.mem.take(mut s.faces) { let _ = faces.send(url.clone()) }
+                for url in std.mem.take(mut s.faces) { let _ = faces.send(worker.Want { url: url.clone() }) }
                 if s.can_load_ahead() && nears_end(s, mut r) { s.load_ahead(); r.invalidate(ui.app.MAIN) }
                 if !r.is_open(ui.app.MAIN) { code = 2; break }
                 if o.shot is .Some(path) && systol.session.now_ms() > opened_ms + 3000 {
