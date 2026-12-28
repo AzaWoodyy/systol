@@ -42,7 +42,8 @@ pub enum Job {
     Queue
     Devices
     Open { visit: u64, source: Source, offset: u64 }
-    Do { command: Command }
+    /// `here` when this Mac's own player takes the command. If it refuses, Spotify does.
+    Do { command: Command, here: bool = false }
     /// The device that plays from now on when Spotify says that none is active.
     Fallback { device: str }
     IsLiked { uri: str }
@@ -89,6 +90,8 @@ pub enum Reply {
     Failed { fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, unasked: bool = false }
     /// Sent by [[systol.speaker.run]], so no `.Finished` follows it.
     Speaker { news: systol.speaker.News }
+    /// Sent by [[systol.socket.run]], also without `.Finished`. `.None` when Soloist can no longer be heard.
+    Heard { now: Option<systol.socket.Now> }
     /// A sign-out could not delete the player's key and account. Comes from there too, before or after `.SignedOut`.
     PlayerKept
     /// Sent by [[systol.lyrics.run]], so no `.Finished` follows it either.
@@ -231,7 +234,7 @@ priv fn obey(session: std.sync.Mutex<systol.session.Session>, replies: std.sync.
     }
 }
 
-priv fn answer(session: std.sync.Mutex<systol.session.Session>, job: Job, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
+priv fn answer(session: std.sync.Mutex<systol.session.Session>, asks: std.sync.Channel<systol.socket.Ask>, answers: std.sync.Channel<systol.socket.Answer>, job: Job, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) -> Reply
     needs { systol.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock } fails { systol.session.Fault }
 {
     match job {
@@ -260,7 +263,14 @@ priv fn answer(session: std.sync.Mutex<systol.session.Session>, job: Job, jobs: 
             .Devices { all: systol.api.devices(text) catch { _ => fail garbled() } }
         }
         .Open { visit, source, offset } => open(session, replies, visit, source, offset)?
-        .Do { command } => {
+        .Do { command, here } => {
+            if here {
+                match systol.socket.send(asks, answers, command) {
+                    .Done => return .Done
+                    .Silent => fail .Refused { why: "the player on this Mac did not answer" }
+                    .Unsent => {}
+                }
+            }
             let (method, path, body) = command.request()
             let fallback = session.with { mut s => s.fallback.clone() }
             obey(session, replies, method, path, body, fallback) catch {
@@ -296,7 +306,7 @@ priv fn post(session: std.sync.Mutex<systol.session.Session>, ends: u64, lane: L
 }
 
 /// Serves the jobs of one lane one at a time, in order, until the channel closes.
-pub fn run(session: std.sync.Mutex<systol.session.Session>, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
+pub fn run(session: std.sync.Mutex<systol.session.Session>, asks: std.sync.Channel<systol.socket.Ask>, answers: std.sync.Channel<systol.socket.Answer>, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
     needs { systol.mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
 {
     // A page of fifty songs is mostly the same words again.
@@ -304,13 +314,13 @@ pub fn run(session: std.sync.Mutex<systol.session.Session>, jobs: std.sync.Chann
         loop {
             let job = jobs.recv() catch { std.sync.ChannelClosed => break }
             let ends = session.with { mut s => s.ends }
-            let reply = answer(session, job, jobs, replies) catch {
+            let reply = answer(session, asks, answers, job, jobs, replies) catch {
                 fault => Reply.Failed {
                     fault
                     visit: if job is .Open { visit, .. } { .Some(visit) } else { .None }
                     unliked: if job is .Like { uri, on } { .Some((uri.clone(), !on)) } else { .None }
                     poll: job is .Player { .. }
-                    unasked: job is .Do { command: .MoveTo { unasked: true, .. } }
+                    unasked: job is .Do { command: .MoveTo { unasked: true, .. }, .. }
                 }
             }
             let back = job is .Restore { .. } && reply is .SignedIn

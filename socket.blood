@@ -1,0 +1,338 @@
+/// Soloist's own line to this Mac: a WebSocket on 127.0.0.1. It tells at once what changes, takes commands, and
+/// none of it counts as a request to Spotify. It has no password, so any program on this Mac could use it too.
+namespace systol.socket
+
+/// What Soloist said last, all its messages put together.
+@derive(Eq, Show)
+pub struct Now {
+    pub signed_in: bool = false
+    /// Soloist started what plays itself. See [[systol.app.State.trust]].
+    pub active: bool = false
+    /// Without its device: Soloist does not tell its own id.
+    pub player: systol.api.Player = systol.api.Player {}
+    /// When `player.progress_ms` was true.
+    pub at_ms: u64 = 0
+    pub volume: u64 = 0
+    pub queue: Vec<systol.api.Track> = []
+}
+
+/// What became of a command.
+@derive(Copy, Eq, Show)
+pub enum Sent {
+    Done
+    /// Soloist did nothing, so the Web API may still be asked.
+    Unsent
+    /// Soloist got it and did not answer. A second try could skip two songs.
+    Silent
+}
+
+/// `number` tells the answer to one command from a late one to the command before.
+pub enum Ask { Open { port: u16 }, Do { number: u64, command: systol.worker.Command } }
+@derive(Copy)
+pub struct Answer { number: u64, sent: Sent }
+
+/// Hands `command`, which has [[words]], to the thread that holds the line, and waits until Soloist took it. For one
+/// thread at a time.
+pub fn send(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, command: systol.worker.Command) -> Sent needs { std.sys.Clock } {
+    let number = std.sys.Clock.now()
+    if asks.send(.Do { number, command: command.clone() }).is_err() { return .Unsent }
+    loop {
+        // A little more than Soloist gets, so that its thread is the one to give up.
+        match answers.recv_timeout((PATIENCE_MS + 1_000) * 1_000_000) {
+            .Ok(a) => if a.number == number { return a.sent }
+            .Err(_) => return .Silent
+        }
+    }
+}
+
+priv const PATIENCE_MS: u64 = 3_000
+/// Soloist names this many of the next songs by itself, and more when asked.
+priv const TOLD: u64 = 10
+priv const NEXT: u64 = 20
+/// How often to look for a line that broke or is not open yet, and how many times in a row.
+priv const AGAIN_NS: u64 = 1_000_000_000
+priv const TRIES: u64 = 3
+
+@derive(std.Json) priv struct WireName { name: Option<str> }
+@derive(std.Json) priv struct WireOwn { identity: Option<WireName> }
+@derive(std.Json) priv struct WireEntity { decorations: Option<WireOwn> }
+@derive(std.Json) priv struct WireOther { entity: Option<WireEntity> }
+@derive(std.Json) priv struct WireCover { url: str, size: Option<str> }
+@derive(std.Json) priv struct WireLooks { cover: Option<Vec<WireCover>> }
+@derive(Copy, std.Json) priv struct WireLength { duration_ms: Option<u64> }
+
+@derive(std.Json)
+priv struct WireSong {
+    identity: Option<WireName>
+    visual_identity: Option<WireLooks>
+    /// The album of a track, or the show of an episode.
+    parent: Option<WireOther>
+    creators: Option<Vec<WireOther>>
+    playback: Option<WireLength>
+}
+
+@derive(std.Json) priv struct WireItem { uri: Option<str>, decorations: Option<WireSong> }
+@derive(std.Json) priv struct WireEntry { item: Option<WireItem> }
+@derive(std.Json) priv struct WireContext { uri: Option<str> }
+@derive(Copy, std.Json) priv struct WirePlace { position_ms: Option<u64>, timestamp_ms: Option<u64> }
+@derive(std.Json) priv struct WireOptions { shuffle: Option<bool>, repeat: Option<str> }
+
+/// Any message. Each kind fills in its own part.
+@derive(std.Json)
+priv struct WireWord {
+    @std.Json(rename: "type")
+    kind: str
+    logged_in: Option<bool>
+    is_active: Option<bool>
+    status: Option<str>
+    item: Option<WireItem>
+    context: Option<WireContext>
+    position: Option<WirePlace>
+    volume: Option<u64>
+    options: Option<WireOptions>
+    upcoming: Option<Vec<WireEntry>>
+}
+
+priv fn name_of(o: WireOther) -> str {
+    if o.entity is .Some(e) && e.decorations is .Some(d) && d.identity is .Some(i) { i.name.clone() ?? "" } else { "" }
+}
+
+priv fn cover(d: WireSong, size: str) -> str {
+    if d.visual_identity is .Some(l) && l.cover is .Some(all) { for c in all { if c.size is .Some(name) && name == size { return c.url.clone() } } }
+    ""
+}
+
+/// Its title is empty while Soloist does not know it yet, which is so right after a list starts.
+priv fn track_of(w: WireItem) -> Option<systol.api.Track> {
+    let .Some(uri) = w.uri.clone() else { return .None }
+    let .Some(d) = w.decorations else { return .None }
+    let t = systol.api.Track {
+        uri, title: "", album: if d.parent is .Some(p) { name_of(p) } else { "" }
+        art_small: cover(d, "small"), art_large: cover(d, "default"), art_big: cover(d, "large")
+    }
+    if d.identity is .Some(i) && i.name is .Some(name) { t.title = name.clone() }
+    if d.playback is .Some(p) { t.duration_ms = p.duration_ms ?? 0 }
+    // An episode goes by its show, as it does in what the Web API sends.
+    if t.uri.starts_with("spotify:episode:") { t.artists = std.mem.take(mut t.album); return .Some(t) }
+    let makers: Vec<str> = []
+    if d.creators is .Some(all) { for c in all { makers.push(name_of(c)) } }
+    if makers.len() > 0 { t.lead = makers[0].len() }
+    t.artists = std.text.join(makers, ", ")
+    .Some(t)
+}
+
+/// Adds one message to what is known. True when it names only the first of the next songs: then the ones known stay,
+/// and the rest has to be asked for. `whole` says that it was.
+priv fn learn(mut n: Now, w: WireWord, whole: bool = false) -> bool {
+    if w.logged_in is .Some(on) { n.signed_in = on }
+    if w.is_active is .Some(on) { n.active = on }
+    if w.volume is .Some(v) { n.volume = v }
+    if w.position is .Some(p) { n.player.progress_ms = p.position_ms ?? 0; n.at_ms = p.timestamp_ms ?? 0 }
+    if w.options is .Some(o) {
+        n.player.shuffle = o.shuffle ?? false
+        n.player.repeat = match o.repeat.clone() ?? "off" { "context" => .All, "track" => .One, _ => .Off }
+    }
+    if w.kind == "playback_state" {
+        let status = w.status.clone() ?? ""
+        n.player.playing = status == "playing" || status == "buffering"
+        n.player.track = if w.item is .Some(i) { track_of(i) } else { .None }
+        n.player.context = if w.context is .Some(c) { c.uri.clone() ?? "" } else { "" }
+    }
+    if w.kind != "queue_changed" { return false }
+    let next: Vec<systol.api.Track> = []
+    for e in w.upcoming ?? [] { if e.item is .Some(i) && track_of(i) is .Some(t) { next.push(t) } }
+    if next.len() >= TOLD && !whole { return true }
+    n.queue = next
+    false
+}
+
+priv fn word(name: str, more: str = "") -> str { "{\"type\":\"command\",\"command\":\"$name\"$more}" }
+
+priv fn turn(name: str, on: bool) -> str { word(name, ",\"enabled\":$on") }
+
+/// `c` as Soloist takes it, in one message or two. Empty when only the Web API can do it: Soloist cannot start a
+/// list at one of its songs, queues no episodes, and drops its song when told to take over from itself.
+pub fn words(c: systol.worker.Command) -> Vec<str> {
+    match c {
+        .Resume => [word("play")]
+        .Pause => [word("pause")]
+        .Next => [word("skip_next")]
+        .Previous => [word("skip_prev")]
+        .Seek { ms } => [word("seek", ",\"position_ms\":$ms")]
+        .Volume { percent } => [word("set_volume", ",\"volume\":$percent")]
+        .Shuffle { on } => [turn("set_shuffle", on)]
+        // Off comes first, so that it never repeats both.
+        .Repeat { mode } => if mode is .One { [turn("set_repeat_context", false), turn("set_repeat_track", true)] } else { [turn("set_repeat_track", false), turn("set_repeat_context", mode is .All)] }
+        .Enqueue { uri } => if uri.starts_with("spotify:track:") { [word("add_to_queue", ",\"uri\":${std.json.encode(uri)}")] } else { [] }
+        .PlayIn { .. } | .PlayTracks { .. } | .MoveTo { .. } => []
+    }
+}
+
+priv fn mask() -> [u8; 4] needs { std.sys.Random } fails { std.os.Errno } {
+    let raw = std.sys.Random.bytes(4)?
+    [raw[0], raw[1], raw[2], raw[3]]
+}
+
+/// The one connection to Soloist.
+priv linear struct Wire { fd: std.os.Fd, client: http.WsClient }
+
+priv fn Wire.open(port: u16) -> Option<Wire> needs { std.sys.Net, std.sys.Random } {
+    let raw = std.sys.Random.bytes(16) catch { std.os.Errno { .. } => return .None }
+    let nonce = [0u8; 16]
+    for i in 0..16 { nonce[i] = raw[i] }
+    let made = try http.WsClient.connect("127.0.0.1:$port", "/", nonce, [], .None, http.WsClientConfig {})
+    let .Ok(client) = move made else { return .None }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) catch { std.sys.IoError { .. } => return .None }
+    .Some(Wire { fd, client })
+}
+
+/// Writes what waits to go out. False when the line is gone.
+priv fn Wire.flush(mut w: Wire) -> bool needs { std.sys.Net } {
+    while w.client.has_tx() {
+        let n = w.client.tx_view().len()
+        if (try std.sys.Net.send(w.fd, w.client.tx_view())).is_err() { return false }
+        w.client.consume_tx(n)
+    }
+    true
+}
+
+priv fn Wire.say(mut w: Wire, text: str) -> bool needs { std.sys.Net, std.sys.Random } {
+    let key = mask() catch { std.os.Errno { .. } => return false }
+    (try w.client.send_text(text, key)).is_ok() && w.flush()
+}
+
+/// Reads what came. `.None` once the line has ended.
+priv fn Wire.read(mut w: Wire) -> Option<Vec<str>> needs { std.sys.Net, std.sys.Random } {
+    let got = std.bytes.Bytes.new()
+    let events: Vec<http.WsEvent> = []
+    if (std.sys.Net.recv_upto(w.fd, mut got, 65_536) catch { std.sys.IoError { .. } => 0 }) == 0 { return .None }
+    if (try w.client.receive(got.view_of(), mut events)).is_err() { return .None }
+    while w.client.has_pending_reply() {
+        let key = mask() catch { std.os.Errno { .. } => return .None }
+        let _ = w.client.encode_next_reply(key)
+    }
+    if !w.flush() { return .None }
+    let out: Vec<str> = []
+    for e in move events {
+        match move e {
+            .Message(.Text(text)) => out.push(text)
+            .Closed(_) => return .None
+            _ => {}
+        }
+    }
+    .Some(out)
+}
+
+priv fn tell(replies: std.sync.Channel<systol.worker.Reply>, move now: Option<Now>) needs { systol.mac.Bell } {
+    let _ = replies.send(.Heard { now })
+    systol.mac.Bell.ring()
+}
+
+/// A command on its way: the messages Soloist has not taken yet, the first of which is sent, and how long to wait.
+priv struct Errand { number: u64, left: Vec<str>, until: u64 }
+
+priv fn moment(ms: u64) -> u64 { std.sync.wait_clock_ns() + ms * 1_000_000 }
+
+/// Passes on what Soloist says and hands it commands, until the line ends or another port is named, which comes back.
+priv fn talk(mut wire: Wire, mut slot: std.sync.IoSlot, asks: std.sync.ChanSource<Ask>, answers: std.sync.Channel<Answer>, replies: std.sync.Channel<systol.worker.Reply>) -> Option<u16>
+    needs { systol.mac.Bell, std.sys.Net, std.sys.Poll, std.sys.Random }
+{
+    let socket = slot.io(wire.fd.borrow(), std.sys.Interest.of(.Readable)) catch { std.sys.IoError { .. } => return .None }
+    let errand: Option<Errand> = .None
+    let now = Now {}
+    let told = Now {}
+    let asked = false
+    let ask = word("get_queue", ",\"limit\":$NEXT")
+    let opens = moment(PATIENCE_MS)
+    let next: Option<u16> = .None
+    let live = wire.flush()
+    while live && next.is_none() {
+        let open = wire.client.phase() is .Open
+        let until: Option<u64> = if errand is .Some(e) { .Some(e.until) } else if open { .None } else { .Some(opens) }
+        // One command at a time: Soloist's answers have no number.
+        let sources: Vec<std.sync.WaitSource> = [socket]
+        if errand.is_none() && open { sources.push(asks.source()) }
+        let ready = std.sync.wait_any(mut slot, sources, until) catch { std.sys.IoError { .. } | std.tasks.Cancelled => break }
+        if ready == .Some(0) {
+            let .Some(texts) = wire.read() else { break }
+            for text in texts {
+                let w = std.json.decode<WireWord>(text) catch { std.json.Bad { .. } => continue }
+                // Its first words leave out the songs that come next, and before the sign-in it answers nothing.
+                if learn(mut now, w, asked) || now.signed_in && !told.signed_in { asked = true; live = wire.say(ask) } else if w.kind == "queue_changed" { asked = false }
+                // Soloist says some things twice.
+                if now != told { told = now.clone(); tell(replies, .Some(now.clone())) }
+                if !(w.kind == "command_result" || w.kind == "error") { continue }
+                let .Some(e) = errand.take() else { continue }
+                if w.kind == "error" { let _ = answers.send(Answer { number: e.number, sent: .Unsent }); continue }
+                let left = e.left[1..e.left.len()].to_vec()
+                if left.is_empty() { let _ = answers.send(Answer { number: e.number, sent: .Done }); continue }
+                live = wire.say(left[0])
+                errand = .Some(Errand { number: e.number, left, until: moment(PATIENCE_MS) })
+            }
+        } else if ready.is_some() {
+            match slot.chan_recv(asks) {
+                .Ok(.Open { port }) => next = .Some(port)
+                .Ok(.Do { number, command }) => {
+                    let left = words(command)
+                    if !left.is_empty() && wire.say(left[0]) { errand = .Some(Errand { number, left, until: moment(PATIENCE_MS) }) } else { let _ = answers.send(Answer { number, sent: .Unsent }) }
+                }
+                .Err(.Empty) => {}
+                .Err(.Closed) => break
+            }
+        } else if errand.take() is .Some(e) { let _ = answers.send(Answer { number: e.number, sent: .Silent }) } else { break }
+    }
+    if errand is .Some(e) { let _ = answers.send(Answer { number: e.number, sent: .Silent }) }
+    next
+}
+
+/// Talks at `port` until that ends. Gives back the next port when it is known already.
+priv fn follow(port: u16, asks: std.sync.Receiver<Ask>, answers: std.sync.Channel<Answer>, replies: std.sync.Channel<systol.worker.Reply>) -> Option<u16> needs { systol.mac.Bell, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let opened = Wire.open(port)
+    let .Some(wire) = move opened else { return .None }
+    let slot = std.sync.IoSlot.new()
+    let source = slot.chan(asks)
+    let next = talk(mut wire, mut slot, source, answers, replies)
+    let left = slot.remove_chan(move source)
+    // The next port, or a command that came too late, may be on its way already.
+    if left is .Some(ask) { if refuse(answers, ask) is .Some(other) { next = .Some(other) } }
+    let _ = (try slot.close()).is_ok()
+    let Wire { fd, client: _ } = move wire
+    std.sys.Net.close_quiet(move fd)
+    tell(replies, .None)
+    next
+}
+
+/// Answers a command that nobody can take, or gives back the port.
+priv fn refuse(answers: std.sync.Channel<Answer>, ask: Ask) -> Option<u16> {
+    match ask {
+        .Open { port } => .Some(port)
+        .Do { number, .. } => { let _ = answers.send(Answer { number, sent: .Unsent }); .None }
+    }
+}
+
+/// Waits up to `ns` for a port.
+priv fn port_within(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, ns: u64) -> Option<u16> {
+    let until = std.sync.wait_clock_ns() + ns
+    loop {
+        let ask = asks.recv_timeout(until.saturating_sub(std.sync.wait_clock_ns()))
+        let .Ok(a) = ask else { return .None }
+        if refuse(answers, a) is .Some(port) { return .Some(port) }
+    }
+}
+
+/// Holds the line to each Soloist it hears of, until `asks` closes.
+pub fn run(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, replies: std.sync.Channel<systol.worker.Reply>) needs { systol.mac.Bell, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    // One for all lines: the channel closes when its last receiver goes.
+    std.sync.Channel.with_receiver(asks) { rx =>
+        let next: Option<u16> = .None
+        while !asks.is_closed() {
+            let port = next.take() ?? port_within(asks, answers, 3_600 * AGAIN_NS) ?? continue
+            // A Soloist that ended is followed by one at a new port. One that lives may only have dropped the line.
+            for _ in 0..TRIES {
+                next = follow(port, rx, answers, replies)
+                if next.is_none() { next = port_within(asks, answers, AGAIN_NS) }
+                if next.is_some() || asks.is_closed() { break }
+            }
+        }
+    }
+}

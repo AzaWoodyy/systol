@@ -1,0 +1,182 @@
+namespace systol.socket
+
+/// As Soloist sent it, without the parts nobody reads.
+const PLAYS: str = r#"{"type":"playback_state","status":"playing","item":{"uri":"spotify:track:1h2x","entity_type":"track","decorations":{"identity":{"name":"Superstition - Single Version"},"visual_identity":{"cover":[{"url":"https://i/64","size":"small"},{"url":"https://i/300","size":"default"},{"url":"https://i/640","size":"large"},{"url":"https://i/640","size":"xlarge"}]},"parent":{"entity":{"uri":"spotify:album:4E1i","decorations":{"identity":{"name":"The Definitive Collection"}}}},"creators":[{"entity":{"decorations":{"identity":{"name":"Stevie Wonder"}}}},{"entity":{"decorations":{"identity":{"name":"Someone"}}}}],"playback":{"duration_ms":245493,"content_ratings":[]}}},"audio_quality":{"tier":"high","source_bit_depth":null},"context":{"uri":"spotify:playlist:p","entity_type":"unknown","decorations":{}},"position":{"position_ms":1,"timestamp_ms":1798455774035,"speed":1},"volume":40,"is_active":true,"options":{"shuffle":true,"repeat":"context","playback_speed":1,"modes":{"context_enhancement":"NONE"}},"available_actions":{"pause":{}}}"#
+
+fn entry(name: str) -> str { "{\"uid\":\"x\",\"source\":\"context\",\"item\":{\"uri\":\"spotify:track:$name\",\"decorations\":{\"identity\":{\"name\":\"$name\"}}}}" }
+
+fn comes(n: u64) -> str {
+    let all: Vec<str> = []
+    for i in 0..n { all.push(entry("t$i")) }
+    "{\"type\":\"queue_changed\",\"previous\":[],\"upcoming\":[${std.text.join(all, ",")}]}"
+}
+
+fn take(mut n: Now, message: str, whole: bool = false) -> bool { learn(mut n, std.json.decode<WireWord>(message) ?? return false, whole) }
+
+test "what Soloist says adds up to one picture" {
+    let n = Now {}
+    take(mut n, r#"{"type":"auth_state","logged_in":true,"is_active":false,"device_name":"Systol"}"#)
+    assert n == Now { signed_in: true }
+    take(mut n, PLAYS)
+    let song = systol.api.Track {
+        uri: "spotify:track:1h2x", title: "Superstition - Single Version", artists: "Stevie Wonder, Someone", lead: 13, album: "The Definitive Collection"
+        art_small: "https://i/64", art_large: "https://i/300", art_big: "https://i/640", duration_ms: 245_493
+    }
+    let p = systol.api.Player { track: .Some(song), playing: true, progress_ms: 1, shuffle: true, repeat: .All, context: "spotify:playlist:p" }
+    assert n == Now { signed_in: true, active: true, player: p, at_ms: 1_798_455_774_035, volume: 40 }
+    take(mut n, r#"{"type":"volume_changed","volume":37}"#)
+    take(mut n, r#"{"type":"options_changed","options":{"shuffle":false,"repeat":"track","playback_speed":1,"modes":{}}}"#)
+    take(mut n, r#"{"type":"position_sync","position":{"position_ms":2649,"timestamp_ms":5,"speed":0}}"#)
+    assert n.volume == 37 && !n.player.shuffle && n.player.repeat == .One && n.player.progress_ms == 2649 && n.at_ms == 5 && n.player.playing
+    take(mut n, r#"{"type":"device_changed","is_active":false,"device_name":"Systol"}"#)
+    assert !n.active
+    // A song that loads counts as playing, or the button would flicker between two songs.
+    take(mut n, r#"{"type":"playback_state","status":"buffering","item":null}"#)
+    assert n.player.playing && n.player.track.is_none()
+    let before = n.clone()
+    for odd in ["", "[]", "{}", r#"{"type":"news","volume":"loud"}"#, r#"{"type":"command_result","command":"pause"}"#] { assert !take(mut n, odd) }
+    assert n == before
+}
+
+test "an episode goes by its show" {
+    let n = Now {}
+    take(mut n, r#"{"type":"playback_state","status":"paused","item":{"uri":"spotify:episode:e","decorations":{"identity":{"name":"One"},"parent":{"entity":{"decorations":{"identity":{"name":"The show"}}}},"playback":{"duration_ms":9}}}}"#)
+    assert n.player.track == .Some(systol.api.Track { uri: "spotify:episode:e", title: "One", artists: "The show", duration_ms: 9 })
+}
+
+test "a list of next songs that was cut short is asked for, once" {
+    let n = Now {}
+    assert !take(mut n, comes(3)) && n.queue.len() == 3
+    // The songs known stay until the whole list is there.
+    assert take(mut n, comes(10)) && n.queue.len() == 3
+    assert !take(mut n, comes(20), true) && n.queue.len() == 20
+    assert !take(mut n, comes(10), true) && n.queue.len() == 10
+}
+
+test "Soloist hears what it has a word for, and the Web API the rest" {
+    assert words(.Seek { ms: 90_000 }) == [r#"{"type":"command","command":"seek","position_ms":90000}"#]
+    assert words(.Enqueue { uri: "spotify:track:a\"" }) == [r#"{"type":"command","command":"add_to_queue","uri":"spotify:track:a\""}"#]
+    assert words(.Repeat { mode: .One })[1] == r#"{"type":"command","command":"set_repeat_track","enabled":true}"#
+    assert words(.Repeat { mode: .All })[0] == r#"{"type":"command","command":"set_repeat_track","enabled":false}"#
+    assert words(.Repeat { mode: .Off })[1] == r#"{"type":"command","command":"set_repeat_context","enabled":false}"#
+    for c in [systol.worker.Command.Enqueue { uri: "spotify:episode:e" }, .PlayIn { context: "spotify:album:x", track: "spotify:track:a" }, .PlayTracks { uris: ["spotify:track:a"] }] { assert words(c).is_empty() }
+}
+
+/// Stands in for Soloist on one connection: says `first`, answers each command with the next of `backs`, where an
+/// empty one is silence, and hangs up after the last. Gives back what it was told.
+fn stand_in(listener: std.os.Fd, first: Vec<str>, backs: Vec<str>) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let heard: Vec<str> = []
+    let _: Option<()> = try {
+        let until = http.read_deadline(std.sys.Clock.now(), 5_000)
+        let sock = http.Socket.from_fd(std.sys.Net.accept(listener)?)?
+        defer sock.close_before(until)
+        let key = ""
+        loop {
+            let .Some(line) = sock.read_line_str(4096, until)? else { break }
+            if line.is_empty() { break }
+            if line.starts_with("Sec-WebSocket-Key: ") { key = line[19..line.len()].clone() }
+        }
+        let out = std.bytes.Bytes.new()
+        out.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${http.websocket_accept_key(key)}\r\n\r\n")
+        for text in first { http.ws_encode_frame_into(mut out, true, http.WS_OPCODE_TEXT, std.bytes.of_str(text), .None) }
+        sock.write_all(out.view_of(), until)?
+        let got = std.bytes.Bytes.new()
+        while heard.len() < backs.len() {
+            if sock.read(mut got, 4096, until)? == 0 { break }
+            while http.ws_decode_frame(got.view_of(), 65_536) is .Frame { frame, consumed } {
+                got.consume(consumed)
+                if frame.opcode != http.WS_OPCODE_TEXT { continue }
+                let back = backs[heard.len()]
+                heard.push(frame.payload.to_str()?)
+                if back.is_empty() { continue }
+                let reply = std.bytes.Bytes.new()
+                http.ws_encode_frame_into(mut reply, true, http.WS_OPCODE_TEXT, std.bytes.of_str(back), .None)
+                sock.write_all(reply.view_of(), until)?
+            }
+        }
+    }
+    heard
+}
+
+const TAKEN: str = r#"{"type":"command_result","command":"x"}"#
+
+test "a command counts once Soloist took it, and one it refused is left to Spotify" {
+    provide { systol.mac.Bell, std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let asks = std.sync.Channel.new<Ask>(0)
+        let answers = std.sync.Channel.new<Answer>(0)
+        let replies = std.sync.Channel.new<systol.worker.Reply>(0)
+        let told: Vec<str> = scope {
+            let holding = fork { run(asks, answers, replies) }
+            // Nobody is there yet.
+            assert send(asks, answers, .Pause) == .Unsent
+            let soloist = fork { stand_in(listener, [PLAYS], [TAKEN, TAKEN, TAKEN, r#"{"type":"error","message":"unknown command: skip_next"}"#, ""]) }
+            let _ = asks.send(.Open { port })
+            assert send(asks, answers, .Next) == .Done
+            assert send(asks, answers, .Repeat { mode: .One }) == .Done
+            assert send(asks, answers, .Next) == .Unsent
+            // It hangs up, and may have skipped before that.
+            assert send(asks, answers, .Next) == .Silent
+            std.sync.Channel.close(asks)
+            holding.join_ok()
+            soloist.join_ok()
+        }
+        assert told.len() == 5 && told[1].contains("set_repeat_context") && told[2].contains("set_repeat_track")
+        assert send(asks, answers, .Pause) == .Unsent
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+        std.sync.Channel.release(move replies)
+    }
+}
+
+test "the window hears each change once, and when the line is gone" {
+    provide { systol.mac.Bell, std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let asks = std.sync.Channel.new<Ask>(0)
+        let answers = std.sync.Channel.new<Answer>(0)
+        let replies = std.sync.Channel.new<systol.worker.Reply>(0)
+        let told: Vec<str> = scope {
+            let soloist = fork { stand_in(listener, [PLAYS, PLAYS, r#"{"type":"auth_state","logged_in":true,"is_active":true}"#], [comes(12)]) }
+            let _ = asks.send(.Open { port })
+            let holding = fork { run(asks, answers, replies) }
+            for want in [0u64, 0, 12] { assert (if replies.recv_timeout(5_000_000_000) is .Ok(.Heard { now: .Some(n) }) { n.queue.len() } else { 99 }) == want }
+            assert replies.recv_timeout(5_000_000_000) is .Ok(.Heard { now: .None })
+            std.sync.Channel.close(asks)
+            holding.join_ok()
+            soloist.join_ok()
+        }
+        assert told == [r#"{"type":"command","command":"get_queue","limit":20}"#]
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+        std.sync.Channel.release(move replies)
+    }
+}
+
+test "a Soloist that started again is heard too" {
+    provide { systol.mac.Bell, std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let asks = std.sync.Channel.new<Ask>(0)
+        let answers = std.sync.Channel.new<Answer>(0)
+        let replies = std.sync.Channel.new<systol.worker.Reply>(0)
+        scope {
+            let holding = fork { run(asks, answers, replies) }
+            for _ in 0..3 {
+                let soloist = fork { stand_in(listener, [PLAYS], [TAKEN]) }
+                assert asks.send(.Open { port }).is_ok()
+                assert send(asks, answers, .Next) == .Done
+                soloist.join_ok()
+            }
+            std.sync.Channel.close(asks)
+            holding.join_ok()
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+        std.sync.Channel.release(move replies)
+    }
+}

@@ -16,20 +16,20 @@ priv fn options(args: Vec<str>) -> Options {
     o
 }
 
-priv fn serve(demo: bool, session: std.sync.Mutex<session.Session>, jobs: std.sync.Channel<worker.Job>, replies: std.sync.Channel<worker.Reply>)
+priv fn serve(demo: bool, session: std.sync.Mutex<session.Session>, asks: std.sync.Channel<socket.Ask>, answers: std.sync.Channel<socket.Answer>, jobs: std.sync.Channel<worker.Job>, replies: std.sync.Channel<worker.Reply>)
     needs { mac.Bell, http.Client, std.sys.Net, std.sys.Random, std.sys.Clock }
 {
-    if demo { systol.demo.run(jobs, replies) } else { systol.worker.run(session, jobs, replies) }
+    if demo { systol.demo.run(jobs, replies) } else { systol.worker.run(session, asks, answers, jobs, replies) }
 }
 
 priv fn serve_art(demo: bool, wanted: std.sync.Channel<str>, ready: std.sync.Channel<worker.Art>) needs { mac.Bell, http.Client } {
     if demo { systol.demo.run_art(wanted, ready) } else { systol.worker.run_art(wanted, ready) }
 }
 
-priv fn serve_speaker(demo: bool, home: str, orders: std.sync.Channel<speaker.Order>, replies: std.sync.Channel<worker.Reply>)
+priv fn serve_speaker(demo: bool, home: str, orders: std.sync.Channel<speaker.Order>, asks: std.sync.Channel<socket.Ask>, replies: std.sync.Channel<worker.Reply>)
     needs { mac.Bell, std.sys.Process, std.sys.Fs }
 {
-    if !demo && !home.is_empty() { systol.speaker.run(home, orders, replies) }
+    if !demo && !home.is_empty() { systol.speaker.run(home, orders, asks, replies) }
 }
 
 priv fn serve_lyrics(demo: bool, wanted: std.sync.Channel<api.Track>, replies: std.sync.Channel<worker.Reply>) needs { mac.Bell, http.Client } {
@@ -155,14 +155,17 @@ pub fn main() -> u8 {
         let painted = std.sync.Channel.new<worker.Art>(0)
         let home = std.os.env("HOME") ?? ""
         let orders = std.sync.Channel.new<speaker.Order>(0)
+        let asks = std.sync.Channel.new<socket.Ask>(0)
+        let answers = std.sync.Channel.new<socket.Answer>(0)
         let unsung = std.sync.Channel.new<api.Track>(0)
         // Before the threads, which write to it.
         let wakes = mac.MacSys.watch()
         let code: u8 = scope {
-            let serving = fork { serve(o.demo, session, jobs, replies) }
-            let looking = fork { serve(o.demo, session, looks, replies) }
-            let pressing = fork { serve(o.demo, session, presses, replies) }
-            let sound = fork { serve_speaker(o.demo, home, orders, replies) }
+            let serving = fork { serve(o.demo, session, asks, answers, jobs, replies) }
+            let looking = fork { serve(o.demo, session, asks, answers, looks, replies) }
+            let pressing = fork { serve(o.demo, session, asks, answers, presses, replies) }
+            let sound = fork { serve_speaker(o.demo, home, orders, asks, replies) }
+            let hearing = fork { systol.socket.run(asks, answers, replies) }
             // They mostly wait for the network, and a wall shows some thirty covers at once.
             let art_one = fork { serve_art(o.demo, wanted, ready) }
             let art_two = fork { serve_art(o.demo, wanted, ready) }
@@ -269,6 +272,7 @@ pub fn main() -> u8 {
                 if reply is .Ok(.Finished { lane: .Presses }) { s.open_presses -= 1 }
             }
             sound.join_ok()
+            std.sync.Channel.close(asks)
             // Nobody waits for the rest: covers, lyrics, a request that stalls. The lock is free only when no
             // token is being renewed: one that Spotify has replaced must not get lost.
             let rest = std.tasks.scope_token()
@@ -276,6 +280,7 @@ pub fn main() -> u8 {
             serving.join_ok()
             looking.join_ok()
             pressing.join_ok()
+            hearing.join_ok()
             art_one.join_ok()
             art_two.join_ok()
             art_three.join_ok()
@@ -295,6 +300,8 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move looks)
         std.sync.Channel.release(move presses)
         std.sync.Channel.release(move orders)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
         std.sync.Channel.release(move replies)
         std.sync.Channel.release(move wanted)
         std.sync.Channel.release(move ready)

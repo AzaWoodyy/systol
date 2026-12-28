@@ -139,7 +139,7 @@ fn Stage.answer(mut g: Stage, job: systol.worker.Job) -> systol.worker.Reply {
             .Playlist(c) => .Tracks { visit, offset, page: systol.api.TrackPage { tracks: songs(c.title.len(), 9) } }
             .Liked => .Tracks { visit, offset, page: systol.api.TrackPage { tracks: songs(offset, 24), next: if offset < 48 { .Some(offset + 24) } else { .None } } }
         }
-        .Do { command } => { g.obey(command); .Done }
+        .Do { command, .. } => { g.obey(command); .Done }
         .IsLiked { uri } => .Liked { uri: uri.clone(), on: g.likes.contains(uri) }
         .Like { uri, on } => {
             if on { g.likes.push(uri.clone()) } else { g.likes = g.likes.filter { x => x != uri } }
