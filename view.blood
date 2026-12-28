@@ -143,7 +143,7 @@ priv fn wall(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
 
 priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover: bool, mut v: ui.View<systol.app.Msg>) {
     let look = systol.look.look(s.dark)
-    let t = s.tracks[i]
+    let t = s.tracks[s.place_of(i)]
     let row = v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0) })
     // Lit from the row, so it stays while the pointer is on the button inside.
     let lit = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c(look.raised)), inherit_hover: true })
@@ -200,19 +200,18 @@ pub fn first_song(s: systol.app.State) -> u64 {
 priv fn rows(s: systol.app.State, width: f32, with_cover: bool, mut v: ui.View<systol.app.Msg>) {
     let now = if s.track() is .Some(t) { t.uri } else { "" }
     let pad = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: UNDER } })
-    let all = s.tracks.len()
+    let all = s.count()
     let first = first_song(s)
     let seen = (v.height() / ROW_H).to_u64() + SPARE
     // A taller window or a shorter list moves the scroll back only after this: the last screenful is there for it.
     let from = std.num.min(first.saturating_sub(SPARE), all.saturating_sub(seen))
     let to = std.num.min(first + STEP + seen, all)
-    // A new visit is a new list, so it opens at its top.
-    v.scroll("rows${s.visit}", ui.Box { w: .Fixed(width), h: .Fill, style: pad }) { mut v =>
+    v.scroll(rows_key(s), ui.Box { w: .Fixed(width), h: .Fill, style: pad }) { mut v =>
         if from > 0 { v.spacer("above", .Fill, .Fixed(from.to_f32() * ROW_H)) }
         for i in from..to { track_row(s, i, width, now, with_cover, mut v) }
         if to < all { v.spacer("below", .Fill, .Fixed((all - to).to_f32() * ROW_H)) }
         v.col("end", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
-            tail(s, s.tracks.is_empty(), s.loading, s.broken, s.next.is_some() && !s.tracks.is_empty(), mut v)
+            if s.sift.is_on() { rest(s, mut v) } else { tail(s, s.tracks.is_empty(), s.loading, s.broken, s.next.is_some() && !s.tracks.is_empty(), mut v) }
             foot(s, mut v)
         }
     }
@@ -232,9 +231,9 @@ pub fn bars_at(s: systol.app.State, w: ui.Scene<systol.app.Msg>) -> Option<(f32,
     let rows = list_id(s)
     let .Some(list) = w.rect_of(rows) else { return .None }
     let first = (std.num.max(w.scroll_of(rows), 0.0) / ROW_H).to_u64()
-    let end = std.num.min(first + (list.h / ROW_H).to_u64() + 2, s.tracks.len())
+    let end = std.num.min(first + (list.h / ROW_H).to_u64() + 2, s.count())
     for i in first..end {
-        if s.tracks[i].uri != t.uri { continue }
+        if s.tracks[s.place_of(i)].uri != t.uri { continue }
         let title = rows.index(i).child("row").child("what").child("title")
         let .Some(at) = w.rect_of(title) else { continue }
         let .Some(words) = w.rect_of(title.child("t")) else { continue }
@@ -333,9 +332,53 @@ priv fn page(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
         }
         if of is .Some(a) { line(mut v, "by", a.by, side, 13.0, systol.look.TEXT, look.muted) }
         v.spacer("above", .Fixed(side), .Fixed(10.0))
-        if !s.tracks.is_empty() { play_all(mut v, look) }
+        if s.count() > 0 { play_all(mut v, look) }
     }
-    v.row("songs${s.visit}", ui.Box { w: .Fill, h: .Fill, pad: inset(SIDE + side + 44.0, 0.0), style: rise }) { mut v => rows(s, width, !(s.source is .Album(_)), mut v) }
+    v.col("songs${s.visit}", ui.Box { w: .Fill, h: .Fill, pad: inset(SIDE + side + 44.0, 0.0), style: rise }) { mut v =>
+        if s.sifts() && !s.tracks.is_empty() { sieve(s, width, mut v) }
+        rows(s, width, !(s.source is .Album(_)), mut v)
+    }
+}
+
+/// The field that looks for songs in the open list.
+pub fn sift_id(s: systol.app.State) -> ui.Id { stage().child("songs${s.visit}").child("sift").child("find") }
+
+/// Above the songs of a list: what to look for in it, and the orders to put it in.
+priv fn sieve(s: systol.app.State, width: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let now = s.sift
+    v.row("sift", ui.Box { w: .Fixed(width), h: .Fixed(44.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let field = v.style(ui.Style {
+            font: ui.Font.sized(13.0, systol.look.TEXT), radius: 8.0, pad: ui.Insets.xy(10.0, 6.0), color: .Some(c(if now.text.is_empty() { look.muted } else { look.ink }))
+            caret_ink: .Some(c(look.ink)), bg: .Some(c(look.raised))
+        })
+        v.field("find", "Filter", now.text, ui.FieldSpec { w: .Fixed(180.0), h: .Fixed(30.0), style: field }) { move text => .Sift { text } }
+        v.spacer("far", .Fill, .Fixed(1.0))
+        // The liked songs are in the order they were added in already.
+        let liked = s.source is .Liked
+        let orders: [(str, systol.sift.Order); 5] = [(if liked { "latest" } else { "own order" }, .Own), ("added", .Added), ("title", .Title), ("artist", .Artist), ("album", .Album)]
+        for (label, order) in orders {
+            if liked && order is .Added { continue }
+            let on = now.order == order
+            let st = v.style(ui.Style {
+                font: ui.Font.sized(12.0, systol.look.TEXT), corners: .Sharp, pad: ui.Insets.xy(0.0, 4.0), focus_for: v.scope_id().child(label)
+                color: .Some(c(if on { look.red_ink } else { look.muted })), hover_color: .Some(c(look.ink)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear())
+            })
+            v.button_styled(label, if on && now.back { "$label ↓" } else { label.clone() }, st, .SortBy { order })
+        }
+    }
+}
+
+/// What stands under the songs that were looked for.
+priv fn rest(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.look(s.dark)
+    let muted = type_style(mut v, 13.0, systol.look.TEXT, look.muted)
+    let n = s.tracks.len()
+    let of = if s.total is .Some(all) && all > n { "$n of $all songs" } else { "$n songs" }
+    if s.loading { v.text("wait", "Looking through $of…", muted); return }
+    if s.count() == 0 { v.text("none", if s.next.is_some() { "Not among the first $of." } else { "None of the $of match." }, muted) }
+    else if s.next.is_some() { v.text("part", "These come from the first $of.", muted) }
+    if s.next.is_some() { pill(mut v, look, "more", if s.broken { "Try again" } else { "Look further" }, false, .More) }
 }
 
 priv fn back(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, label: str) {
@@ -353,7 +396,7 @@ priv fn play_all(mut v: ui.View<systol.app.Msg>, look: systol.look.Look) {
     })
     let words = type_style(mut v, 13.0, systol.look.BOLD, look.ground)
     v.stack("play", ui.Box { w: .Fixed(96.0), h: .Fixed(38.0) }) { mut v =>
-        v.button_box("hit", "Play", .Fill, .Fill, hit, .PlayRow { at: 0 })
+        v.button_box("hit", "Play", .Fill, .Fill, hit, .PlayRow { at: 0, only: true })
         v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
             v.decorative()
             v.system_symbol("s", "play.fill", 16.0, 12.0, 2, .Color { color: c(look.ground) })
@@ -468,15 +511,20 @@ priv fn away(mut v: ui.View<systol.app.Msg>) {
     v.button_box("away", "Close", .Fill, .Fill, clear, .Close)
 }
 
+priv fn stage() -> ui.Id { ui.key("root").child("body").child("stage") }
+
+/// A new visit is a new list, and so is one sifted anew. Each opens at its top.
+priv fn rows_key(s: systol.app.State) -> str { "rows${s.visit}.${s.sift_turn}" }
+
 /// The list that scrolls on the stage now.
 pub fn list_id(s: systol.app.State) -> ui.Id {
-    let stage = ui.key("root").child("body").child("stage")
+    let stage = stage()
     match s.source {
         .Playlists => stage.child("lists")
         .Albums => stage.child("albums")
         .Artist(_) => stage.child("artist").child(wall_key(s))
-        .Search { .. } => stage.child("results").child("rows${s.visit}")
-        _ => stage.child("songs${s.visit}").child("rows${s.visit}")
+        .Search { .. } => stage.child("results").child(rows_key(s))
+        _ => stage.child("songs${s.visit}").child(rows_key(s))
     }
 }
 
@@ -492,6 +540,7 @@ pub fn draw(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
             v.key(.Char { ch: '[' }, cmd, .Previous)
             v.key(.Char { ch: 'l' }, cmd, .Like)
             v.key(.Char { ch: 'k' }, cmd, .FocusSearch)
+            if s.sifts() { v.key(.Char { ch: 'f' }, cmd, .FocusSift) }
             v.key(.Char { ch: 'y' }, cmd, .Show { panel: .Lyrics })
             v.key(.Char { ch: 'y' }, ui.Mods { cmd: true, shift: true }, .Full)
             v.key(.Char { ch: 'u' }, cmd, .Show { panel: .Queue })
@@ -501,6 +550,7 @@ pub fn draw(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
                 v.key(.Down, cmd, .VolumeTo { percent: vol.saturating_sub(5) })
             }
             if s.open || s.full { v.key(.Escape, ui.Mods {}, if s.open { .Close } else { .Full }) }
+            else if !s.sift.text.is_empty() { v.key(.Escape, ui.Mods {}, .Sift { text: "" }) }
             if s.full { full(s, mut v) } else { v.col("body", ui.Box.fill()) { mut v =>
                 header(s, mut v)
                 v.stack("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>

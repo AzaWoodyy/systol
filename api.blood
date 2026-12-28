@@ -19,6 +19,8 @@ pub struct Track {
     /// For the lyrics that fill the screen.
     pub art_big: str = ""
     pub duration_ms: u64 = 0
+    /// When it came into the list it was read from, as Spotify writes it. Such times sort like words.
+    pub added: str = ""
 }
 
 /// A playlist, an album or an artist: something with a cover that opens into tracks or albums.
@@ -109,7 +111,7 @@ priv struct WireTrack {
 }
 
 /// Spotify sends `null` where a value is missing, whole lists included.
-@derive(std.Json) priv struct WireSaved { track: Option<WireTrack>, item: Option<WireTrack> }
+@derive(std.Json) priv struct WireSaved { track: Option<WireTrack>, item: Option<WireTrack>, added_at: Option<str> }
 @derive(std.Json) priv struct WireSavedPage { items: Option<Vec<Option<WireSaved>>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
 @derive(std.Json) priv struct WireTrackPage { items: Option<Vec<Option<WireTrack>>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
 @derive(std.Json) priv struct WireListPage { items: Option<Vec<Option<WireCollection>>>, next: Option<str>, offset: u64 = 0, total: Option<u64> }
@@ -214,7 +216,7 @@ pub fn saved_tracks(json: str) -> TrackPage fails { std.json.Bad } {
         let .Some(e) = entry else { continue }
         // Playlists name the field `item`, saved tracks name it `track`.
         let found: Option<Track> = if e.item is .Some(i) { track_of(i) } else if e.track is .Some(t) { track_of(t) } else { .None }
-        if move found is .Some(t) { tracks.push(t) }
+        if move found is .Some(t) { t.added = e.added_at.clone() ?? ""; tracks.push(t) }
     }
     TrackPage { tracks, next: next_offset(page.next, page.offset, sent.len()), total: page.total }
 }
