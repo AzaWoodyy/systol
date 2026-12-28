@@ -1,8 +1,7 @@
 """Prints the README's tables from the results and writes the chart: report.py RESULTS CHART.html
 
-A tie is a tie: one median inside the range of the other app, or medians closer than what the setting moves by
-itself. That is 5 % within one session. Between sessions the same old build moved by up to 17 % while opening and
-idle, and by 41 % while playing, hence 20 and 50 %.
+A tie is a tie: one median inside the range of the other app, or medians closer than the 5 % that one session moves
+by itself. Between sessions the same build moved by up to 41 %, so apps are only compared within one.
 """
 import base64, html, json, pathlib, re, statistics, sys
 here = pathlib.Path(__file__).resolve().parent
@@ -12,12 +11,10 @@ IDLE = [("processor, idle", "idle", "cpu%", 1, "%", 2), ("memory, idle", "idle",
 PLAY = [("processor, playing", "play", "cpu%", 1, "%", 2), ("memory, playing", "play", "mem", 1, "MB", 0), ("power, playing", "play", "mW", 1, "mW", 1)]
 # Title, the other app, and rows of (metric, our name, their name, how close is a tie), named as run.sh wrote them.
 PANELS = [
-    ("Next to Spotify's app", "Spotify", [(m, "Then", "Spotify", 1.05) for m in LAUNCH + IDLE + PLAY],
-     "Both with their player, in the same hour. Systol was a few fixes older here than below."),
-    ("Next to Spotifast", "Spotifast", [(m, "Alone", "Spotifast", 1.2) for m in LAUNCH + IDLE] + [(m, "Systol", "Spotifast", 1.5) for m in PLAY],
-     "Opening and idle: neither app had its player. Playing: both had it, but Spotifast was measured a day earlier, on 24 December."),
-    ("Next to an earlier Systol", "earlier", [(m, "Systol", "Before", 1.05) for m in LAUNCH + IDLE + PLAY],
-     "Both with the player. The sound comes from Spotify's Soloist, which takes nearly all of the processor time while playing."),
+    ("Next to Spotify's app", "Spotify", [(m, "Systol", "Spotify", 1.05) for m in LAUNCH + IDLE + PLAY],
+     "Spotify's app plays by itself. Systol plays through Soloist, Spotify's player without a window."),
+    ("Next to Spotifast", "Spotifast", [(m, "Systol", "Spotifast", 1.05) for m in LAUNCH + IDLE + PLAY],
+     "Both play through Soloist, so what differs is the window around it."),
 ]
 
 def read(folder):
