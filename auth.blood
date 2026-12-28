@@ -6,7 +6,7 @@ namespace systol.auth
 pub const PORT: u16 = 43117
 pub const AUTHORIZE: str = "https://accounts.spotify.com/authorize"
 pub const TOKEN: str = "https://accounts.spotify.com/api/token"
-pub const SCOPES: str = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative user-library-read user-library-modify"
+pub const SCOPES: str = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public user-library-read user-library-modify"
 
 pub const HEAD_LIMIT: u64 = 8192
 priv const HEAD_WAIT_NS: u64 = 2_000_000_000

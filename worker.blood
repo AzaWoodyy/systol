@@ -50,6 +50,13 @@ pub enum Job {
     Fallback { device: str }
     IsLiked { uri: str }
     Like { uri: str, on: bool }
+    /// Whose sign-in this is.
+    Me
+    /// Makes a private playlist, for `track` to go in.
+    MakeList { name: str, track: systol.api.Track }
+    AddTo { list: systol.api.Collection, track: systol.api.Track }
+    /// Takes the song out of the playlist, everywhere it stands in it.
+    TakeOut { list: systol.api.Collection, track: systol.api.Track }
 }
 
 /// Visits from here on are of lists nobody has opened yet. No other visit counts this far.
@@ -58,7 +65,7 @@ pub const AHEAD: u64 = 1 << 40
 /// Jobs of one lane are served in order, and no lane waits for another.
 @derive(Copy, Eq, Show)
 pub enum Lane {
-    /// What the listener does to the player, to a song and to the sign-in it ends. Quitting waits for these only.
+    /// What the listener does to the player, to a song, to a playlist and to the sign-in it ends. Quitting waits for these only.
     Presses
     /// What plays, and where. Also the lists nobody waits for.
     Player
@@ -68,8 +75,8 @@ pub enum Lane {
 
 pub fn Job.lane(j: Job) -> Lane {
     match j {
-        .Do { .. } | .Fallback { .. } | .Like { .. } | .SignOut => .Presses
-        .Player { .. } | .Queue | .Devices | .IsLiked { .. } => .Player
+        .Do { .. } | .Fallback { .. } | .Like { .. } | .MakeList { .. } | .AddTo { .. } | .TakeOut { .. } | .SignOut => .Presses
+        .Player { .. } | .Queue | .Devices | .IsLiked { .. } | .Me => .Player
         .Open { visit, .. } if visit >= AHEAD => .Player
         _ => .Library
     }
@@ -91,6 +98,10 @@ pub enum Reply {
     Covers { visit: u64, offset: u64, page: systol.api.CollectionPage }
     Done
     Liked { uri: str, on: bool }
+    Me { id: str }
+    ListMade { list: systol.api.Collection, track: systol.api.Track }
+    AddedTo { list: systol.api.Collection, track: systol.api.Track }
+    TakenOut { list: systol.api.Collection, track: systol.api.Track }
     Failed { fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, unasked: bool = false }
     /// Sent by [[systol.speaker.run]], so no `.Finished` follows it.
     Speaker { news: systol.speaker.News }
@@ -142,6 +153,9 @@ pub fn aimed(path: str, device: str) -> str { "$path${if path.contains("?") { "&
 @derive(std.Json) priv struct PlayInBody { context_uri: str, offset: Offset, position_ms: u64 }
 @derive(std.Json) priv struct PlayTracksBody { uris: Vec<str>, position_ms: u64 }
 @derive(std.Json) priv struct MoveBody { device_ids: Vec<str> }
+@derive(std.Json) priv struct ListBody { name: str, public: bool }
+@derive(std.Json) priv struct AddBody { uris: Vec<str> }
+@derive(std.Json) priv struct TakeBody { items: Vec<Offset> }
 
 /// It shows covers that open, and not songs.
 pub fn Source.is_wall(s: Source) -> bool { s is .Playlists | .Albums | .Artist(_) }
@@ -299,6 +313,23 @@ priv fn answer(session: std.sync.Mutex<systol.session.Session>, asks: std.sync.C
             let _ = call(session, replies, if on { .Put } else { .Delete }, "/me/library?uris=${encoded(uri)}")?
             .Liked { uri: uri.clone(), on }
         }
+        .Me => {
+            let text = call(session, replies, .Get, "/me")?
+            .Me { id: systol.api.me(text) catch { _ => fail garbled() } }
+        }
+        .MakeList { name, track } => {
+            let text = call(session, replies, .Post, "/me/playlists", std.json.encode(ListBody { name: name.clone(), public: false }))?
+            let .Some(list) = systol.api.made(text) catch { _ => fail garbled() } else { fail garbled() }
+            .ListMade { list, track: track.clone() }
+        }
+        .AddTo { list, track } => {
+            let _ = call(session, replies, .Post, "/playlists/${encoded(list.id)}/items", std.json.encode(AddBody { uris: [track.uri.clone()] }))?
+            .AddedTo { list: list.clone(), track: track.clone() }
+        }
+        .TakeOut { list, track } => {
+            let _ = call(session, replies, .Delete, "/playlists/${encoded(list.id)}/items", std.json.encode(TakeBody { items: [Offset { uri: track.uri.clone() }] }))?
+            .TakenOut { list: list.clone(), track: track.clone() }
+        }
     }
 }
 
@@ -329,7 +360,7 @@ pub fn run(session: std.sync.Mutex<systol.session.Session>, asks: std.sync.Chann
                     visit: if job is .Open { visit, .. } { .Some(visit) } else { .None }
                     unliked: if job is .Like { uri, on } { .Some((uri.clone(), !on)) } else { .None }
                     poll: job is .Player { .. }
-                    unasked: job is .Do { command: .MoveTo { unasked: true, .. }, .. }
+                    unasked: job is .Me | .Do { command: .MoveTo { unasked: true, .. }, .. }
                 }
             }
             let back = job is .Restore { .. } && reply is .SignedIn

@@ -19,7 +19,7 @@ images = lambda i: [{"url": f"{HERE}/cover/{i}.png", "width": 300}]
 song = lambda i: {"uri": f"spotify:track:t{i}", "name": f"Song {i}", "duration_ms": 200_000, "artists": [{"name": f"Band {i % 9}"}],
                   "album": {"id": f"a{i % 30}", "uri": f"spotify:album:a{i % 30}", "name": f"Album {i % 30}", "images": images(i % 30)}}
 page = lambda items, q: {"items": items[q["offset"]:q["offset"] + q["limit"]], "offset": q["offset"], "total": len(items), "next": "more" if q["offset"] + q["limit"] < len(items) else None}
-LISTS = [{"id": f"p{i}", "uri": f"spotify:playlist:p{i}", "name": f"Playlist {i}", "images": images(i), "owner": {"display_name": "You"}} for i in range(40)]
+LISTS = [{"id": f"p{i}", "uri": f"spotify:playlist:p{i}", "name": f"Playlist {i}", "images": images(i), "owner": {"id": "you", "display_name": "You"}} for i in range(40)]
 ALBUMS = [{"album": dict(song(i)["album"], artists=[{"name": f"Band {i % 9}"}])} for i in range(30)]
 SONGS = [{"track": song(i), "item": song(i)} for i in range(120)]
 DEVICE = {"id": "d1", "name": "Pretend speaker", "type": "Speaker", "is_active": True, "volume_percent": 40, "supports_volume": True}
@@ -32,6 +32,7 @@ def spot():
 def answer(method, path, q):
     now = spot()
     if path == "/api/token": return {"access_token": "pretend", "expires_in": 3600}
+    if path == "/v1/me": return {"id": "you"}
     if path == "/v1/me/playlists": return page(LISTS, q)
     if path == "/v1/me/albums": return page(ALBUMS, q)
     if path == "/v1/me/tracks" or path.startswith("/v1/playlists/"): return page(SONGS, q)

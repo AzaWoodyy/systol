@@ -382,3 +382,34 @@ test "a sign-in given up for the next job signs nobody out" {
         std.sync.Channel.release(move replies)
     }
 }
+
+test "a playlist is made private, and songs go in and out by their address" {
+    provide { systol.mac.Bell, http.Client.Stub(.empty()), std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/token", 200, TOKEN)
+        let session = signed_in()
+        let jobs = std.sync.Channel.new<Job>(0)
+        let replies = std.sync.Channel.new<Reply>(0)
+        let asks = std.sync.Channel.new<systol.socket.Ask>(0)
+        let answers = std.sync.Channel.new<systol.socket.Answer>(0)
+        let track = systol.api.Track { uri: "spotify:track:t", title: "T" }
+        let list = systol.api.Collection { id: "p", uri: "spotify:playlist:p", title: "Night \"drive\"", owner: "me" }
+        http.ClientStubCtrl.on_post("/v1/me/playlists", 201, r#"{"id":"p","uri":"spotify:playlist:p","name":"Night \"drive\"","owner":{"id":"me"}}"#)
+        http.ClientStubCtrl.on_post("/v1/playlists/p/items", 201, r#"{"snapshot_id":"s"}"#)
+        http.ClientStubCtrl.on_delete("/v1/playlists/p/items", 200, r#"{"snapshot_id":"s"}"#)
+        assert (try answer(session, asks, answers, .MakeList { name: list.title.clone(), track: track.clone() }, jobs, replies)).ok() is .Some(.ListMade { list: made, .. }) && made == list
+        assert (try answer(session, asks, answers, .AddTo { list: list.clone(), track: track.clone() }, jobs, replies)).is_ok()
+        assert (try answer(session, asks, answers, .TakeOut { list: list.clone(), track: track.clone() }, jobs, replies)).is_ok()
+        let bodies: Vec<str> = []
+        for r in http.ClientStubCtrl.requests() { if r.body is .Json { data } { bodies.push(data.clone()) } }
+        assert bodies == [r#"{"name":"Night \"drive\"","public":false}"#, r#"{"uris":["spotify:track:t"]}"#, r#"{"items":[{"uri":"spotify:track:t"}]}"#]
+        // A sign-in from before Systol asked for this permission.
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/v1/playlists/p/items", 403, r#"{"error":{"status":403,"message":"Insufficient client scope"}}"#)
+        assert (try answer(session, asks, answers, .AddTo { list, track }, jobs, replies)).err() == .Some(.NotAllowed)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+        let _ = std.sync.Mutex.into_inner(move session)
+    }
+}

@@ -149,7 +149,9 @@ priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover:
     let lit = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c(look.raised)), inherit_hover: true })
     let time = v.style(ui.Style { font: ui.Font.aligned(12.0, systol.look.TEXT, .Right), color: .Some(c(look.muted)) })
     let clock_w = time_w(t.duration_ms)
-    let text_w = width - 16.0 - 32.0 - clock_w - 24.0 - if with_cover { 52.0 } else { 0.0 }
+    let own = s.owns_open()
+    let keys_w = if own { 96.0 } else { 64.0 }
+    let text_w = width - 16.0 - keys_w - clock_w - 24.0 - if with_cover { 52.0 } else { 0.0 }
     v.stack_ix(i, ui.Box { w: .Fixed(width), h: .Fixed(ROW_H) }) { mut v =>
         v.on_click(.PlayRow { at: i })
         // Around the words: the list would cut a ring around the whole row.
@@ -166,7 +168,9 @@ priv fn track_row(s: systol.app.State, i: u64, width: f32, now: str, with_cover:
                 line(mut v, "by", t.artists, text_w, 12.0, systol.look.TEXT, look.muted)
             }
             let shy = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true })
-            v.stack("shy", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), style: shy }) { mut v =>
+            v.row("shy", ui.Box { w: .Fixed(keys_w), h: .Fixed(32.0), style: shy }) { mut v =>
+                if own { symbol(mut v, look, "out", "minus", "Remove ${t.title} from this playlist", 32.0, 14.0, look.ink, .TakeOut { track: t.clone() }) }
+                symbol(mut v, look, "pick", "plus", "Add ${t.title} to a playlist", 32.0, 14.0, look.ink, .Pick { at: i })
                 symbol(mut v, look, "add", "text.badge.plus", "Add ${t.title} to the queue", 32.0, 14.0, look.ink, .Enqueue { at: i })
             }
             v.text_box("time", systol.api.clock(t.duration_ms), .Fixed(clock_w), .Hug, time)

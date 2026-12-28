@@ -10,6 +10,8 @@ priv const INNER: f32 = WIDE - 32.0
 /// Rows reach a little past the text, which lines up with their covers.
 priv const INSET: f32 = 10.0
 priv const VOLUME_W: f32 = 84.0
+/// The song that goes in a playlist, over the playlists.
+priv const PICKED_H: f32 = 56.0
 /// Where the line being sung sits in the panel, from its top.
 priv const EYE: f32 = 0.36
 /// As good as at once: what the hand moves must not trail behind it.
@@ -62,7 +64,7 @@ priv fn isle(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
                     v.col("panel", ui.Box { w: .Fill, h: .Fixed(room), style: pad }) { mut v =>
                         isle_top(s, mut v)
                         let tall = room - 14.0 - TOP_H
-                        match s.panel { .Lyrics => v.col("lyrics", ui.Box { h: .Fixed(tall), pad: ui.Insets.xy(INSET, 0.0) }) { mut v => lyrics(s, tall, SMALL, mut v) }, .Queue => queue(s, tall, mut v), .Devices => devices(s, tall, mut v) }
+                        match s.panel { .Lyrics => v.col("lyrics", ui.Box { h: .Fixed(tall), pad: ui.Insets.xy(INSET, 0.0) }) { mut v => lyrics(s, tall, SMALL, mut v) }, .Queue => queue(s, tall, mut v), .Devices => devices(s, tall, mut v), .Lists => picker(s, tall, mut v) }
                     }
                 }
             }
@@ -92,7 +94,7 @@ priv fn isle_bar(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     // Every control keeps its place when it has nothing to show, so no button moves under the pointer.
     v.row("bar", ui.Box { w: .Fill, h: .Fixed(BAR_H), align: .Center, gap: 12.0, pad: ui.Insets { left: 12.0, top: 2.0, right: 14.0, bottom: 0.0 } }) { mut v =>
         cover(mut v, s, if t is .Some(x) { x.art_large.clone() } else { "" }, 52.0, 8.0)
-        let w: f32 = WIDE - 514.0
+        let w: f32 = WIDE - 552.0
         v.col("names", ui.Box { w: .Fixed(w), gap: 2.0 }) { mut v =>
             line(mut v, "title", if t is .Some(x) { x.title.clone() } else { "Nothing playing" }, w, 14.0, systol.look.TEXT, look.ink)
             line(mut v, "by", if !s.held.is_empty() { "Starting this Mac…" } else if t is .Some(x) { x.artists.clone() } else { "Pick a song to start" }, w, 12.0, systol.look.TEXT, look.muted)
@@ -120,6 +122,7 @@ priv fn isle_bar(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
             symbol(mut v, look, "next", "forward.end.fill", "Next song", 36.0, 15.0, look.ink, .Next)
         }
         v.row("open", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+            opener(mut v, s, look, "lists", "plus", "Add this song to a playlist", .Lists)
             opener(mut v, s, look, "lyrics", "quote.bubble", "Lyrics", .Lyrics)
             opener(mut v, s, look, "queue", "list.bullet", "Next up", .Queue)
             opener(mut v, s, look, "devices", "hifispeaker", "Devices", .Devices)
@@ -169,9 +172,9 @@ priv fn isle_top(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
     let title = type_style(mut v, 17.0, systol.look.HEAD, look.ink)
     let time = type_style(mut v, 12.0, systol.look.TEXT, look.muted)
     v.row("top", ui.Box { h: .Fixed(TOP_H), align: .Center, gap: 12.0, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
-        v.text("t", match s.panel { .Lyrics => "LYRICS", .Queue => "NEXT UP", .Devices => "DEVICES" }, title)
+        v.text("t", match s.panel { .Lyrics => "LYRICS", .Queue => "NEXT UP", .Devices => "DEVICES", .Lists => "ADD TO A PLAYLIST" }, title)
         v.spacer("far", .Fill, .Fixed(1.0))
-        if s.track() is .Some(t) {
+        if s.track() is .Some(t) && !(s.panel is .Lists) {
             if s.panel is .Queue {
                 let p = s.player.clone() ?? systol.api.Player {}
                 symbol(mut v, look, "shuffle", "shuffle", if p.shuffle { "Turn shuffle off" } else { "Turn shuffle on" }, 32.0, 14.0, if p.shuffle { look.red_ink } else { look.muted }, .Shuffle)
@@ -317,6 +320,55 @@ priv fn queue(s: systol.app.State, tall: f32, mut v: ui.View<systol.app.Msg>) {
                 ringed(mut v)
             }
             v.spacer("end", .Fill, .Fixed(12.0))
+        }
+    }
+}
+
+/// The playlists the picked song can go in, and a name for a new one.
+priv fn picker(s: systol.app.State, tall: f32, mut v: ui.View<systol.app.Msg>) {
+    let look = systol.look.on_glass(s.dark)
+    let muted = type_style(mut v, 13.0, systol.look.TEXT, look.muted)
+    if !(s.leave is .Given) {
+        v.col("leave", ui.Box { gap: 14.0, pad: ui.Insets.xy(INSET, 4.0) }) { mut v =>
+            let asked = s.leave is .Asked
+            v.text("why", if asked { "Say yes to Spotify in your browser, then pick a playlist here." } else { "Spotify asks for your permission before Systol changes a playlist. It does so once." }, muted)
+            pill(mut v, look, "ask", if asked { "Open it again" } else { "Continue in the browser" }, !asked, .AskLeave)
+        }
+        return
+    }
+    let .Some(t) = s.picked else { return }
+    let row = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(10.0, 6.0), hover_bg: .Some(c(look.ink).with_alpha(0.07)) })
+    v.row("song", ui.Box { h: .Fixed(PICKED_H), align: .Center, gap: 12.0, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+        cover(mut v, s, t.art_small, 36.0, 4.0)
+        let w = INNER - INSET * 2.0 - 48.0 - 320.0
+        v.col("what", ui.Box { w: .Fixed(w), gap: 1.0 }) { mut v =>
+            line(mut v, "title", t.title, w, 13.0, systol.look.TEXT, look.ink)
+            line(mut v, "by", t.artists, w, 12.0, systol.look.TEXT, look.muted)
+        }
+        v.spacer("far", .Fill, .Fixed(1.0))
+        let field = field_style(mut v, look, s.list_name.is_empty())
+        v.field("name", "New playlist", s.list_name, ui.FieldSpec { w: .Fixed(200.0), h: .Fixed(36.0), style: field }) { move text => .ListName { text } }
+        v.on_key(.Enter, ui.Mods {}, .MakeList)
+        pill(mut v, look, "make", "Create", false, .MakeList)
+    }
+    v.scroll("rows", ui.Box { w: .Fixed(INNER), h: .Fixed(tall - PICKED_H), gap: 2.0 }) { mut v =>
+        let none = true
+        for i in 0..s.lists.items.len() {
+            let a = s.lists.items[i]
+            if !s.owns(a) { continue }
+            none = false
+            v.row_ix(i, ui.Box { h: .Fixed(48.0), align: .Center, gap: 12.0, style: row }) { mut v =>
+                v.on_click(.AddTo { list: a.clone() })
+                let ring = v.style(ui.Style { radius: 4.0, focus_for: v.scope_id() })
+                cover(mut v, s, a.art, 36.0, 4.0)
+                v.col("what", ui.Box { w: .Fixed(INNER - 68.0), style: ring }) { mut v => line(mut v, "title", a.title, INNER - 68.0, 14.0, systol.look.TEXT, look.ink) }
+            }
+            ringed(mut v)
+        }
+        v.col("end", ui.Box { pad: ui.Insets.xy(INSET, 8.0) }) { mut v =>
+            if s.lists.loading || s.me.is_empty() { v.text("wait", "Loading…", muted) }
+            else if s.lists.next.is_some() { pill(mut v, look, "more", "Show more", false, .MoreLists) }
+            else if none { v.text("none", "You have no playlist of your own yet.", muted) }
         }
     }
 }

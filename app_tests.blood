@@ -2149,3 +2149,124 @@ test "an album of the search goes back to the search, and one of the library to 
     update(mut s, .Back, mut cmds)
     assert s.source is .Albums
 }
+
+fn mine(id: str) -> systol.api.Collection { systol.api.Collection { owner: "me", ..found(id) } }
+
+/// The listener's playlist "own" is open with three songs, one of them twice, and more to come.
+fn editing() -> State {
+    let s = ready(playing("z", 0))
+    let cmds = ui.Cmds.new<Msg>()
+    s.lists.items = [mine("own"), found("other"), mine("second")]
+    update(mut s, .Go { source: .Playlist(mine("own")) }, mut cmds)
+    assert s.outbox.contains(.Me)
+    receive(mut s, .Me { id: "me" }, mut cmds)
+    receive(mut s, .Tracks { visit: s.visit, offset: 0, page: systol.api.TrackPage { tracks: [tune("a"), tune("b"), tune("a")], next: .Some(3), total: .Some(5) } }, mut cmds)
+    s.outbox = []
+    s
+}
+
+test "a song goes in a playlist once a press, and shows there once Spotify has it" {
+    let s = editing()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Pick { at: 1 }, mut cmds)
+    assert s.open && s.panel is .Lists && s.picked == .Some(tune("b"))
+    // Asked once: it stays the same account.
+    assert s.outbox.is_empty() && s.covers.contains("https://i/second")
+    update(mut s, .AddTo { list: mine("own") }, mut cmds)
+    assert !s.open && s.outbox == [.AddTo { list: mine("own"), track: tune("b") }] && s.notice.is_empty()
+    receive(mut s, .AddedTo { list: mine("own"), track: tune("b") }, mut cmds)
+    // Two pages are missing, and it comes with the last.
+    assert s.tracks.len() == 3 && s.total == .Some(6) && s.notice == "Added “b” to “own”."
+    receive(mut s, .Tracks { visit: s.visit, offset: 3, page: systol.api.TrackPage { tracks: [tune("c"), tune("d"), tune("b")] } }, mut cmds)
+    receive(mut s, .AddedTo { list: mine("own"), track: tune("e") }, mut cmds)
+    assert s.tracks.len() == 7 && s.tracks[6] == tune("e")
+    receive(mut s, .AddedTo { list: mine("second"), track: tune("e") }, mut cmds)
+    assert s.tracks.len() == 7
+}
+
+test "the button of the island picks the song that plays, and closes the panel again" {
+    let s = editing()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Show { panel: .Lists }, mut cmds)
+    assert s.open && s.picked == .Some(tune("z"))
+    update(mut s, .Show { panel: .Lists }, mut cmds)
+    assert !s.open
+    s.player = .None
+    update(mut s, .Show { panel: .Lists }, mut cmds)
+    assert !s.open && s.notice == PICK_FIRST
+}
+
+test "a song taken out leaves every place it had, and the next page starts that much sooner" {
+    let s = editing()
+    let cmds = ui.Cmds.new<Msg>()
+    assert s.owns_open()
+    update(mut s, .TakeOut { track: tune("a") }, mut cmds)
+    // It stays until Spotify has done it, so nothing has to come back after a refusal.
+    assert s.outbox == [.TakeOut { list: mine("own"), track: tune("a") }] && s.tracks.len() == 3
+    receive(mut s, .TakenOut { list: mine("own"), track: tune("a") }, mut cmds)
+    assert s.tracks == [tune("b")] && s.next == .Some(1) && s.total == .Some(3) && s.notice == "Removed “a” from “own”."
+    // Only its owner may change a playlist.
+    update(mut s, .Go { source: .Playlist(found("other")) }, mut cmds)
+    assert !s.owns_open()
+    receive(mut s, .TakenOut { list: mine("own"), track: tune("b") }, mut cmds)
+    assert s.next.is_none()
+}
+
+test "a new playlist hangs first on the wall, and takes the song" {
+    let s = editing()
+    let cmds = ui.Cmds.new<Msg>()
+    s.lists.next = .Some(50)
+    update(mut s, .Pick { at: 0 }, mut cmds)
+    update(mut s, .ListName { text: "  " }, mut cmds)
+    update(mut s, .MakeList, mut cmds)
+    assert s.open && s.outbox.is_empty()
+    update(mut s, .ListName { text: " new " }, mut cmds)
+    update(mut s, .MakeList, mut cmds)
+    assert !s.open && s.outbox == [.MakeList { name: "new", track: tune("a") }]
+    s.outbox = []
+    receive(mut s, .ListMade { list: mine("new"), track: tune("a") }, mut cmds)
+    assert s.lists.items[0] == mine("new") && s.lists.next == .Some(51) && s.list_name.is_empty()
+    assert s.outbox == [.AddTo { list: mine("new"), track: tune("a") }]
+}
+
+test "an older sign-in asks for the permission in the browser, and the window stays as it was" {
+    let s = editing()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Pick { at: 1 }, mut cmds)
+    update(mut s, .AddTo { list: mine("own") }, mut cmds)
+    receive(mut s, .Failed { fault: .NotAllowed, visit: .None, unliked: .None, poll: false }, mut cmds)
+    assert s.open && s.panel is .Lists && s.leave is .Missing && s.notice.is_empty()
+    s.outbox = []
+    s.errands = []
+    update(mut s, .AskLeave, mut cmds)
+    assert s.outbox == [.SignIn { client_id: "" }]
+    receive(mut s, .OpenBrowser { url: "https://accounts" }, mut cmds)
+    assert s.errands == [.Browse { url: "https://accounts" }]
+    s.outbox = []
+    receive(mut s, .SignedIn, mut cmds)
+    // The song waits for its playlist.
+    assert s.leave is .Given && s.open && s.picked == .Some(tune("b")) && s.tracks.len() == 3 && s.outbox.is_empty() && s.errands.len() == 1
+    // Signing out meanwhile ends the wait for the browser.
+    s.leave = .Asked
+    update(mut s, .SignOut, mut cmds)
+    assert s.outbox == [.Interrupt, .SignOut]
+}
+
+test "the panel of playlists loads the rest of them without moving the open list" {
+    let s = editing()
+    let cmds = ui.Cmds.new<Msg>()
+    s.lists.next = .Some(50)
+    let visit = s.visit
+    update(mut s, .Pick { at: 0 }, mut cmds)
+    update(mut s, .MoreLists, mut cmds)
+    update(mut s, .MoreLists, mut cmds)
+    assert s.visit == visit && s.outbox == [.Open { visit: AHEAD_LISTS + 1, source: .Playlists, offset: 50 }]
+    receive(mut s, .Covers { visit: AHEAD_LISTS + 1, offset: 50, page: systol.api.CollectionPage { items: [mine("last")] } }, mut cmds)
+    assert s.lists.items.len() == 4 && s.lists.next.is_none() && s.covers.contains("https://i/last")
+    // They are on screen, so making room for others takes none of them.
+    load(mut s, mut 0, 10)
+    s.hang("https://i/other", ui.ImageId { raw: 99 }, 10)
+    s.crowded = true
+    assert s.drop_covers(0) == [ui.ImageId { raw: 99 }]
+    for id in ["own", "second", "last", "a"] { assert !s.cover("https://i/$id").is_none() }
+}

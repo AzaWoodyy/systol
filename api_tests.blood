@@ -68,3 +68,10 @@ test "a search gives songs, albums and artists, whichever of them Spotify sends"
     let none = search("{}")?
     assert none.songs.tracks.is_empty() && none.albums.is_empty() && none.artists.is_empty()
 }
+
+test "a playlist names the account it belongs to, and so does the one just made" {
+    let list = r#"{"id":"p","uri":"spotify:playlist:p","name":"P","owner":{"id":"me","display_name":"Me"},"images":[]}"#
+    assert covers(r#"{"items":[LIST]}"#.replace("LIST", list))?.items[0].owner == "me"
+    assert made(list)? is .Some(c) && c.id == "p" && c.owner == "me" && c.title == "P"
+    assert me(r#"{"id":"me","display_name":"Me"}"#)? == "me"
+}
