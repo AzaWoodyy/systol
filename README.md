@@ -4,13 +4,13 @@
 
 An unofficial macOS client for Spotify, written in [Blood](https://github.com/anomalyco/blood).
 
-Your playlists and albums fill the window with their covers. What plays sits in an island at the bottom, which opens on the lyrics, the next songs, the devices or your playlists: press its icons, or pull it up. A press beside it closes it. The lyrics can also fill the screen. The songs of a playlist and the liked songs can be filtered, and put in order by date added, title, artist or album. The artists and the album of a song open when you press their names, and so does the album when you press the title in the island. It also searches songs, albums and artists, and controls play, seek, volume, shuffle, repeat, queue and likes. The + of a song adds it to one of your playlists or to a new, private one, and the − in a playlist of your own takes it out. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
+It opens on **Home**: your liked songs first, then the playlists, albums and songs you played last on any device, your songs of the month and some you liked a year ago. Your playlists and your albums each have a page of covers too. What plays sits in an island at the bottom, which opens on the lyrics, the next songs, the devices or your playlists: press its icons, or pull it up. A press beside it closes it. The lyrics can also fill the screen. The songs of a playlist and the liked songs can be filtered, and put in order by date added, title, artist or album. The artists and the album of a song open when you press their names, and so does the album when you press the title in the island. It also searches songs, albums and artists, and controls play, seek, volume, shuffle, repeat, queue and likes. The + of a song adds it to one of your playlists or to a new, private one, and the − in a playlist of your own takes it out. It plays on this Mac without the Spotify app, or on any other device where Spotify is open.
 
 While a song plays, it takes 9.5 to 16 times less processor than Spotify's own app, depending on the session, and 7.1 times less memory: see the [benchmark](#benchmark).
 
 The look is that of [blood-lang.org](https://blood-lang.org): its red ink, its near-black, its dotted textures and its fonts. It follows the light or dark setting of macOS, also while Systol runs, and its **Reduce motion** setting: the island, the covers and the lyrics then arrive at once, and only fades stay. The site is only dark, so the light version is ours.
 
-![The playlists as a wall of covers, and the island with the song that plays](docs/screenshot.png)
+![The first page with the liked songs and what was played last, and the island with the song that plays](docs/screenshot.png)
 
 *The demo, with invented songs.*
 
@@ -78,7 +78,15 @@ A build works for 90 days. Systol gets the next one after 30, during such a paus
 
 Systol opens as loud as this Mac was, with the last song in its playlist or album, paused where it was. Spotify hears of it when you press Play, because it cannot load a song without playing it. Play pressed before this Mac is ready waits for it, a few seconds at most. So does a volume set that early. If Spotify itself still has a song, from this Mac or another device, that one shows instead. A list that Spotify has no name for, such as your liked songs, goes on with up to a hundred songs. All of this is in `last.json` in the same folder, and **Sign out** deletes the song from it.
 
-Your playlists and saved albums show at once too, as they were last time, while Systol asks Spotify for them again. The first fifty of each and their covers are in `~/Library/Caches/Systol/walls`, about 1 MB. A cover goes when it is on neither wall any more, and **Sign out** deletes them all.
+**Home**, your playlists and your saved albums show at once too, as they were last time, while Systol asks Spotify for them again. The first fifty of each wall, what **Home** shows, which includes the songs you played last, and their covers are in `~/Library/Caches/Systol/walls`, a few MB at most. A cover goes when it is on none of them any more, and **Sign out** deletes them all.
+
+## Home
+
+What you played last comes from Spotify, which counts every device, and from what Systol itself sees play. Systol asks at the start, and again when you open **Home** more than ten minutes later. Your songs of the month are Spotify's own ranking of the last four weeks. Podcasts are in neither.
+
+Spotify cannot search your liked songs by date, so Systol looks for those of a year ago page by page, about seven pages the first time, and then usually one a day. The row stays away when you liked fewer than three songs around that day.
+
+A sign-in from before Systol had this page does not let it see what you played. **Home** then shows a button that asks Spotify for it once, in your browser. Until then it shows your liked songs, playlists and albums.
 
 ## Lyrics
 
@@ -158,7 +166,10 @@ A release is what `./install.sh` puts in the Applications folder, zipped with `d
 | `socket.blood` | The connection to Soloist: what it tells, and the commands it takes |
 | `app.blood` | The state and how each message changes it, with no I/O |
 | `lyrics.blood` | LRCLIB: what is asked, and the lines that come back |
+| `home.blood` | What **Home** shows: what was played last, and the search for the songs of a year ago |
+| `home_state.blood` | When **Home** asks for it, and what a press there plays |
 | `view.blood` | The window: covers, lists, sign-in |
+| `home_view.blood` | The page **Home** |
 | `isle.blood` | The island: what plays, volume, lyrics, next songs, devices. Also the full-screen lyrics |
 | `parts.blood` | Buttons, covers and text that both use |
 | `look.blood` | The colors, light and dark, and the fonts |
@@ -168,6 +179,7 @@ A release is what `./install.sh` puts in the Applications folder, zipped with `d
 | `bars.c` | The bars that move beside the song that plays, in layers of macOS over the window |
 | `demo.blood` | The invented catalogue and player |
 | `keychain.blood` | The saved sign-in |
+| `cache.blood` | **Home** and the walls with their covers, for the next start |
 | `last.blood` | The volume and the song for the next start |
 | `main.blood` | Threads and window |
 | `install.sh`, `systol.icns` | The app in the Applications folder, and its icon |
