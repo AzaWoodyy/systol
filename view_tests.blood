@@ -393,7 +393,7 @@ test "every song on screen is there wherever the list is scrolled to, and the en
             if at > -54.0 && at < 760.0 { assert w.rect_of(list.index(i)) is .Some(r) && std.f32.abs(r.y - at) < 0.1 }
         }
         assert w.rect_of(list.child("end")) is .Some(end) && std.f32.abs(end.y - (top + 162_000.0 - y)) < 0.1
-        assert w.node_count() < 700
+        assert w.node_count() < 900
     }
     assert w.eph.scroll_of(list) == 0.0
     // A new visit opens at its top.

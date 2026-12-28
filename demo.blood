@@ -36,9 +36,9 @@ fn songs(from: u64, n: u64) -> Vec<systol.api.Track> {
 
 fn lists() -> Vec<systol.api.Collection> {
     let out: Vec<systol.api.Collection> = []
-    for i in 0..LISTS.len { out.push(systol.api.Collection { id: LISTS[i].clone(), uri: "demo:list:${LISTS[i]}", title: LISTS[i].clone(), by: "You", art: "demo:${i + 4}" }) }
+    for i in 0..LISTS.len { out.push(systol.api.Collection { id: LISTS[i].clone(), uri: "demo:list:${LISTS[i]}", title: LISTS[i].clone(), by: "You", owner: "you", art: "demo:${i + 4}" }) }
     // One without a cover, as Spotify has too.
-    out.push(systol.api.Collection { id: "empty", uri: "demo:list:empty", title: "Untitled no. 4", by: "You" })
+    out.push(systol.api.Collection { id: "empty", uri: "demo:list:empty", title: "Untitled no. 4", by: "You", owner: "you" })
     out
 }
 
@@ -50,12 +50,15 @@ fn records() -> Vec<systol.api.Collection> {
 
 fn band(i: u64) -> systol.api.Collection { systol.api.Collection { id: "band$i", uri: "demo:artist:$i", title: BANDS[i].clone(), art: "demo:${i + 5}" } }
 
-struct Stage { player: systol.api.Player, at_ms: u64, queue: Vec<systol.api.Track>, likes: Vec<str>, phone: bool = false }
+/// A playlist with its songs.
+struct Pile { list: systol.api.Collection, songs: Vec<systol.api.Track> }
+
+struct Stage { player: systol.api.Player, at_ms: u64, queue: Vec<systol.api.Track>, likes: Vec<str>, phone: bool = false, piles: Vec<Pile> }
 
 fn Stage.new(now: u64) -> Stage {
     Stage {
         player: systol.api.Player { track: .Some(song(3)), playing: true, progress_ms: 61_000, device: .Some(speaker(false)) }
-        at_ms: now, queue: songs(4, 8), likes: ["spotify:track:3"]
+        at_ms: now, queue: songs(4, 8), likes: ["spotify:track:3"], piles: lists().map({ c => Pile { list: c.clone(), songs: songs(c.title.len(), 9) } })
     }
 }
 
@@ -126,7 +129,7 @@ fn Stage.answer(mut g: Stage, job: systol.worker.Job) -> systol.worker.Reply {
             .Devices { all: [mac, phone] }
         }
         .Open { visit, source, offset } => match source {
-            .Playlists => .Covers { visit, offset, page: systol.api.CollectionPage { items: lists() } }
+            .Playlists => .Covers { visit, offset, page: systol.api.CollectionPage { items: g.piles.map({ p => p.list.clone() }) } }
             .Albums => .Covers { visit, offset, page: systol.api.CollectionPage { items: records() } }
             .Search { text } => {
                 let hits: Vec<systol.api.Track> = []
@@ -141,7 +144,7 @@ fn Stage.answer(mut g: Stage, job: systol.worker.Job) -> systol.worker.Reply {
                 for i in 0..3u64 { tracks.push(song(number(c.id) + i * 4)) }
                 .Tracks { visit, offset, page: systol.api.TrackPage { tracks } }
             }
-            .Playlist(c) => .Tracks { visit, offset, page: systol.api.TrackPage { tracks: songs(c.title.len(), 9) } }
+            .Playlist(c) => .Tracks { visit, offset, page: systol.api.TrackPage { tracks: if g.piles.find({ p => p.list.id == c.id }) is .Some(p) { p.songs.clone() } else { [] } } }
             .Liked => .Tracks { visit, offset, page: systol.api.TrackPage { tracks: songs(offset, 24), next: if offset < 48 { .Some(offset + 24) } else { .None } } }
         }
         .Do { command, .. } => { g.obey(command); .Done }
@@ -149,6 +152,20 @@ fn Stage.answer(mut g: Stage, job: systol.worker.Job) -> systol.worker.Reply {
         .Like { uri, on } => {
             if on { g.likes.push(uri.clone()) } else { g.likes = g.likes.filter { x => x != uri } }
             .Liked { uri: uri.clone(), on }
+        }
+        .Me => .Me { id: "you" }
+        .MakeList { name, track } => {
+            let list = systol.api.Collection { id: "made${g.piles.len()}", uri: "", title: name.clone(), by: "You", owner: "you" }
+            g.piles.insert(0, Pile { list: list.clone(), songs: [] }) catch { std.NotFound => return .Done }
+            .ListMade { list, track: track.clone() }
+        }
+        .AddTo { list, track } => {
+            for p in mut g.piles { if p.list.id == list.id { p.songs.push(track.clone()) } }
+            .AddedTo { list: list.clone(), track: track.clone() }
+        }
+        .TakeOut { list, track } => {
+            for p in mut g.piles { if p.list.id == list.id { p.songs.retain { t => t.uri != track.uri } } }
+            .TakenOut { list: list.clone(), track: track.clone() }
         }
     }
 }

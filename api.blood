@@ -29,6 +29,8 @@ pub struct Collection {
     pub title: str
     pub by: str = ""
     pub art: str = ""
+    /// The account a playlist belongs to. Nobody else may change it.
+    pub owner: str = ""
 }
 
 @derive(Eq, Show, std.Json)
@@ -81,7 +83,8 @@ pub struct CollectionPage {
 
 @derive(std.Json) priv struct WireImage { url: str, width: Option<u32> }
 @derive(std.Json) priv struct WireArtist { name: Option<str> }
-@derive(std.Json) priv struct WireOwner { display_name: Option<str> }
+@derive(std.Json) priv struct WireOwner { id: Option<str>, display_name: Option<str> }
+@derive(std.Json) priv struct WireMe { id: str }
 
 @derive(std.Json)
 priv struct WireCollection {
@@ -194,6 +197,7 @@ priv fn collection_of(w: WireCollection) -> Option<Collection> {
     let by = if w.owner is .Some(o) { o.display_name.clone() ?? "" } else { names(w.artists) }
     .Some(Collection {
         id, uri: w.uri.clone() ?? "", title: w.name.clone() ?? "Untitled", by, art: pick_image(w.images, 300)
+        owner: if w.owner is .Some(o) { o.id.clone() ?? "" } else { "" }
     })
 }
 
@@ -258,6 +262,12 @@ priv fn plain_covers(move page: WireListPage) -> CollectionPage {
     }
     CollectionPage { items, next: next_offset(page.next, page.offset, sent.len()), total: page.total }
 }
+
+/// A playlist that was just made.
+pub fn made(json: str) -> Option<Collection> fails { std.json.Bad } { collection_of(std.json.decode<WireCollection>(json)?) }
+
+/// The id of the account that is signed in.
+pub fn me(json: str) -> str fails { std.json.Bad } { std.json.decode<WireMe>(json)?.id }
 
 pub fn saved_albums(json: str) -> CollectionPage fails { std.json.Bad } {
     let page = std.json.decode<WireAlbumPage>(json)?
