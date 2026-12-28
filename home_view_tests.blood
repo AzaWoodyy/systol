@@ -93,3 +93,19 @@ test "every control of the first page that Tab reaches shows it" {
         settle(mut w, mut s, mut sh, mut ns)
     }
 }
+
+test "the way back to the first page does not promise a wall of covers" {
+    let widths: Vec<f32> = []
+    for from in [systol.worker.Source.Home, .Playlists] {
+        let s = full_home()
+        s.source = .Album(systol.api.Collection { id: "a", uri: "spotify:album:a", title: "A" })
+        s.trail = [from.clone()]
+        let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+        let sh = ui.FakeShell {}
+        let ns: u64 = 0
+        settle(mut w, mut s, mut sh, mut ns)
+        widths.push((w.rect_of(stage().child("back0").child("back")) ?? ui.Rect.zero()).w)
+    }
+    // "Back" is shorter than "All covers".
+    assert widths[0] > 0.0 && widths[0] < widths[1]
+}

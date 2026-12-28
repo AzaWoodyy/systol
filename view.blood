@@ -383,7 +383,7 @@ priv fn rest(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
 }
 
 /// A wall is the usual way back. From elsewhere, such as a list whose song named the album, it is just back.
-priv fn way_back(s: systol.app.State) -> str { if s.trail.is_empty() || s.trail[s.trail.len() - 1].is_wall() && !(s.trail[s.trail.len() - 1] is .Artist(_)) { "‹ All covers" } else { "‹ Back" } }
+priv fn way_back(s: systol.app.State) -> str { if s.trail.is_empty() || s.trail[s.trail.len() - 1] is .Playlists | .Albums { "‹ All covers" } else { "‹ Back" } }
 
 priv fn back(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, label: str) {
     let st = v.style(ui.Style {
