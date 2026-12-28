@@ -2095,6 +2095,27 @@ test "opening the devices starts the player again, so that another one can pick 
     assert s.outbox.contains(.Devices)
 }
 
+test "devices left open do not keep the player running, and close when it stops" {
+    let s = asleep()
+    let cmds = ui.Cmds.new<Msg>()
+    s.speaker = .Ready { device: "mac" }
+    s.adopted_ms = .Some(s.now_ms)
+    s.open_presses = 0
+    // Long after the music stopped, opening them gives another five minutes to pick a device.
+    s.now_ms += 3_600_000
+    update(mut s, .Show { panel: .Devices }, mut cmds)
+    s.now_ms += 299_999
+    update(mut s, .Tick, mut cmds)
+    receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
+    update(mut s, .Tick, mut cmds)
+    assert s.speaker is .Ready { .. } && s.open
+    s.now_ms += 1
+    update(mut s, .Tick, mut cmds)
+    receive(mut s, .Player { turn: s.turn, player: .None }, mut cmds)
+    update(mut s, .Tick, mut cmds)
+    assert s.speaker == .Asleep && !s.open
+}
+
 test "the five minutes count from when the music stopped, and not from the last news before that" {
     let s = hearing()
     let cmds = ui.Cmds.new<Msg>()
