@@ -1,8 +1,8 @@
 """Builds Systol for a measurement: build.py SOURCE NAME [alone|fake]
 
 SOURCE is a checkout of Systol. NAME, such as systol-now, becomes the program and its own keychain entry, so
-the Systol you use is left alone. `alone` never starts Soloist, the player. Sign the build in once with
-`./NAME --connect CLIENT_ID`: it prints the page to open instead of opening it.
+the Systol you use is left alone. `alone` never starts Soloist, the player, and saves its song in a folder of its
+own. Sign the build in once with `./NAME --connect CLIENT_ID`: it prints the page to open instead of opening it.
 
 `fake` is `alone` and talks to fake.py instead of Spotify: no account, no sign-in, and nothing off your quota.
 """
@@ -33,7 +33,9 @@ change("main.blood", "            let opened_ms", """            let args = std.
             }
             let opened_ms""")
 change("main.blood", "(try ui.desktop.Host.open_url(url)).is_err()", '{ std.sys.Stdio.eprintln("Open $url"); false }')
-if alone: change("app.blood", "            if !s.demo { s.errands.push(.Speaker { order: .Start }) }\n", "")
+if alone:
+    change("app.blood", "            if !s.demo { s.errands.push(.Speaker { order: .Start }) }\n", "")
+    change("main.blood", "Application Support/Systol", f"Application Support/{name}")
 if fake:
     change("api.blood", "https://api.spotify.com/v1", "http://127.0.0.1:43118/v1")
     change("auth.blood", "https://accounts.spotify.com/api/token", "http://127.0.0.1:43118/api/token")
