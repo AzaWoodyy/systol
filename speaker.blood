@@ -33,7 +33,7 @@ pub enum Order {
 pub enum News {
     NeedsKey
     Installing
-    /// Another Mac on the account may run Systol too, so `id` tells which device is this one. `.None` at the very first start.
+    /// Another Mac on the account may run Systol too, so `id` tells which device is this one, and `name` does when there is none.
     Running { id: Option<str>, name: str }
     Restarting
     Stopped { why: str }
@@ -126,7 +126,7 @@ priv fn watch(mut child: std.sys.IoChild, orders: std.sync.Channel<Order>, every
 /// Where Soloist writes down the port of its [[systol.socket]].
 priv fn port_file(base: str) -> str { "$base/soloist/ws.port" }
 
-/// The id Spotify lists this Mac under. Soloist makes it up at its first start and keeps it.
+/// The id Spotify lists this Mac under. Soloist makes it up when it saves the key, so before its first start, and keeps it.
 priv fn own_id(base: str) -> Option<str> needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text("$base/soloist/.device_id") catch { std.sys.IoError { .. } | std.Malformed => return .None }
     if text.trim().is_empty() { .None } else { .Some(text.trim()) }

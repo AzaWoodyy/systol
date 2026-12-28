@@ -820,7 +820,7 @@ fn silent() -> State {
     s
 }
 
-fn this_mac() -> systol.api.Device { systol.api.Device { id: "mac", name: systol.speaker.NAME } }
+fn this_mac() -> systol.api.Device { systol.api.Device { id: "mac", name: "Systol (Desk)" } }
 
 test "this Mac takes over once, paused, when no device plays" {
     let s = silent()
@@ -842,14 +842,16 @@ test "this Mac takes over once, paused, when no device plays" {
 test "another Mac with Systol is not taken for this one" {
     let s = silent()
     let cmds = ui.Cmds.new<Msg>()
-    let air = systol.api.Device { id: "air", name: "Systol" }
-    receive(mut s, .Devices { all: [air.clone()] }, mut cmds)
+    // One that was not updated yet, and one that has the same name.
+    let others: Vec<systol.api.Device> = [systol.api.Device { id: "air", name: "Systol" }, systol.api.Device { id: "twin", name: "Systol (Desk)" }]
+    receive(mut s, .Devices { all: others.clone() }, mut cmds)
     assert s.speaker == .Starting
-    receive(mut s, .Devices { all: [air.clone(), this_mac()] }, mut cmds)
+    others.push(this_mac())
+    receive(mut s, .Devices { all: others }, mut cmds)
     assert s.speaker == .Ready { device: "mac" }
 }
 
-test "at its very first start, this Mac goes by its name" {
+test "without an id, this Mac goes by its name" {
     let s = State { account: .In, now_ms: 1000, poll_at_ms: 900_000 }
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .Speaker { news: .Running { id: .None, name: "Systol (Desk)" } }, mut cmds)
