@@ -1673,3 +1673,261 @@ test "no volume shows while no device is there and this Mac is not about to be o
     update(mut s, .Tick, mut cmds)
     assert s.speaker == .Unpaired && s.volume_now().is_none() && sent(s).is_empty()
 }
+
+/// Soloist said at time 1000 that `player` plays.
+fn heard(move player: systol.api.Player, at_ms: u64 = 1000) -> systol.socket.Now {
+    systol.socket.Now { signed_in: true, player, at_ms, volume: 40, queue: [tune("b"), tune("c")] }
+}
+
+/// What Spotify says when `player` plays on this Mac.
+fn on_mac(move player: systol.api.Player) -> Option<systol.api.Player> {
+    .Some(systol.api.Player { device: .Some(systol.api.Device { id: "mac", name: "Systol", volume: .Some(40) }), ..player })
+}
+
+/// This Mac plays “a”: Soloist and Spotify both say so.
+fn hearing() -> State {
+    let s = State { account: .In, speaker: .Ready { device: "mac" }, now_ms: 1000 }
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Heard { now: .Some(heard(playing("a", 5000))) }, mut cmds)
+    receive(mut s, .Player { turn: s.turn, player: on_mac(playing("a", 4000)) }, mut cmds)
+    s
+}
+
+/// The looks at the player that the window asks for now.
+fn asks_now(mut s: State) -> u64 {
+    let cmds = ui.Cmds.new<Msg>()
+    s.outbox = []
+    update(mut s, .Tick, mut cmds)
+    let n = 0
+    for j in s.outbox { if j is .Player { .. } { n += 1 } }
+    n
+}
+
+test "while this Mac plays, the window follows Soloist and hardly asks Spotify" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    assert s.track() == .Some(tune("a")) && s.queue == [tune("b"), tune("c")] && s.volume_now() == .Some(40)
+    s.now_ms = 60_000
+    // The place counts from when Soloist read it, not from when the window heard of it.
+    assert s.progress() == 64_000
+    assert asks_now(mut s) == 0
+    update(mut s, .Show { panel: .Queue }, mut cmds)
+    s.turn += 1
+    receive(mut s, .Player { turn: 0, player: .None }, mut cmds)
+    receive(mut s, .Queue { tracks: [] }, mut cmds)
+    assert s.track() == .Some(tune("a")) && s.queue.len() == 2
+    // That answer was of no use, so there is another look. Once a minute is enough after that.
+    s.now_ms += 700
+    assert asks_now(mut s) == 1
+    receive(mut s, .Player { turn: s.turn, player: on_mac(playing("a", 0)) }, mut cmds)
+    assert s.progress() == 64_700
+    s.now_ms += 59_999
+    assert asks_now(mut s) == 0
+    s.hidden = true
+    s.now_ms += 1
+    assert asks_now(mut s) == 0 && s.rest_ms() == .None
+    s.hidden = false
+    assert asks_now(mut s) == 1
+}
+
+test "Soloist is not believed until Spotify says that this Mac plays the same" {
+    let phone = systol.api.Device { id: "phone", name: "Phone", volume: .Some(5) }
+    let paused = systol.api.Player { playing: false, ..playing("a", 0) }
+    let others: Vec<Option<systol.api.Player>> = [.None, .Some(systol.api.Player { device: .Some(phone), ..playing("a", 0) }), on_mac(playing("z", 0)), on_mac(paused)]
+    for other in others {
+        let s = State { account: .In, speaker: .Ready { device: "mac" }, now_ms: 1000 }
+        let cmds = ui.Cmds.new<Msg>()
+        receive(mut s, .Heard { now: .Some(heard(playing("a", 5000))) }, mut cmds)
+        assert s.track().is_none()
+        receive(mut s, .Player { turn: s.turn, player: other.clone() }, mut cmds)
+        assert !s.trust
+    }
+}
+
+test "a song keeps its place and its volume when Soloist takes over the telling" {
+    for playing in [false, true] {
+        let s = State { account: .In, speaker: .Ready { device: "mac" }, now_ms: 1000 }
+        let cmds = ui.Cmds.new<Msg>()
+        let song = systol.api.Player { playing, ..systol.app.playing("a", 90_000) }
+        receive(mut s, .Player { turn: s.turn, player: on_mac(song.clone()) }, mut cmds)
+        receive(mut s, .Heard { now: .Some(heard(systol.api.Player { progress_ms: 0, ..song })) }, mut cmds)
+        assert s.trust && s.progress() == 90_000 && s.volume_now() == .Some(40)
+    }
+}
+
+test "a song that starts from elsewhere shows at once, and Spotify is asked where it plays" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    s.now_ms += 5000
+    receive(mut s, .Heard { now: .Some(heard(playing("b", 0), 6000)) }, mut cmds)
+    assert s.track() == .Some(tune("b")) && asks_now(mut s) == 0
+    s.now_ms += 700
+    assert asks_now(mut s) == 1
+    // Spotify is a moment behind. The window stays, and there is one more look.
+    receive(mut s, .Player { turn: s.turn, player: on_mac(playing("a", 9000)) }, mut cmds)
+    assert s.track() == .Some(tune("b")) && s.trust
+    s.now_ms += 2000
+    assert asks_now(mut s) == 1
+    receive(mut s, .Player { turn: s.turn, player: on_mac(playing("a", 9000)) }, mut cmds)
+    assert s.track() == .Some(tune("a")) && !s.trust
+}
+
+test "the next song of the list is no news to ask Spotify about" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    s.now_ms += tune("a").duration_ms - 5000
+    s.check_ms = s.now_ms + 60_000
+    receive(mut s, .Heard { now: .Some(heard(playing("b", 0), s.now_ms)) }, mut cmds)
+    s.now_ms += 5000
+    assert s.track() == .Some(tune("b")) && asks_now(mut s) == 0
+}
+
+test "a phone that takes over is believed at once, and so is Spotify when Soloist falls silent" {
+    for deaf in [false, true] {
+        let s = hearing()
+        let cmds = ui.Cmds.new<Msg>()
+        receive(mut s, .Heard { now: if deaf { .None } else { .Some(heard(playing("b", 0))) } }, mut cmds)
+        s.now_ms += 700
+        assert asks_now(mut s) == 1
+        let phone = systol.api.Device { id: "phone", name: "Phone", volume: .Some(5) }
+        receive(mut s, .Player { turn: s.turn, player: .Some(systol.api.Player { device: .Some(phone), ..playing("b", 9000) }) }, mut cmds)
+        // The songs that come next may be others there.
+        assert s.volume_now() == .Some(5) && s.outbox.contains(.Queue)
+        s.outbox = []
+        update(mut s, .Next, mut cmds)
+        assert s.outbox.contains(.Do { command: .Next })
+    }
+}
+
+test "a press goes to Soloist, and nothing flickers until its news is complete" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    s.outbox = []
+    update(mut s, .TogglePlay, mut cmds)
+    assert s.outbox == [.Do { command: .Pause, here: true }] && !s.playing()
+    // Something else changed just before, and the pause is not in it yet.
+    receive(mut s, .Heard { now: .Some(systol.socket.Now { volume: 30, ..heard(playing("a", 5000)) }) }, mut cmds)
+    assert !s.playing()
+    receive(mut s, .Done, mut cmds)
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    assert !s.playing() && s.rest_ms() == .Some(300)
+    s.now_ms += 260
+    receive(mut s, .Heard { now: .Some(heard(systol.api.Player { playing: false, ..playing("a", 5100) })) }, mut cmds)
+    s.now_ms += 40
+    update(mut s, .Tick, mut cmds)
+    assert !s.playing() && s.progress() == 5100 && s.settles_ms.is_none()
+}
+
+test "a press that changed nothing gives way to what Soloist said last" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Next, mut cmds)
+    assert s.track() == .Some(tune("b"))
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    s.now_ms += 1999
+    update(mut s, .Tick, mut cmds)
+    assert s.track() == .Some(tune("b"))
+    s.now_ms += 1
+    update(mut s, .Tick, mut cmds)
+    assert s.track() == .Some(tune("a"))
+    // Spotify gets the next ones for a while.
+    s.outbox = []
+    update(mut s, .Next, mut cmds)
+    assert s.outbox.contains(.Do { command: .Next })
+}
+
+test "Soloist need not say that it already was this loud" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .VolumeTo { percent: 40 }, mut cmds)
+    update(mut s, .VolumeRested, mut cmds)
+    assert s.outbox.contains(.Do { command: .Volume { percent: 40 }, here: true })
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    s.now_ms += 5000
+    update(mut s, .Tick, mut cmds)
+    assert s.trust && s.volume_now() == .Some(40)
+}
+
+test "what follows a list sent to Spotify goes there too, until Soloist plays it" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    s.tracks = [tune("x")]
+    s.source = .Liked
+    s.outbox = []
+    update(mut s, .PlayRow { at: 0 }, mut cmds)
+    update(mut s, .TogglePlay, mut cmds)
+    // Soloist would pause the old song, and then start the new one.
+    assert s.outbox.contains(.Do { command: .PlayTracks { uris: ["spotify:track:x"] } }) && s.outbox.contains(.Do { command: .Pause })
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    receive(mut s, .Heard { now: .Some(heard(systol.api.Player { playing: false, ..playing("x", 0) })) }, mut cmds)
+    s.now_ms += 300
+    update(mut s, .Tick, mut cmds)
+    s.outbox = []
+    update(mut s, .TogglePlay, mut cmds)
+    assert s.outbox == [.Do { command: .Resume, here: true }]
+}
+
+test "a break of Spotify leaves the buttons of this Mac alone" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Failed { fault: .RateLimited { secs: 600 }, visit: .None, unliked: .None, poll: false }, mut cmds)
+    s.tracks = [tune("x")]
+    s.outbox = []
+    s.notice = ""
+    update(mut s, .TogglePlay, mut cmds)
+    update(mut s, .VolumeTo { percent: 20 }, mut cmds)
+    assert s.outbox == [.Do { command: .Pause, here: true }] && s.notice.is_empty()
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    update(mut s, .VolumeRested, mut cmds)
+    assert s.outbox[1] == .Do { command: .Volume { percent: 20 }, here: true }
+    receive(mut s, .Finished { lane: .Presses }, mut cmds)
+    // The next song has a heart too. It is asked for after the break.
+    s.now_ms += 5000
+    s.outbox = []
+    receive(mut s, .Heard { now: .Some(heard(playing("b", 0))) }, mut cmds)
+    s.now_ms += 400
+    update(mut s, .Tick, mut cmds)
+    assert s.track() == .Some(tune("b")) && s.outbox.is_empty()
+    update(mut s, .PlayRow { at: 0 }, mut cmds)
+    assert s.outbox.is_empty() && s.notice.starts_with("Spotify is limiting Systol")
+    s.now_ms = s.break_ms
+    update(mut s, .Tick, mut cmds)
+    assert s.outbox == [.Player { turn: s.turn }]
+    receive(mut s, .Player { turn: s.turn, player: on_mac(playing("b", 9000)) }, mut cmds)
+    assert s.track() == .Some(tune("b")) && s.outbox.contains(.IsLiked { uri: "spotify:track:b" })
+}
+
+test "a Soloist that names no song leaves it to Spotify" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Heard { now: .Some(heard(systol.api.Player {})) }, mut cmds)
+    assert s.track() == .Some(tune("a")) && asks_now(mut s) == 1
+}
+
+/// A song as Soloist names it before it knows its title.
+fn bare(id: str) -> systol.api.Track { systol.api.Track { title: "", ..tune(id) } }
+
+test "a song Soloist has no title for gets it from the window, or else from Spotify" {
+    let s = hearing()
+    let cmds = ui.Cmds.new<Msg>()
+    s.tracks = [tune("x")]
+    s.now_ms += 10_000
+    s.outbox = []
+    let now = systol.socket.Now { queue: [bare("b"), bare("z")], ..heard(systol.api.Player { track: .Some(bare("x")), ..playing("a", 0) }) }
+    receive(mut s, .Heard { now: .Some(now.clone()) }, mut cmds)
+    assert s.track() == .Some(tune("x")) && s.queue[0] == tune("b") && s.queue[1].title == "Untitled"
+    let asked: u64 = 0
+    receive(mut s, .Heard { now: .Some(systol.socket.Now { volume: 41, ..now.clone() }) }, mut cmds)
+    for j in s.outbox { if j is .Queue { asked += 1 } }
+    assert asked == 1
+    receive(mut s, .Queue { tracks: [tune("z")] }, mut cmds)
+    assert s.queue == [tune("b"), tune("z")]
+    // The song itself is asked about with a look at the player.
+    receive(mut s, .Heard { now: .Some(systol.socket.Now { player: systol.api.Player { track: .Some(bare("n")), ..playing("a", 0) }, ..now }) }, mut cmds)
+    assert (if s.track() is .Some(t) { t.title } else { "" }) == "Untitled"
+    s.now_ms += 700
+    assert asks_now(mut s) == 1
+    receive(mut s, .Player { turn: s.turn, player: on_mac(playing("n", 0)) }, mut cmds)
+    assert s.track() == .Some(tune("n"))
+}

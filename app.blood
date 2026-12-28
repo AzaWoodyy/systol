@@ -140,6 +140,16 @@ pub struct Sight { pub y: f32 = 0.0, pub w: f32 = 1120.0, pub h: f32 = 760.0 }
 @derive(Copy)
 pub struct Lost { pub tries: u64 = 0, pub at_ms: Option<u64> = .None }
 
+/// Why Soloist may not be playing what it says it plays.
+@derive(Copy, Eq, Show)
+pub enum Doubt {
+    No
+    /// It told of a change that nobody asked for here.
+    News
+    /// Spotify said something else once. One of them may have been a moment behind.
+    Differs
+}
+
 pub struct State {
     pub account: Account = .Checking
     pub demo: bool = false
@@ -227,6 +237,27 @@ pub struct State {
     pub devices: Vec<systol.api.Device> = []
 
     pub speaker: systol.speaker.Speaker = .Off
+    /// What Soloist said last, or `.None` when it cannot be heard. See [[State.hears]].
+    pub heard: Option<systol.socket.Now> = .None
+    /// After a command, when to believe Soloist again: until then the window shows what the command will bring.
+    pub settles_ms: Option<u64> = .None
+    /// Soloist said something since the last command.
+    pub fresh: bool = false
+    /// The last command went to Spotify and has not settled. Soloist would get the next one first.
+    pub far: bool = false
+    /// Spotify said that this Mac plays what Soloist says it plays. Soloist alone cannot tell: it also shows what other
+    /// devices play, and says it is not the active one as soon as Spotify starts a song on it.
+    pub trust: bool = false
+    /// Not before this, because it did not do as told.
+    pub trust_from_ms: u64 = 0
+    /// When to have Spotify confirm it again. Behind a hidden window only a doubt is worth that.
+    pub check_ms: u64 = 0
+    pub doubt: Doubt = .No
+    /// The next songs as Spotify named them, for those Soloist has no title for, and the song they were asked for with.
+    pub names: Vec<systol.api.Track> = []
+    pub named: str = ""
+    /// How loud this Mac is. Soloist only tells of changes made here.
+    pub loud: Option<u64> = .None
     /// The setup page covers the library.
     pub setup: bool = false
     pub key: str = ""
@@ -308,6 +339,15 @@ priv const LOOK_HELD_MS: u64 = 700
 priv const LOOK_MOST_MS: u64 = 30_000
 /// The place in a song may be off by this much without anyone having moved it.
 priv const DRIFT_MS: u64 = 3_000
+/// What a song is called until its title is known.
+priv const UNTITLED: str = "Untitled"
+/// Soloist tells its news within a third of a second of taking a command, some of it in pieces.
+priv const PIECES_MS: u64 = 300
+/// It tells nothing when a command changed nothing. What it said last then stands.
+priv const NOTHING_NEW_MS: u64 = 2_000
+/// Between two looks at whether this Mac still is the device that plays. Another one that takes over is noticed at once,
+/// because the music stops here.
+priv const CHECK_MS: u64 = 60_000
 /// A player that just started takes about three seconds to bring back the last song.
 priv const ADOPTED_WITHIN_MS: u64 = 10_000
 priv const TRACKS_AT_ONCE: u64 = 100
@@ -358,6 +398,11 @@ pub fn State.ask(mut s: State, move job: systol.worker.Job) {
 priv fn State.poll_due_ms(s: State) -> Option<u64> {
     // A look that overtakes a command would show the state before it.
     if s.polling || s.open_presses > 0 { return .None }
+    if s.hears() {
+        // An answer about the song also has [[catch_up]] ask for the lists that got lost.
+        let at = if s.behind { std.num.min(s.poll_at_ms, s.check_ms) } else { s.check_ms }
+        return if s.hidden && !s.behind && s.doubt == .No { .None } else { .Some(std.num.max(at, s.break_ms)) }
+    }
     if !s.hidden { return .Some(std.num.max(s.poll_at_ms, s.break_ms)) }
     let .Some(p) = s.player else { return .None }
     if !p.playing { return .None }
@@ -365,6 +410,20 @@ priv fn State.poll_due_ms(s: State) -> Option<u64> {
     // Counted from the last news of the player: counted from now, a song that is over would never be due.
     .Some(std.num.max(std.num.max(s.poll_at_ms, s.break_ms), s.player_at_ms + left + AFTER_SONG_MS))
 }
+
+/// This Mac plays, and Soloist tells what. Nobody has to ask Spotify, and what it still answers is older.
+priv fn State.hears(s: State) -> bool { s.trust && s.speaker is .Ready { .. } && s.heard.is_some() }
+
+/// Spotify says that this Mac plays, and `player` is what Soloist says too.
+priv fn State.confirms(s: State, player: Option<systol.api.Player>) -> bool {
+    let .Ready { device } = s.speaker else { return false }
+    let (.Some(now), .Some(p)) = (s.heard.clone(), player.clone()) else { return false }
+    let (.Some(here), .Some(there), .Some(d)) = (now.player.track, p.track, p.device) else { return false }
+    now.signed_in && d.id == device && here.uri == there.uri && now.player.playing == p.playing
+}
+
+/// Soloist takes the next command.
+priv fn State.obeyed(s: State) -> bool { s.hears() && !s.far }
 
 /// After “Not now”, only the list of devices looks for the player. Whoever pairs it comes back to the window.
 priv fn State.seeks_speaker(s: State) -> bool { s.speaker is .Starting || s.speaker is .Unpaired && s.setup && !s.hidden }
@@ -377,6 +436,7 @@ pub fn State.rest_ms(s: State) -> Option<u64> {
     // The clock and the progress line move once a second.
     if s.playing() && !s.hidden { at = .Some(std.num.min(at ?? s.now_ms + 1000, s.now_ms + 1000)) }
     if !s.hidden && s.next_line_ms() is .Some(ms) { at = .Some(std.num.min(at ?? ms, ms)) }
+    if s.settles_ms is .Some(ms) && s.heard.is_some() { at = .Some(std.num.min(at ?? ms, ms)) }
     if s.again_ms() is .Some(ms) { at = .Some(std.num.min(at ?? ms, ms)) }
     if at is .Some(ms) { .Some(std.num.max(ms.saturating_sub(s.now_ms), 20)) } else { .None }
 }
@@ -791,12 +851,25 @@ priv fn command(mut s: State, move c: systol.worker.Command) {
         s.row = row.clone()
         if s.player.take() is .Some(p) { p.context = context.clone(); s.player = .Some(p) }
     }
-    if c is .MoveTo { .. } { s.ask(.Do { command: c }); return }
+    if c is .MoveTo { .. } { send(mut s, c); return }
     if started.is_some() {
         s.held = []
         if s.awaits() { s.speaker_look_ms = s.now_ms; s.held.push(c); return }
     }
-    if s.held.is_empty() { s.ask(.Do { command: c }) } else { s.held.push(c) }
+    if s.held.is_empty() { send(mut s, c) } else { s.held.push(c) }
+}
+
+/// Sends `c` to Soloist when this Mac plays and it has a word for it, and to Spotify otherwise.
+priv fn send(mut s: State, move c: systol.worker.Command) {
+    let here = s.obeyed() && !systol.socket.words(c).is_empty()
+    // Where it plays next is for Spotify to say.
+    if c is .MoveTo { .. } { s.trust = false }
+    s.far = !here
+    s.fresh = false
+    // It says nothing when it already was this loud.
+    if here && c is .Volume { percent } { s.loud = .Some(percent); s.fresh = true }
+    s.settles_ms = .Some(s.now_ms + ADOPTED_WITHIN_MS)
+    s.ask(.Do { command: c, here })
 }
 
 /// This Mac is about to be able to play, and no other device is known to. Spotify would refuse a song until then.
@@ -808,7 +881,7 @@ priv fn let_go(mut s: State) {
     // The song starts now, and not when Play was pressed.
     s.player_at_ms = s.now_ms
     s.woke_ms = .Some(s.now_ms)
-    for c in std.mem.take(mut s.held) { s.ask(.Do { command: c.clone() }) }
+    for c in std.mem.take(mut s.held) { send(mut s, c.clone()) }
 }
 
 /// Pause, before the song that waited was sent: it rests, and Spotify never hears of it.
@@ -912,8 +985,8 @@ priv fn State.here(s: State) -> bool {
 }
 
 priv fn ask_queue(mut s: State) {
-    // Spotify's would be empty.
-    if s.resting { return }
+    // Spotify's would be empty, or older than what Soloist says.
+    if s.resting || s.hears() { return }
     s.queue_turn = s.turn
     s.ask(.Queue)
 }
@@ -921,7 +994,9 @@ priv fn ask_queue(mut s: State) {
 priv fn ask_liked(mut s: State) {
     s.liked = .None
     let .Some(t) = s.track() else { return }
-    if t.uri.starts_with("spotify:track:") { s.ask(.IsLiked { uri: t.uri }) }
+    if !t.uri.starts_with("spotify:track:") { return }
+    // Soloist goes on to the next song during a break too.
+    if s.now_ms < s.break_ms { s.behind = true; s.unheard = true } else { s.ask(.IsLiked { uri: t.uri }) }
 }
 
 /// Passes the volume on while the hand still moves it, a few times a second, and its last value always.
@@ -931,7 +1006,7 @@ priv fn tell_volume(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.awaits() { s.volume_waits = true; return }
     if s.volume_rests || s.volume_told == s.volume { return }
     s.volume_rests = true
-    let left = s.break_ms.saturating_sub(s.now_ms)
+    let left = if s.obeyed() { 0 } else { s.break_ms.saturating_sub(s.now_ms) }
     cmds.after(std.time.millis(if left > 0 { left.to_i64() } else { VOLUME_REST_MS }), .VolumeRested)
     // Behind an answer that is late, steps would only pile up. No look at the player either: it would
     // come back with the volume from before.
@@ -969,6 +1044,9 @@ priv fn Msg.commands(m: Msg) -> bool {
         _ => false
     }
 }
+
+/// Of those, the ones Soloist takes without Spotify's Web API.
+priv fn Msg.stays(m: Msg) -> bool { m is .Enqueue { .. } | .TogglePlay | .Next | .Previous | .SeekTo { .. } | .Shuffle | .Repeat }
 
 /// What a media key or Control Center asks for. The lowest three bits count from 1: play, pause, one for both,
 /// next, previous, and a place in the song, whose milliseconds are in the bits above.
@@ -1015,13 +1093,14 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // A press that comes with the end of the sign-in.
     if s.account is .Out && !msg.outside() { return }
     // It would be refused, and the window would show it as done until the break is over.
-    if s.now_ms < s.break_ms && msg.commands() {
+    if s.now_ms < s.break_ms && msg.commands() && !(s.obeyed() && msg.stays()) {
         let secs = (s.break_ms - s.now_ms + 999) / 1000
         say(mut s, explain(s, .RateLimited { secs }), mut cmds)
         return
     }
     match msg {
         .Tick => if s.account is .In {
+            if s.settles_ms is .Some(at) && s.now_ms >= at { settle(mut s) }
             if s.poll_due_ms() is .Some(at) && s.now_ms >= at { poll(mut s) }
             if s.seeks_speaker() && s.now_ms >= s.speaker_look_ms {
                 if s.speaker is .Starting && s.now_ms >= s.speaker_since_ms + PAIRED_WITHIN_MS { s.speaker = .Unpaired; s.setup = true }
@@ -1272,6 +1351,7 @@ priv fn failed(mut s: State, fault: systol.session.Fault, visit: Option<u64>, un
     if !poll && visit.is_none() && unliked.is_none() && s.volume == s.volume_told && !(fault is .RateLimited { .. }) { s.volume = .None }
     if unliked is .Some(was) && s.track() is .Some(t) && t.uri == was.0 { s.liked = .Some(was.1) }
     s.poll_at_ms = s.now_ms + if s.misses < MISSES { POLL_PLAYING_MS } else { POLL_IDLE_MS }
+    s.check_ms = if poll { s.poll_at_ms } else { std.num.min(s.check_ms, s.now_ms + SETTLE_MS) }
     if !poll && visit.is_none() { s.unheard = true; s.woke_ms = .None }
     match fault {
         .SignedOut | .Nobody => signed_out(mut s, mut cmds)
@@ -1318,6 +1398,12 @@ priv fn signed_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.unkept = true
     s.setup = false
     s.adopted_ms = .None
+    s.heard = .None
+    s.trust = false
+    s.settles_ms = .None
+    s.far = false
+    s.names = []
+    s.named = ""
     s.polling = false
     s.misses = 0
     s.behind = false
@@ -1416,6 +1502,8 @@ priv fn hear(mut s: State, news: systol.speaker.News) {
         .Stopped { why } => {
             s.speaker = .Failed { why: why.clone() }
             s.setup = true
+            s.heard = .None
+            s.trust = false
             s.ask(.Fallback { device: "" })
         }
     }
@@ -1432,7 +1520,122 @@ priv fn find_speaker(mut s: State) {
         s.ask(.Fallback { device: d.id.clone() })
         break
     }
+    see_heard(mut s)
     adopt(mut s)
+}
+
+/// Takes in what Soloist says now. Right after a command it waits: the pieces of its news come one by one.
+priv fn listen(mut s: State, move now: Option<systol.socket.Now>) {
+    let old = std.mem.replace(mut s.heard, now)
+    s.fresh = true
+    let .Some(new) = s.heard.clone() else {
+        distrust(mut s)
+        return
+    }
+    let was = old ?? systol.socket.Now {}
+    // It just signed in, so the account knows it from now on.
+    if !was.signed_in && new.signed_in && s.seeks_speaker() { s.speaker_look_ms = std.num.max(s.now_ms, s.break_ms) }
+    if s.hears() && was.volume != new.volume { s.loud = .Some(new.volume) }
+    if s.settles_ms is .Some(at) { if s.open_presses == 0 { s.settles_ms = .Some(std.num.min(at, s.now_ms + PIECES_MS)) }; return }
+    // The look may have come before Soloist had the song.
+    if !s.trust && s.now_ms < s.asked_ms + POLL_PLAYING_MS && !s.polling && s.confirms(s.player) { believe(mut s) }
+    if !s.hears() { return }
+    // Nobody asked for this here: another device may have taken over.
+    let left = if was.player.track is .Some(t) { t.duration_ms.saturating_sub(s.progress()) } else { 0 }
+    let over = was.player.playing && left < DRIFT_MS
+    if (was.player.playing != new.player.playing || was.active && !new.active || was.player.track != new.player.track) && !over {
+        s.doubt = .News
+        s.check_ms = std.num.min(s.check_ms, s.now_ms + SETTLE_MS)
+    }
+    see_heard(mut s)
+}
+
+/// Follows Soloist from now on.
+priv fn believe(mut s: State) {
+    if s.resting || s.now_ms < s.trust_from_ms { return }
+    if !s.trust { s.loud = s.volume_now() }
+    s.trust = true
+    s.doubt = .No
+    s.check_ms = s.now_ms + CHECK_MS
+}
+
+/// Back to asking Spotify, at once, also for what comes next.
+priv fn distrust(mut s: State) {
+    if !s.trust { return }
+    s.trust = false
+    s.turn += 1
+    s.calm_looks = 0
+    s.poll_at_ms = std.num.max(s.now_ms, s.break_ms)
+}
+
+/// The last command has done what it will.
+priv fn settle(mut s: State) {
+    s.settles_ms = .None
+    see_heard(mut s)
+    // Soloist took it and nothing came of it. For a while Spotify gets them again.
+    if !s.far && !s.fresh { s.trust_from_ms = s.now_ms + CHECK_MS; distrust(mut s) }
+    s.far = false
+}
+
+/// Takes in what Spotify says while Soloist is followed. False when it is to be believed over Soloist.
+priv fn checked(mut s: State, turn: u64, player: Option<systol.api.Player>) -> bool {
+    s.poll_at_ms = s.now_ms + POLL_IDLE_MS
+    // From before the last command, or in the middle of it.
+    if turn != s.turn || s.settles_ms.is_some() { s.check_ms = s.now_ms + SETTLE_MS; return true }
+    if s.confirms(player) {
+        believe(mut s)
+        if player is .Some(p) && p.track is .Some(t) && s.track() is .Some(shown) && shown.title == UNTITLED { s.names.push(t.clone()) }
+        if player is .Some(p) && p.device is .Some(d) && s.volume.is_none() { s.loud = d.volume }
+        see_heard(mut s)
+        return true
+    }
+    // One of them may be a moment behind the other.
+    let same = if s.speaker is .Ready { device } && player is .Some(p) && p.device is .Some(d) { d.id == device } else { false }
+    if same && s.doubt != .Differs { s.doubt = .Differs; s.check_ms = s.now_ms + LOOK_MS; return true }
+    s.trust = false
+    s.turn += 1
+    false
+}
+
+/// `t` as the window or Spotify knows it, when Soloist has no title for it.
+priv fn name(s: State, move t: systol.api.Track) -> systol.api.Track {
+    if !t.title.is_empty() { return t }
+    if s.track() is .Some(shown) && shown.uri == t.uri && shown.title != UNTITLED { return shown }
+    for known in s.names { if known.uri == t.uri { return known.clone() } }
+    for known in s.queue { if known.uri == t.uri && known.title != UNTITLED { return known.clone() } }
+    for known in s.tracks { if known.uri == t.uri { return known.clone() } }
+    t
+}
+
+/// Shows what Soloist said last.
+priv fn see_heard(mut s: State) {
+    if !s.hears() || !s.held.is_empty() { return }
+    let .Some(now) = s.heard.clone() else { return }
+    // Then it lost its song, or another device plays.
+    if now.player.track.is_none() { distrust(mut s); return }
+    let id = if s.speaker is .Ready { device } { device.clone() } else { return }
+    let mac = systol.api.Device { id, name: systol.speaker.NAME, active: true, volume: s.loud }
+    let missing = false
+    if now.player.track.take() is .Some(t) {
+        let t = name(s, t)
+        if t.title.is_empty() { t.title = UNTITLED; s.doubt = .News; s.check_ms = std.num.min(s.check_ms, s.now_ms + SETTLE_MS) }
+        now.player.track = .Some(t)
+    }
+    let next: Vec<systol.api.Track> = []
+    for t in now.queue {
+        let t = name(s, t.clone())
+        if t.title.is_empty() { t.title = UNTITLED; missing = true }
+        next.push(t)
+    }
+    now.queue = next
+    // Soloist takes a song it did not start itself to be at its start, until it plays on. One that starts over is past its end.
+    let goes_on = if s.track() is .Some(t) && now.player.track is .Some(new) { t.uri == new.uri && s.progress() + DRIFT_MS < t.duration_ms } else { false }
+    if goes_on && now.player.progress_ms == 0 && now.player.playing == s.playing() { now.player.progress_ms = s.progress(); now.at_ms = s.now_ms }
+    see_player(mut s, .Some(systol.api.Player { device: .Some(mac), ..now.player }))
+    s.player_at_ms = now.at_ms
+    let uri = if s.track() is .Some(t) { t.uri } else { "" }
+    if missing && s.named != uri && s.now_ms >= s.break_ms { s.named = uri; s.ask(.Queue) }
+    if s.queue != now.queue { s.queue = now.queue; s.unkept = true; want_queue(mut s) }
 }
 
 /// Brings back the last song on this Mac, paused, when no device holds it.
@@ -1473,14 +1676,22 @@ priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg
         .Player { turn, player } => {
             s.polling = false
             s.misses = 0
+            let told = s.hears()
+            if told && checked(mut s, turn, player) { catch_up(mut s); return }
             if !s.held.is_empty() {
                 // The song that waits stays on screen. All that counts is a device that could play it.
                 if player is .Some(new) && new.device.is_some() && s.player.take() is .Some(p) { p.device = new.device.clone(); s.player = .Some(p) }
                 s.poll_at_ms = s.now_ms + LOOK_MS
-            } else if turn == s.turn { see_player(mut s, player); adopt(mut s) }
+            } else if told || turn == s.turn {
+                let same = s.confirms(player)
+                see_player(mut s, player)
+                if same { believe(mut s); if s.settles_ms.is_none() { see_heard(mut s) } }
+                adopt(mut s)
+            }
             catch_up(mut s)
         }
         .Queue { tracks } => {
+            if s.hears() { s.names = tracks; if s.settles_ms.is_none() { see_heard(mut s) }; return }
             // From before the last command, it would bring back a song that left the queue. The look after it asks again.
             if s.queue_turn != s.turn { return }
             s.queue = tracks
@@ -1490,6 +1701,7 @@ priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg
         }
         .Devices { all } => { s.devices = all; find_speaker(mut s) }
         .Speaker { news } => if s.account is .In { hear(mut s, news) }
+        .Heard { now } => if s.account is .In { listen(mut s, now) }
         .PlayerKept => say(mut s, "The player's key is still on this Mac. Delete ~/Library/Application Support/Systol/soloist", mut cmds)
         .Tracks { visit, offset, page } => {
             if visit == AHEAD_LIKED {
@@ -1520,9 +1732,13 @@ priv fn take_in(mut s: State, move r: systol.worker.Reply, mut cmds: ui.Cmds<Msg
             s.asking = false
             if s.lyrics_on && s.track() is .Some(t) && t.uri == uri { s.words = .Here { sheet } } else { want_words(mut s) }
         }
-        .Done => s.poll_at_ms = s.now_ms + SETTLE_MS
+        // Soloist tells by itself.
+        .Done => if !s.hears() { s.poll_at_ms = s.now_ms + SETTLE_MS }
         .Liked { uri, on } => if s.track() is .Some(t) && t.uri == uri { s.liked = .Some(on) }
         .Failed { fault, visit, unliked, poll, unasked } => failed(mut s, fault, visit, unliked, poll, unasked, mut cmds)
-        .Finished { lane } => if lane is .Presses { s.open_presses -= 1 }
+        .Finished { lane } => if lane is .Presses {
+            s.open_presses -= 1
+            if s.open_presses == 0 && s.settles_ms.is_some() { s.settles_ms = .Some(s.now_ms + if s.fresh { PIECES_MS } else { NOTHING_NEW_MS }) }
+        }
     }
 }

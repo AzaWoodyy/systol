@@ -95,7 +95,11 @@ test "answers may come packed" {
         let _ = jobs.send(.Queue)
         std.sync.Channel.close(jobs)
         let session = signed_in()
-        run(session, jobs, replies)
+        let asks = std.sync.Channel.new<systol.socket.Ask>(0)
+        let answers = std.sync.Channel.new<systol.socket.Answer>(0)
+        run(session, asks, answers, jobs, replies)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
         let _ = std.sync.Mutex.into_inner(move session)
         assert saved(replies) == "second"
         assert (if replies.try_recv() is .Ok(.Queue { tracks }) { tracks.len() } else { 0 }) == 1
@@ -147,7 +151,11 @@ test "each job ends with one Finished, failed or not" {
         let _ = jobs.send(.Queue)
         std.sync.Channel.close(jobs)
         let session = std.sync.Mutex.new(systol.session.Session.new())
-        run(session, jobs, replies)
+        let asks = std.sync.Channel.new<systol.socket.Ask>(0)
+        let answers = std.sync.Channel.new<systol.socket.Answer>(0)
+        run(session, asks, answers, jobs, replies)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
         let _ = std.sync.Mutex.into_inner(move session)
         let told: Vec<str> = []
         while replies.try_recv() is .Ok(reply) {
@@ -173,15 +181,19 @@ test "a command Spotify stumbles over is sent once more, unless a second one cou
         let jobs = std.sync.Channel.new<Job>(0)
         let replies = std.sync.Channel.new<Reply>(0)
         let session = signed_in()
+        let asks = std.sync.Channel.new<systol.socket.Ask>(0)
+        let answers = std.sync.Channel.new<systol.socket.Answer>(0)
         let cases: Vec<(Command, u64)> = [(.Resume, 2), (.Next, 1), (.Pause, 1)]
         for (c, tries) in cases {
             let before = http.ClientStubCtrl.requests().len()
-            assert (try answer(session, .Do { command: c.clone() }, jobs, replies)).is_err()
+            assert (try answer(session, asks, answers, .Do { command: c.clone() }, jobs, replies)).is_err()
             let after = http.ClientStubCtrl.requests().len()
             // The first one also fetched a token.
             assert after - before == if before == 0 { tries + 1 } else { tries }
         }
-        assert (try answer(session, .Do { command: .Resume }, jobs, replies)).err() == .Some(.Stumbled { why: "Server error" })
+        assert (try answer(session, asks, answers, .Do { command: .Resume }, jobs, replies)).err() == .Some(.Stumbled { why: "Server error" })
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
         let _ = std.sync.Mutex.into_inner(move session)
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move replies)
@@ -274,7 +286,11 @@ test "coming back fetches the token before any list asks for it" {
         let replies = std.sync.Channel.new<Reply>(0)
         let _ = jobs.send(.Restore { client_id: "id", refresh: "first" })
         std.sync.Channel.close(jobs)
-        run(session, jobs, replies)
+        let asks = std.sync.Channel.new<systol.socket.Ask>(0)
+        let answers = std.sync.Channel.new<systol.socket.Answer>(0)
+        run(session, asks, answers, jobs, replies)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
         assert http.ClientStubCtrl.requests().len() == 1 && replies.try_recv() is .Ok(.SignedIn) && replies.try_recv() is .Ok(.Finished { .. })
         // The old one no longer works, so the new one is saved even if the window closes now.
         assert saved(replies) == "second"
@@ -310,7 +326,11 @@ test "a shorter break does not cut a longer one, and a sign-out ends what was as
         let replies = std.sync.Channel.new<Reply>(0)
         let _ = jobs.send(.SignOut)
         std.sync.Channel.close(jobs)
-        run(session, jobs, replies)
+        let asks = std.sync.Channel.new<systol.socket.Ask>(0)
+        let answers = std.sync.Channel.new<systol.socket.Answer>(0)
+        run(session, asks, answers, jobs, replies)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
         assert std.sync.Mutex.into_inner(move session).ends == 1
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move replies)
@@ -326,7 +346,11 @@ test "coming back with a sign-in Spotify has ended says so" {
         let _ = jobs.send(.Restore { client_id: "id", refresh: "first" })
         let _ = jobs.send(.Queue)
         std.sync.Channel.close(jobs)
-        run(session, jobs, replies)
+        let asks = std.sync.Channel.new<systol.socket.Ask>(0)
+        let answers = std.sync.Channel.new<systol.socket.Answer>(0)
+        run(session, asks, answers, jobs, replies)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
         assert replies.try_recv() is .Ok(.SignedIn) && replies.try_recv() is .Ok(.Finished { .. })
         assert saved(replies) == "" && replies.try_recv() is .Ok(.Failed { fault: .SignedOut, .. })
         let _ = std.sync.Mutex.into_inner(move session)
@@ -344,7 +368,11 @@ test "a sign-in given up for the next job signs nobody out" {
         let _ = jobs.send(.SignIn { client_id: "other" })
         let _ = jobs.send(.Interrupt)
         std.sync.Channel.close(jobs)
-        run(session, jobs, replies)
+        let asks = std.sync.Channel.new<systol.socket.Ask>(0)
+        let answers = std.sync.Channel.new<systol.socket.Answer>(0)
+        run(session, asks, answers, jobs, replies)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
         assert replies.try_recv() is .Ok(.OpenBrowser { .. })
         assert replies.try_recv() is .Ok(.Done)
         assert std.sync.Mutex.into_inner(move session).client_id == "id"
