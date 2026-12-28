@@ -81,7 +81,15 @@ test "every control of the first page that Tab reaches shows it" {
     let page = blind(mut w, mut s, 60)
     assert page == ""
     s.taste = .Missing
+    w.invalidate()
     settle(mut w, mut s, mut sh, mut ns)
     let ask = blind(mut w, mut s, 50)
     assert ask == ""
+    // The browser may never answer, so the way there stays.
+    for _ in 0..2u64 {
+        s.outbox = []
+        press(mut w, mut s, home().child("top").child("ask").child("allow"), 0.5)
+        assert s.taste is .Asked && s.outbox == [.SignIn { client_id: "" }]
+        settle(mut w, mut s, mut sh, mut ns)
+    }
 }

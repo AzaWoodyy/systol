@@ -126,6 +126,12 @@ test "Back from a playlist opened on the first page leads there, and from anothe
     s.outbox = []
     update(mut s, .Back, mut cmds)
     assert s.source is .Home && s.outbox.is_empty() && s.title() == "Home"
+    // A song liked in there is on the page after the way back.
+    update(mut s, .Go { source: .Playlist(list("p")) }, mut cmds)
+    s.likes_stale = true
+    s.outbox = []
+    update(mut s, .Back, mut cmds)
+    assert s.outbox == [.Open { visit: AHEAD_LIKED, source: .Liked, offset: 0 }]
     receive(mut s, .Covers { visit: AHEAD_LISTS, offset: 0, page: systol.api.CollectionPage { items: [list("p")] } }, mut cmds)
     update(mut s, .Go { source: .Playlists }, mut cmds)
     update(mut s, .Go { source: .Playlist(list("p")) }, mut cmds)

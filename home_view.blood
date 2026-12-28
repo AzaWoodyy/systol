@@ -221,6 +221,7 @@ priv fn taste(s: systol.app.State, width: f32, mut v: ui.View<systol.app.Msg>) {
         let muted = look.muted
         if s.taste is .Asked { para(mut v, "t", "Finish in your browser. This page follows along.", std.num.min(width, 640.0), 13.0, muted) }
         else { para(mut v, "t", "Spotify has to allow Systol to see what you play. It asks once, in your browser.", std.num.min(width, 640.0), 13.0, muted) }
-        if s.taste is .Missing { pill(mut v, look, "allow", "Continue in the browser", false, .AskTaste) }
+        // The answer in the browser may have been no, or never come.
+        pill(mut v, look, "allow", if s.taste is .Asked { "Open it again" } else { "Continue in the browser" }, false, .AskTaste)
     }
 }

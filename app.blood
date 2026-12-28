@@ -1466,6 +1466,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.source = home
             s.visit += 1
             want_near(mut s)
+            if s.source is .Home { refresh_home(mut s) }
         }
         .Land { flight } => if flight == s.flight { s.flying = .None }
         .More => if s.source.is_wall() {
