@@ -1,0 +1,111 @@
+namespace systol.view_tests
+
+/// The first page with everything on it.
+fn full_home() -> systol.app.State {
+    let s = house()
+    s.source = .Home
+    s.now_ms = 1_000_000
+    s.tracks = []
+    let all = songs(9)
+    s.home.likes = all.map { t => systol.home.Dated { track: t.clone(), at_ms: 900_000 } }
+    s.home.songs = s.home.likes.clone()
+    s.home.total = .Some(1_284)
+    s.home.top = all.clone()
+    s.home.year = all.clone()
+    s
+}
+
+fn home() -> ui.Id { stage().child("home") }
+
+test "the first page fills the window at every width, with both rows beside the liked songs full" {
+    for width in [960.0f32, 1120.0, 1512.0, 2560.0] {
+        let s = full_home()
+        s.sight.w = width
+        let w = ui.Scene.open<systol.app.Msg>(1024, width, 760.0)
+        let sh = ui.FakeShell {}
+        let ns: u64 = 0
+        settle(mut w, mut s, mut sh, mut ns)
+        let wall = home().child("wall")
+        let (likes, rest) = (w.rect_of(wall.child("likes")) ?? ui.Rect.zero(), w.rect_of(wall.child("rest")) ?? ui.Rect.zero())
+        assert likes.w > 300.0 && std.f32.abs(likes.h - rest.h) < 0.5 && rest.x > likes.x + likes.w
+        let (one, two) = (w.rect_of(wall.child("rest").child("one")) ?? ui.Rect.zero(), w.rect_of(wall.child("rest").child("two")) ?? ui.Rect.zero())
+        assert std.f32.abs(one.w - two.w) < 0.5 && one.x + one.w <= width - systol.view.SIDE + 0.5 && one.x + one.w > width - systol.view.SIDE - 20.0
+    }
+}
+
+test "the parts of the liked songs' tile answer by themselves, and the rest of it opens them" {
+    let s = full_home()
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    let tile = home().child("wall").child("likes")
+    press(mut w, mut s, tile.child("low").index(1), 0.5)
+    assert s.source is .Home && s.track() == .Some(s.home.top[1].clone())
+    settle(mut w, mut s, mut sh, mut ns)
+    press(mut w, mut s, tile.child("low").child("head").child("play").child("hit"), 0.5)
+    assert s.source is .Home && s.track() == .Some(s.home.top[0].clone())
+    settle(mut w, mut s, mut sh, mut ns)
+    press(mut w, mut s, tile.child("low").child("head").child("what"), 0.2)
+    assert s.source is .Liked
+}
+
+test "the round button on a cover plays it, and the cover opens it" {
+    let s = full_home()
+    s.lists.items = [systol.api.Collection { id: "p", uri: "spotify:playlist:p", title: "P" }]
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    let card = home().child("wall").child("rest").child("one").index(0)
+    // The button is there only while the pointer is on the cover.
+    let r = w.rect_of(card) ?? ui.Rect.zero()
+    w.input_with(mut s, .Move { x: r.x + 20.0, y: r.y + 20.0 }, systol.view.draw, on)
+    settle(mut w, mut s, mut sh, mut ns)
+    press(mut w, mut s, card.child("shy").child("play").child("hit"), 0.5)
+    assert s.source is .Home
+    assert s.starting.is_some()
+    settle(mut w, mut s, mut sh, mut ns)
+    press(mut w, mut s, card.child("what").child("cover"), 0.2)
+    assert s.source is .Playlist(_)
+}
+
+test "every control of the first page that Tab reaches shows it" {
+    let s = full_home()
+    s.lists.items = s.lists.items.slice(0, 7)
+    for i in 0..7u64 { s.lists.items[i].uri = "spotify:playlist:$i" }
+    let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 1400.0)
+    let sh = ui.FakeShell {}
+    let ns: u64 = 0
+    settle(mut w, mut s, mut sh, mut ns)
+    let page = blind(mut w, mut s, 60)
+    assert page == ""
+    s.taste = .Missing
+    w.invalidate()
+    settle(mut w, mut s, mut sh, mut ns)
+    let ask = blind(mut w, mut s, 50)
+    assert ask == ""
+    // The browser may never answer, so the way there stays.
+    for _ in 0..2u64 {
+        s.outbox = []
+        press(mut w, mut s, home().child("top").child("ask").child("allow"), 0.5)
+        assert s.taste is .Asked && s.outbox == [.SignIn { client_id: "" }]
+        settle(mut w, mut s, mut sh, mut ns)
+    }
+}
+
+test "the way back to the first page does not promise a wall of covers" {
+    let widths: Vec<f32> = []
+    for from in [systol.worker.Source.Home, .Playlists] {
+        let s = full_home()
+        s.source = .Album(systol.api.Collection { id: "a", uri: "spotify:album:a", title: "A" })
+        s.trail = [from.clone()]
+        let w = ui.Scene.open<systol.app.Msg>(512, 1120.0, 760.0)
+        let sh = ui.FakeShell {}
+        let ns: u64 = 0
+        settle(mut w, mut s, mut sh, mut ns)
+        widths.push((w.rect_of(stage().child("back0").child("back")) ?? ui.Rect.zero()).w)
+    }
+    // "Back" is shorter than "All covers".
+    assert widths[0] > 0.0 && widths[0] < widths[1]
+}

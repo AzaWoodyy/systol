@@ -36,15 +36,15 @@ fn songs(from: u64, n: u64) -> Vec<systol.api.Track> {
 
 fn lists() -> Vec<systol.api.Collection> {
     let out: Vec<systol.api.Collection> = []
-    for i in 0..LISTS.len { out.push(systol.api.Collection { id: LISTS[i].clone(), uri: "demo:list:${LISTS[i]}", title: LISTS[i].clone(), by: "You", owner: "you", art: "demo:${i + 4}" }) }
+    for i in 0..LISTS.len { out.push(systol.api.Collection { id: LISTS[i].clone(), uri: "spotify:playlist:${LISTS[i]}", title: LISTS[i].clone(), by: "You", owner: "you", art: "demo:${i + 4}" }) }
     // One without a cover, as Spotify has too.
-    out.push(systol.api.Collection { id: "empty", uri: "demo:list:empty", title: "Untitled no. 4", by: "You", owner: "you" })
+    out.push(systol.api.Collection { id: "empty", uri: "spotify:playlist:empty", title: "Untitled no. 4", by: "You", owner: "you" })
     out
 }
 
 fn records() -> Vec<systol.api.Collection> {
     let out: Vec<systol.api.Collection> = []
-    for i in 0..4u64 { out.push(systol.api.Collection { id: "$i", uri: "demo:album:$i", title: RECORDS[i].clone(), by: BANDS[i].clone(), art: "demo:$i" }) }
+    for i in 0..4u64 { out.push(systol.api.Collection { id: "$i", uri: "spotify:album:$i", title: RECORDS[i].clone(), by: BANDS[i].clone(), art: "demo:$i" }) }
     out
 }
 
@@ -57,7 +57,7 @@ struct Stage { player: systol.api.Player, at_ms: u64, queue: Vec<systol.api.Trac
 
 fn Stage.new(now: u64) -> Stage {
     Stage {
-        player: systol.api.Player { track: .Some(song(3)), playing: true, progress_ms: 61_000, device: .Some(speaker(false)) }
+        player: systol.api.Player { track: .Some(song(3)), playing: true, progress_ms: 61_000, device: .Some(speaker(false)), context: "spotify:playlist:Long drives" }
         at_ms: now, queue: songs(4, 8), likes: ["spotify:track:3"], piles: lists().map({ c => Pile { list: c.clone(), songs: songs(c.title.len(), 9) } })
     }
 }
@@ -97,11 +97,24 @@ fn Stage.obey(mut g: Stage, c: systol.worker.Command) {
         .Volume { percent } => if g.player.device.take() is .Some(d) { d.volume = .Some(percent); g.player.device = .Some(d) }
         .Shuffle { on } => g.player.shuffle = on
         .Repeat { mode } => g.player.repeat = mode
-        .PlayIn { track, .. } => g.play_from(track)
-        .PlayTracks { uris, .. } => if uris.len() > 0 { g.play_from(uris[0]) }
+        .PlayIn { context, track, .. } => { g.play_from(track); g.player.context = context.clone() }
+        .PlayTracks { uris, .. } => if uris.len() > 0 { g.play_from(uris[0]); g.player.context = "" }
         .MoveTo { device, .. } => { g.phone = device == "phone"; g.player.device = .Some(speaker(g.phone)) }
         .Enqueue { uri } => g.queue.insert(0, song(number(uri))) catch { std.NotFound => return }
     }
+}
+
+/// What was played before the demo began.
+fn Stage.plays(g: Stage) -> Vec<systol.api.Play> {
+    let out: Vec<systol.api.Play> = []
+    let (all, discs) = (lists(), records())
+    for i in 0..10u64 {
+        let list = if i % 3 == 1 { discs[i / 3].clone() } else { all[i + 1].clone() }
+        // The songs of a record are every fourth.
+        let track = if i % 3 == 1 { song(i / 3 + 8) } else { song(i * 5 + 5) }
+        out.push(systol.api.Play { track, at_ms: g.at_ms.saturating_sub((i * i * 2 + 1) * 3_600_000), context: list.uri.clone() })
+    }
+    out
 }
 
 fn holds(text: str, part: str) -> bool { std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(part)) }
@@ -145,7 +158,14 @@ fn Stage.answer(mut g: Stage, job: systol.worker.Job) -> systol.worker.Reply {
                 .Tracks { visit, offset, page: systol.api.TrackPage { tracks } }
             }
             .Playlist(c) => .Tracks { visit, offset, page: systol.api.TrackPage { tracks: if g.piles.find({ p => p.list.id == c.id }) is .Some(p) { p.songs.clone() } else { [] } } }
-            .Liked => .Tracks { visit, offset, page: systol.api.TrackPage { tracks: songs(offset, 24), next: if offset < 48 { .Some(offset + 24) } else { .None } } }
+            .Liked => {
+                // One every six days, for more than a year.
+                let tracks = songs(offset, 24)
+                for i in 0..24 { tracks[i].added = std.time.format_rfc3339(std.time.Timestamp { ns: (g.at_ms.saturating_sub(((offset + i) * 6 + 1) * systol.home.DAY_MS) * 1_000_000).to_i64() }) }
+                .Tracks { visit, offset, page: systol.api.TrackPage { tracks, next: if offset < 48 { .Some(offset + 24) } else { .None }, total: .Some(72) } }
+            }
+            // The window asks for its parts, and never for the page itself.
+            .Home => .Done
         }
         .Do { command, .. } => { g.obey(command); .Done }
         .IsLiked { uri } => .Liked { uri: uri.clone(), on: g.likes.contains(uri) }
@@ -154,6 +174,9 @@ fn Stage.answer(mut g: Stage, job: systol.worker.Job) -> systol.worker.Reply {
             .Liked { uri: uri.clone(), on }
         }
         .Me => .Me { id: "you" }
+        .Recent => .Recent { plays: g.plays() }
+        .Top => .Top { tracks: [song(5), song(3), song(10), song(6), song(16), song(9), song(1), song(23), song(8)] }
+        .Name { .. } => .Done
         .MakeList { name, track } => {
             let list = systol.api.Collection { id: "made${g.piles.len()}", uri: "", title: name.clone(), by: "You", owner: "you" }
             g.piles.insert(0, Pile { list: list.clone(), songs: [] }) catch { std.NotFound => return .Done }

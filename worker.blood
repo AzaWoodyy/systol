@@ -4,6 +4,8 @@ namespace systol.worker
 
 @derive(Eq, Show)
 pub enum Source {
+    /// The first page.
+    Home
     Playlists
     Albums
     Liked
@@ -52,6 +54,11 @@ pub enum Job {
     Like { uri: str, on: bool }
     /// Whose sign-in this is.
     Me
+    /// What was played last on any device, and the songs of the month.
+    Recent
+    Top
+    /// The playlist with this id, which is on no page the window has.
+    Name { id: str }
     /// Makes a private playlist, for `track` to go in.
     MakeList { name: str, track: systol.api.Track }
     AddTo { list: systol.api.Collection, track: systol.api.Track }
@@ -99,10 +106,14 @@ pub enum Reply {
     Done
     Liked { uri: str, on: bool }
     Me { id: str }
+    Recent { plays: Vec<systol.api.Play> }
+    Top { tracks: Vec<systol.api.Track> }
+    Named { list: systol.api.Collection }
     ListMade { list: systol.api.Collection, track: systol.api.Track }
     AddedTo { list: systol.api.Collection, track: systol.api.Track }
     TakenOut { list: systol.api.Collection, track: systol.api.Track }
-    Failed { fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, unasked: bool = false }
+    /// `history` when it was about what was played, for which older sign-ins have no permission.
+    Failed { fault: systol.session.Fault, visit: Option<u64>, unliked: Option<(str, bool)>, poll: bool, unasked: bool = false, history: bool = false }
     /// Sent by [[systol.speaker.run]], so no `.Finished` follows it.
     Speaker { news: systol.speaker.News }
     /// Sent by [[systol.socket.run]], also without `.Finished`. `.None` when Soloist can no longer be heard.
@@ -163,11 +174,16 @@ pub fn aimed(path: str, device: str) -> str { "$path${if path.contains("?") { "&
 @derive(std.Json) priv struct TakeBody { items: Vec<Offset> }
 
 /// It shows covers that open, and not songs.
-pub fn Source.is_wall(s: Source) -> bool { s is .Playlists | .Albums | .Artist(_) }
+pub fn Source.is_wall(s: Source) -> bool { s is .Home | .Playlists | .Albums | .Artist(_) }
+
+/// The playlist or album `c`, to open.
+pub fn source_of(c: systol.api.Collection) -> Source { if c.uri.contains(":album:") { .Album(c.clone()) } else { .Playlist(c.clone()) } }
 
 pub fn Source.path(s: Source, offset: u64) -> str {
     let window = "limit=${systol.api.PAGE}&offset=$offset"
     match s {
+        // It is made of answers to other questions.
+        .Home => ""
         .Playlists => "/me/playlists?$window"
         .Liked => "/me/tracks?$window"
         .Albums => "/me/albums?$window"
@@ -328,9 +344,22 @@ priv fn answer(session: std.sync.Mutex<systol.session.Session>, asks: std.sync.C
             let text = call(session, replies, .Get, "/me")?
             .Me { id: systol.api.me(text) catch { _ => fail garbled() } }
         }
+        .Recent => {
+            let text = call(session, replies, .Get, "/me/player/recently-played?limit=${systol.api.PAGE}")?
+            .Recent { plays: systol.api.recent(text) catch { _ => fail garbled() } }
+        }
+        .Top => {
+            let text = call(session, replies, .Get, "/me/top/tracks?time_range=short_term&limit=${systol.home.TOP}")?
+            .Top { tracks: systol.api.top(text) catch { _ => fail garbled() } }
+        }
+        .Name { id } => {
+            let text = call(session, replies, .Get, "/playlists/${encoded(id)}?fields=id,uri,name,images,owner(id,display_name)")?
+            let .Some(list) = systol.api.one(text) catch { _ => fail garbled() } else { fail garbled() }
+            .Named { list }
+        }
         .MakeList { name, track } => {
             let text = call(session, replies, .Post, "/me/playlists", std.json.encode(ListBody { name: name.clone(), public: false }))?
-            let .Some(list) = systol.api.made(text) catch { _ => fail garbled() } else { fail garbled() }
+            let .Some(list) = systol.api.one(text) catch { _ => fail garbled() } else { fail garbled() }
             .ListMade { list, track: track.clone() }
         }
         .AddTo { list, track } => {
@@ -371,7 +400,8 @@ pub fn run(session: std.sync.Mutex<systol.session.Session>, asks: std.sync.Chann
                     visit: if job is .Open { visit, .. } { .Some(visit) } else { .None }
                     unliked: if job is .Like { uri, on } { .Some((uri.clone(), !on)) } else { .None }
                     poll: job is .Player { .. }
-                    unasked: job is .Me | .Do { command: .MoveTo { unasked: true, .. }, .. }
+                    history: job is .Recent | .Top | .Name { .. }
+                    unasked: job is .Me | .Recent | .Top | .Name { .. } | .Do { command: .MoveTo { unasked: true, .. }, .. }
                 }
             }
             let back = job is .Restore { .. } && reply is .SignedIn

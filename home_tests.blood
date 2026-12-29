@@ -1,0 +1,73 @@
+namespace systol.home
+
+const HOUR: u64 = 3_600_000
+
+fn song(name: str) -> systol.api.Track { systol.api.Track { uri: "spotify:track:$name", title: name.clone() } }
+
+fn list(name: str) -> systol.api.Collection { systol.api.Collection { id: name.clone(), uri: "spotify:playlist:$name", title: name.clone() } }
+
+test "what was played stands once, the latest first, in whatever order it is heard of" {
+    let h = Home {}
+    assert h.hear(song("a"), 10) && h.hear(song("b"), 30) && h.hear(song("c"), 20)
+    assert !h.hear(song("b"), 30) && !h.hear(song("b"), 5)
+    assert h.hear(song("a"), 40)
+    assert h.songs.map({ d => d.track.title.clone() }) == ["a", "b", "c"]
+    assert h.open(list("p"), 10) && h.open(list("q"), 20) && !h.open(list("p"), 10) && h.open(list("p"), 30)
+    assert h.lists.map({ o => o.list.id.clone() }) == ["p", "q"]
+    // Hundreds of songs do not pile up, and one older than all that are kept is no news.
+    for i in 0..100u64 { let _ = h.hear(song("$i"), 100 + i) }
+    assert h.songs.len() == 20 && h.songs[0].at_ms == 199 && !h.hear(song("old"), 1) && h.songs.len() == 20
+}
+
+test "a playlist with a new name or cover is told apart from one that stayed" {
+    let h = Home { lists: [Opened { list: list("p"), at_ms: 1 }] }
+    assert !h.rename([list("p"), list("q")])
+    assert h.rename([systol.api.Collection { title: "New", ..list("p") }]) && h.lists[0].list.title == "New" && h.lists[0].at_ms == 1
+}
+
+test "the time since something was played is in words" {
+    // Thursday, 1 January 2026, 20:00 in UTC.
+    let now = 1_767_297_600_000
+    let words: [(u64, str); 11] = [
+        (0, "just now"), (HOUR / 2, "30 min ago"), (HOUR, "1 h ago"), (5 * HOUR, "5 h ago"), (19 * HOUR, "19 h ago"), (21 * HOUR, "yesterday")
+        (2 * DAY_MS, "Tuesday"), (8 * DAY_MS, "last week"), (15 * DAY_MS, "2 weeks ago"), (59 * DAY_MS, "8 weeks ago"), (70 * DAY_MS, "2 months ago")
+    ]
+    for (back, text) in words { assert ago(now - back, now, 0) == text }
+    // The day is the one on this Mac: at 05:00 in Tokyo, 7 hours back is yesterday. Two hours are not.
+    assert ago(now - 7 * HOUR, now, 9 * 3600) == "yesterday" && ago(now - 6 * HOUR + 1, now, 9 * 3600) == "5 h ago"
+    // A clock that was set back.
+    assert ago(now + HOUR, now, 0) == "just now"
+    assert thousands(7) == "7" && thousands(1_284) == "1,284" && thousands(1_002_003) == "1,002,003"
+}
+
+/// Runs the search over the days on which songs were liked, and says how many pages it took.
+fn found(days: Vec<u64>, start: u64) -> (Vec<str>, u64) {
+    let now = 1000 * DAY_MS
+    let all: Vec<Dated> = []
+    for i in 0..days.len() { all.push(Dated { track: song("$i"), at_ms: now - days[i] * DAY_MS }) }
+    let seek = Seek { hi: all.len(), want_ms: now - 365 * DAY_MS }
+    let at = start
+    for n in 1..50u64 {
+        let end = std.num.min(at + systol.api.PAGE, all.len())
+        match seek.step(at, all[std.num.min(at, end)..end].to_vec()) {
+            .Look { offset } => at = offset
+            .Found { songs } => return (songs.map { t => t.title.clone() }, n)
+        }
+    }
+    (["never"], 50)
+}
+
+test "the songs of a year ago are found among thousands in a few pages, and none are made up" {
+    let days: Vec<u64> = []
+    for i in 0..3000u64 { days.push(i / 5) }
+    let (songs, pages) = found(days, 1500)
+    // The day itself is the 365th, five songs a day. A page that ends soon after it fills up with days just before.
+    assert songs.len() == 24 && songs.contains("1825") && songs.contains("1829") && pages <= 8
+    // The page they were on yesterday still has them.
+    let (again, few) = found(days, 1790)
+    assert few == 1 && again.len() == 24 && again.contains("1825")
+    // A young account, an old one with a gap, and nobody.
+    assert found([1, 2, 3], 1) == ([], 1)
+    assert found([1, 2, 900], 1).0.is_empty() && found([], 0).0.is_empty()
+    assert found([1, 340, 370, 380, 500], 2).0.len() == 3
+}

@@ -1,0 +1,176 @@
+namespace systol.app
+
+fn list(name: str) -> systol.api.Collection { systol.api.Collection { id: name.clone(), uri: "spotify:playlist:$name", title: name.clone(), art: "https://i/$name" } }
+
+/// Signed in and on the first page, with what was asked at the start out of the way.
+fn at_home() -> State {
+    let s = State.start(false, "id", "r")
+    let cmds = ui.Cmds.new<Msg>()
+    s.now_ms = 800 * systol.home.DAY_MS
+    receive(mut s, .SignedIn, mut cmds)
+    s.outbox = []
+    s
+}
+
+fn page(names: Vec<str>, added_ms: Vec<u64>, total: u64) -> systol.api.TrackPage {
+    let tracks = names.map { n => tune(n) }
+    for i in 0..added_ms.len() { tracks[i].added = std.time.format_rfc3339(std.time.Timestamp { ns: (added_ms[i] * 1_000_000).to_i64() }) }
+    systol.api.TrackPage { tracks, total: .Some(total) }
+}
+
+fn opened(s: State) -> Vec<str> { s.home.lists.map { o => o.list.id.clone() } }
+
+test "playlists played last wait for their names, and only those on no page are asked for" {
+    let s = at_home()
+    let cmds = ui.Cmds.new<Msg>()
+    let plays: Vec<systol.api.Play> = []
+    for (name, at_ms, context) in [("a", 40u64, "spotify:playlist:p"), ("b", 30, "spotify:playlist:far"), ("c", 20, "spotify:album:al"), ("d", 10, ""), ("e", 50, "spotify:playlist:p")] {
+        plays.push(systol.api.Play { track: systol.api.Track { album: "Album", album_id: "al", ..tune(name) }, at_ms, context: context.clone() })
+    }
+    receive(mut s, .Recent { plays }, mut cmds)
+    assert s.home.songs.len() == 5 && opened(s) == ["al"] && s.outbox.is_empty()
+    receive(mut s, .Covers { visit: AHEAD_LISTS, offset: 0, page: systol.api.CollectionPage { items: [list("p")] } }, mut cmds)
+    assert opened(s) == ["p", "al"] && s.home.lists[0].at_ms == 50 && s.outbox == [.Name { id: "far" }]
+    receive(mut s, .Named { list: list("far") }, mut cmds)
+    assert opened(s) == ["p", "far", "al"] && s.plays.is_empty() && s.outbox.len() == 1
+    // What this start learned is there at the next.
+    assert (if s.take_walls() is .Some(w) { w.home == s.home } else { false })
+}
+
+test "a playlist that Spotify keeps to itself is asked for once, and says nothing" {
+    let s = at_home()
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Covers { visit: AHEAD_LISTS, offset: 0, page: systol.api.CollectionPage { items: [] } }, mut cmds)
+    for at_ms in [10u64, 20] {
+        receive(mut s, .Recent { plays: [systol.api.Play { track: tune("a"), at_ms, context: "spotify:playlist:x" }] }, mut cmds)
+        receive(mut s, .Failed { fault: .Refused { why: "no" }, visit: .None, unliked: .None, poll: false, unasked: true, history: true }, mut cmds)
+    }
+    assert s.outbox == [.Name { id: "x" }] && s.notice.is_empty() && s.taste is .Given
+}
+
+test "a sign-in from before leaves the rest of the page, and one trip to the browser brings the history" {
+    let s = at_home()
+    let cmds = ui.Cmds.new<Msg>()
+    for _ in 0..2u64 { receive(mut s, .Failed { fault: .NotAllowed, visit: .None, unliked: .None, poll: false, unasked: true, history: true }, mut cmds) }
+    assert s.taste is .Missing && s.account == .In && s.notice.is_empty()
+    update(mut s, .Go { source: .Home }, mut cmds)
+    assert !s.outbox.contains(.Recent)
+    update(mut s, .AskTaste, mut cmds)
+    assert s.taste is .Asked && s.outbox == [.SignIn { client_id: "id" }]
+    receive(mut s, .OpenBrowser { url: "https://spotify" }, mut cmds)
+    assert s.errands.contains(.Browse { url: "https://spotify" })
+    s.outbox = []
+    receive(mut s, .SignedIn, mut cmds)
+    assert s.taste is .Given && s.outbox == [.Recent, .Top]
+}
+
+test "the first page asks again after a while, and for the liked songs when one was added" {
+    let s = at_home()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Albums }, mut cmds)
+    s.outbox = []
+    update(mut s, .Go { source: .Home }, mut cmds)
+    assert s.outbox.is_empty()
+    s.now_ms += HOME_MS
+    update(mut s, .Go { source: .Home }, mut cmds)
+    assert s.outbox == [.Recent, .Top]
+    s.outbox = []
+    receive(mut s, .Player { turn: s.turn, player: .Some(playing("a", 0)) }, mut cmds)
+    s.liked = .Some(false)
+    s.outbox = []
+    update(mut s, .Like, mut cmds)
+    receive(mut s, .Liked { uri: "spotify:track:a", on: true }, mut cmds)
+    assert s.outbox == [.Like { uri: "spotify:track:a", on: true }, .Open { visit: AHEAD_LIKED, source: .Liked, offset: 0 }]
+    receive(mut s, .Tracks { visit: AHEAD_LIKED, offset: 0, page: page(["a"], [s.now_ms], 1) }, mut cmds)
+    assert s.home.likes.len() == 1 && s.home.total == .Some(1) && s.home.fresh(s.now_ms) == 1
+}
+
+test "the songs of a year ago are looked for once a day, from where they were" {
+    let s = at_home()
+    let cmds = ui.Cmds.new<Msg>()
+    let year = s.now_ms - 365 * systol.home.DAY_MS
+    receive(mut s, .Tracks { visit: AHEAD_LIKED, offset: 0, page: page(["new"], [s.now_ms], 200) }, mut cmds)
+    assert s.outbox == [.Open { visit: AHEAD_YEAR, source: .Liked, offset: 100 }]
+    s.outbox = []
+    receive(mut s, .Tracks { visit: AHEAD_YEAR, offset: 100, page: page(["x", "y", "z"], [year + 9, year, year - 9], 200) }, mut cmds)
+    assert s.home.year.map({ t => t.title.clone() }) == ["x", "y", "z"]
+    assert s.home.year_at == 100 && s.year.is_none() && s.outbox.is_empty()
+    receive(mut s, .Tracks { visit: AHEAD_LIKED, offset: 0, page: page(["new"], [s.now_ms], 200) }, mut cmds)
+    assert s.outbox.is_empty()
+    s.now_ms += systol.home.DAY_MS
+    receive(mut s, .Tracks { visit: AHEAD_LIKED, offset: 0, page: page(["new"], [s.now_ms], 200) }, mut cmds)
+    assert s.outbox == [.Open { visit: AHEAD_YEAR, source: .Liked, offset: 100 }]
+    // Without its answer the search is over, and a later page starts it anew.
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .Some(AHEAD_YEAR), unliked: .None, poll: false }, mut cmds)
+    assert s.year.is_none()
+}
+
+test "a song that starts is on the page at once, in the playlist it plays in" {
+    let s = at_home()
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Covers { visit: AHEAD_LISTS, offset: 0, page: systol.api.CollectionPage { items: [list("p"), list("q")] } }, mut cmds)
+    receive(mut s, .Player { turn: s.turn, player: .Some(systol.api.Player { context: "spotify:playlist:q", ..playing("a", 0) }) }, mut cmds)
+    assert s.home.songs.len() == 1 && opened(s) == ["q"]
+    // The rest fills up with what the listener has.
+    assert s.recents(4).map({ o => (o.list.id.clone(), o.at_ms > 0) }) == [("q", true), ("p", false)]
+    // One that only stands there was not played now.
+    receive(mut s, .Player { turn: s.turn, player: .Some(systol.api.Player { playing: false, ..playing("b", 0) }) }, mut cmds)
+    assert s.home.songs.len() == 1
+}
+
+test "Back from a playlist opened on the first page leads there, and from another to its wall" {
+    let s = at_home()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Go { source: .Playlist(list("p")) }, mut cmds)
+    s.outbox = []
+    update(mut s, .Back, mut cmds)
+    assert s.source is .Home && s.outbox.is_empty() && s.title() == "Home"
+    // A song liked in there is on the page after the way back.
+    update(mut s, .Go { source: .Playlist(list("p")) }, mut cmds)
+    s.likes_stale = true
+    s.outbox = []
+    update(mut s, .Back, mut cmds)
+    assert s.outbox == [.Open { visit: AHEAD_LIKED, source: .Liked, offset: 0 }]
+    receive(mut s, .Covers { visit: AHEAD_LISTS, offset: 0, page: systol.api.CollectionPage { items: [list("p")] } }, mut cmds)
+    update(mut s, .Go { source: .Playlists }, mut cmds)
+    update(mut s, .Go { source: .Playlist(list("p")) }, mut cmds)
+    update(mut s, .Back, mut cmds)
+    assert s.source is .Playlists
+}
+
+test "a press on a song of the page plays it and those after it" {
+    let s = at_home()
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Top { tracks: [tune("a"), tune("b"), tune("c")] }, mut cmds)
+    update(mut s, .PlayHome { part: .Top, at: 1 }, mut cmds)
+    assert s.track() == .Some(tune("b")) && s.playing() && sent(s) == [.PlayTracks { uris: ["spotify:track:b", "spotify:track:c"] }]
+    // A row that is gone by the time the press arrives.
+    update(mut s, .PlayHome { part: .Year, at: 1 }, mut cmds)
+    assert sent(s).len() == 1 && s.track() == .Some(tune("b"))
+}
+
+test "a playlist plays from the page without being opened, once its first song is known" {
+    let s = at_home()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .PlayAll { list: list("p") }, mut cmds)
+    update(mut s, .PlayAll { list: list("q") }, mut cmds)
+    assert s.outbox == [.Open { visit: AHEAD_STARTS + 1, source: .Playlist(list("p")), offset: 0 }, .Open { visit: AHEAD_STARTS + 2, source: .Playlist(list("q")), offset: 0 }]
+    s.outbox = []
+    receive(mut s, .Tracks { visit: AHEAD_STARTS + 1, offset: 0, page: page(["a"], [], 1) }, mut cmds)
+    assert !s.playing()
+    receive(mut s, .Tracks { visit: AHEAD_STARTS + 2, offset: 0, page: page(["b", "c"], [], 2) }, mut cmds)
+    assert s.source is .Home && s.track() == .Some(tune("b")) && sent(s) == [.PlayIn { context: "spotify:playlist:q", track: "spotify:track:b" }]
+    // Another press meanwhile is what counts.
+    update(mut s, .PlayAll { list: list("p") }, mut cmds)
+    update(mut s, .TogglePlay, mut cmds)
+    receive(mut s, .Tracks { visit: AHEAD_STARTS + 3, offset: 0, page: page(["a"], [], 1) }, mut cmds)
+    assert s.track() == .Some(tune("b")) && !s.playing()
+}
+
+test "a sign-out takes the first page along" {
+    let s = at_home()
+    let cmds = ui.Cmds.new<Msg>()
+    receive(mut s, .Top { tracks: [tune("a")] }, mut cmds)
+    receive(mut s, .SignedOut { client_id: "" }, mut cmds)
+    assert s.home == systol.home.Home {} && s.take_walls() == .Some(systol.cache.Walls {}) && s.source is .Home
+}

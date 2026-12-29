@@ -1,0 +1,160 @@
+/// How the first page gets what it shows, and what a press on it does. The rest of the state is in `app.blood`.
+namespace systol.app
+
+/// Between two questions about what was played. Systol adds what it sees play by itself.
+priv const HOME_MS: u64 = 600_000
+/// Playlists played last that are on no page the window has. Each takes a request of its own.
+priv const NAMES_MOST: u64 = 8
+
+/// The home page changed, so the next start shows it as it is now.
+priv fn keep_home(mut s: State) {
+    s.walls.home = s.home.clone()
+    s.walls_new = true
+    if s.source is .Home { want_near(mut s) }
+}
+
+/// Asks for what may have changed since the last visit.
+priv fn refresh_home(mut s: State) {
+    if s.now_ms < s.break_ms { s.behind = true; return }
+    if s.likes_stale { s.likes_stale = false; s.ask(.Open { visit: AHEAD_LIKED, source: .Liked, offset: 0 }) }
+    if !(s.taste is .Given) || s.home_ms is .Some(at) && s.now_ms < at + HOME_MS { return }
+    s.home_ms = .Some(s.now_ms)
+    s.ask(.Recent)
+    s.ask(.Top)
+}
+
+/// The same songs with the addresses their covers had. See [[keep_art]].
+priv fn keep_faces(mut new: Vec<systol.api.Track>, old: Vec<systol.api.Track>) {
+    for t in mut new {
+        for o in old {
+            if o.uri != t.uri || picture(o.art_small) != picture(t.art_small) { continue }
+            t.art_small = o.art_small.clone()
+            t.art_large = o.art_large.clone()
+        }
+    }
+}
+
+/// The first page of the liked songs is here.
+priv fn take_likes(mut s: State, page: systol.api.TrackPage) {
+    let tracks = page.tracks.clone()
+    keep_faces(mut tracks, s.home.songs_of(.Likes))
+    let likes = tracks.map { t => systol.home.Dated { track: t.clone(), at_ms: systol.api.moment(t.added) } }
+    if likes != s.home.likes || page.total != s.home.total {
+        s.home.likes = likes
+        s.home.total = page.total
+        keep_home(mut s)
+    }
+    let all = page.total ?? 0
+    if s.year.is_some() || all == 0 || s.now_ms < s.home.year_ms + systol.home.DAY_MS { return }
+    s.year = .Some(systol.home.Seek { hi: all, want_ms: s.now_ms.saturating_sub(365 * systol.home.DAY_MS) })
+    // They moved little since yesterday.
+    look_back(mut s, std.num.min(if s.home.year_ms > 0 { s.home.year_at } else { all / 2 }, all - 1))
+}
+
+priv fn look_back(mut s: State, offset: u64) { s.ask(.Open { visit: AHEAD_YEAR, source: .Liked, offset }) }
+
+/// A page of the liked songs on the way to those of a year ago.
+priv fn take_year(mut s: State, offset: u64, page: systol.api.TrackPage) {
+    let .Some(seek) = s.year.take() else { return }
+    let dated = page.tracks.map { t => systol.home.Dated { track: t.clone(), at_ms: systol.api.moment(t.added) } }
+    match seek.step(offset, dated) {
+        .Look { offset: next } => { s.year = .Some(seek); look_back(mut s, next) }
+        .Found { songs } => {
+            keep_faces(mut songs, s.home.year)
+            s.home.year = songs
+            s.home.year_at = offset
+            s.home.year_ms = s.now_ms
+            keep_home(mut s)
+        }
+    }
+}
+
+/// The song on screen plays, so it is what was played last.
+priv fn note(mut s: State) {
+    let (.Some(p), .Some(t)) = (s.player.clone(), s.track()) else { return }
+    if !p.playing || s.resting || t.title == UNTITLED || !t.uri.starts_with("spotify:track:") { return }
+    s.plays.push(systol.api.Play { track: t, at_ms: s.now_ms, context: p.context })
+    digest(mut s)
+}
+
+priv fn State.known(s: State, uri: str) -> Option<systol.api.Collection> {
+    for c in s.lists.items { if c.uri == uri { return .Some(c.clone()) } }
+    for c in s.albums.items { if c.uri == uri { return .Some(c.clone()) } }
+    if s.source is .Playlist(c) | .Album(c) && c.uri == uri { return .Some(c.clone()) }
+    for c in s.named_lists { if c.uri == uri { return .Some(c.clone()) } }
+    for o in s.home.lists { if o.list.uri == uri { return .Some(o.list.clone()) } }
+    .None
+}
+
+/// Puts what was played on the page. Spotify tells only the address of a playlist, so some wait until its name is known.
+priv fn digest(mut s: State) {
+    let news = false
+    let waiting: Vec<systol.api.Play> = []
+    for p in std.mem.take(mut s.plays) {
+        if s.home.hear(p.track, p.at_ms) { news = true }
+        // A song brings the album it is on, which the listener may not have saved.
+        let list: Option<systol.api.Collection> = if s.known(p.context) is .Some(c) { .Some(c) } else if p.track.record() is .Some(a) && a.uri == p.context { .Some(a) } else { .None }
+        if list is .Some(c) { if s.home.open(c, p.at_ms) { news = true } }
+        else if p.context.starts_with("spotify:playlist:") {
+            // Only the last time counts.
+            if waiting.find_index({ w => w.context == p.context }) is .Some(i) { if p.at_ms > waiting[i].at_ms { waiting[i] = p.clone() } } else { waiting.push(p.clone()) }
+        }
+    }
+    // The first page of the playlists may still name them.
+    if !s.lists.loading {
+        for p in waiting {
+            if s.sought.contains(p.context) || s.sought.len() >= NAMES_MOST { continue }
+            let _ = s.sought.insert(p.context.clone())
+            s.ask(.Name { id: p.context.replace("spotify:playlist:", "") })
+        }
+    }
+    s.plays = waiting
+    if news { keep_home(mut s) }
+}
+
+/// The `n` playlists and albums for the page: those played last, then others the listener has, which were not played as far
+/// as Systol knows.
+pub fn State.recents(s: State, n: u64) -> Vec<systol.home.Opened> {
+    let out: Vec<systol.home.Opened> = []
+    let there: Set<str> = Set.new()
+    for o in s.home.lists { if out.len() < n { out.push(o.clone()); let _ = there.insert(o.list.uri.clone()) } }
+    for i in 0..std.num.max(s.lists.items.len(), s.albums.items.len()) {
+        for w in [s.lists.items.get_cloned(i), s.albums.items.get_cloned(i)] {
+            if out.len() >= n { return out }
+            if w is .Some(c) && !there.contains(c.uri) { out.push(systol.home.Opened { list: c.clone(), at_ms: 0 }) }
+        }
+    }
+    out
+}
+
+/// The covers of the page from its top down, as far as a window this wide shows them.
+priv fn home_covers(s: State) -> Vec<str> {
+    let (cols, _) = systol.view.columns(s.sight.w - systol.view.SIDE * 2.0, systol.view.HOME_W)
+    let out: Vec<str> = []
+    for i in 0..std.num.min(s.home.likes.len(), systol.home.FEW) { out.push(s.home.likes[i].track.art_small.clone()) }
+    for o in s.recents(systol.view.recents_in(cols)) { out.push(o.list.art.clone()) }
+    for i in 0..std.num.min(s.home.songs.len(), systol.home.FEW) { out.push(s.home.songs[i].track.art_small.clone()) }
+    for t in s.home.top { out.push(t.art_small.clone()) }
+    for i in 0..std.num.min(s.home.year.len(), cols) { out.push(s.home.year[i].art_large.clone()) }
+    out
+}
+
+/// Plays `list` from its first song without opening it. Its songs have to be here first, to show the one that starts.
+priv fn play_all(mut s: State, move list: systol.api.Collection) {
+    let source = systol.worker.source_of(list)
+    for old in s.shelves {
+        if old.source != source { continue }
+        if old.tracks.get_cloned(0) is .Some(t) { begin(mut s, list, t); return }
+    }
+    s.starts += 1
+    s.starting = .Some(list)
+    s.ask(.Open { visit: AHEAD_STARTS + s.starts, source, offset: 0 })
+}
+
+/// Plays `list` from `first`, its first song.
+priv fn begin(mut s: State, list: systol.api.Collection, move first: systol.api.Track) {
+    let track = first.uri.clone()
+    assume(mut s, first)
+    command(mut s, .PlayIn { context: list.uri.clone(), track })
+    bring(mut s)
+}

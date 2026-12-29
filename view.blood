@@ -60,6 +60,7 @@ priv fn header(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
         v.on_input({ move ev => if ev.kind is .Down { button: .Left, clicks } { ui.Reply.Send(systol.app.Msg.MoveWindow { twice: clicks == 2 }) } else { ui.Reply<systol.app.Msg>.Pass } })
         v.row("head", ui.Box { h: .Fixed(HEAD_H), align: .Center, gap: 22.0, style: pad }) { mut v =>
             v.text("name", NAME, name)
+            tab(mut v, look, "home", "Home", s.source is .Home, .Go { source: .Home })
             tab(mut v, look, "lists", "Playlists", s.source is .Playlists, .Go { source: .Playlists })
             tab(mut v, look, "albums", "Albums", s.source is .Albums, .Go { source: .Albums })
             tab(mut v, look, "liked", "Liked songs", s.source is .Liked, .Go { source: .Liked })
@@ -113,9 +114,9 @@ priv fn card(s: systol.app.State, a: systol.api.Collection, i: u64, side: f32, m
     ringed(mut v)
 }
 
-/// How many covers go side by side in `width` points, and how wide each is.
-pub fn columns(width: f32) -> (u64, f32) {
-    let n = std.num.max(((width + CARD_GAP) / (CARD_W + CARD_GAP)).to_u64(), 1)
+/// How many covers at least `least` points wide go side by side in `width` points, and how wide each is.
+pub fn columns(width: f32, least: f32 = CARD_W) -> (u64, f32) {
+    let n = std.num.max(((width + CARD_GAP) / (least + CARD_GAP)).to_u64(), 1)
     (n, std.f32.floor((width - CARD_GAP * (n - 1).to_f32()) / n.to_f32()))
 }
 
@@ -332,7 +333,7 @@ priv fn page(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
         }
         if of is .Some(a) { line(mut v, "by", a.by, side, 13.0, systol.look.TEXT, look.muted) }
         v.spacer("above", .Fixed(side), .Fixed(10.0))
-        if s.count() > 0 { play_all(mut v, look) }
+        if s.count() > 0 { play_all(mut v, look, .PlayRow { at: 0, only: true }) }
     }
     v.col("songs${s.visit}", ui.Box { w: .Fill, h: .Fill, pad: inset(SIDE + side + 44.0, 0.0), style: rise }) { mut v =>
         if s.sifts() && !s.tracks.is_empty() { sieve(s, width, mut v) }
@@ -382,7 +383,7 @@ priv fn rest(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
 }
 
 /// A wall is the usual way back. From elsewhere, such as a list whose song named the album, it is just back.
-priv fn way_back(s: systol.app.State) -> str { if s.trail.is_empty() || s.trail[s.trail.len() - 1].is_wall() && !(s.trail[s.trail.len() - 1] is .Artist(_)) { "‹ All covers" } else { "‹ Back" } }
+priv fn way_back(s: systol.app.State) -> str { if s.trail.is_empty() || s.trail[s.trail.len() - 1] is .Playlists | .Albums { "‹ All covers" } else { "‹ Back" } }
 
 priv fn back(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, label: str) {
     let st = v.style(ui.Style {
@@ -392,14 +393,14 @@ priv fn back(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, label: str)
     v.button_styled("back", label, st, .Back)
 }
 
-priv fn play_all(mut v: ui.View<systol.app.Msg>, look: systol.look.Look) {
+priv fn play_all(mut v: ui.View<systol.app.Msg>, look: systol.look.Look, move msg: systol.app.Msg) {
     let hit = v.style(ui.Style {
         font: ui.Font.sized(0.0, 0), corners: .Capsule, focus_for: inside(v, "play")
         bg: .Some(c(look.ink)), hover_bg: .Some(ui.Color.mix_srgb(c(look.ink), c(look.ground), 0.15)), pressed_bg: .Some(ui.Color.mix_srgb(c(look.ink), c(look.ground), 0.3))
     })
     let words = type_style(mut v, 13.0, systol.look.BOLD, look.ground)
     v.stack("play", ui.Box { w: .Fixed(96.0), h: .Fixed(38.0) }) { mut v =>
-        v.button_box("hit", "Play", .Fill, .Fill, hit, .PlayRow { at: 0, only: true })
+        v.button_box("hit", "Play", .Fill, .Fill, hit, move msg)
         v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
             v.decorative()
             v.system_symbol("s", "play.fill", 16.0, 12.0, 2, .Color { color: c(look.ground) })
@@ -523,6 +524,7 @@ priv fn rows_key(s: systol.app.State) -> str { "rows${s.visit}.${s.sift_turn}" }
 pub fn list_id(s: systol.app.State) -> ui.Id {
     let stage = stage()
     match s.source {
+        .Home => stage.child("home")
         .Playlists => stage.child("lists")
         .Albums => stage.child("albums")
         .Artist(_) => stage.child("artist").child(wall_key(s))
@@ -558,6 +560,7 @@ pub fn draw(s: systol.app.State, mut v: ui.View<systol.app.Msg>) {
                 header(s, mut v)
                 v.stack("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     match s.source {
+                        .Home => home(s, mut v)
                         .Playlists | .Albums => wall(s, mut v)
                         .Artist(a) => artist(s, a, mut v)
                         .Search { .. } => results(s, mut v)

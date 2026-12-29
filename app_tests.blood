@@ -21,15 +21,16 @@ test "signing in loads the library, the player and the devices" {
     let s = State.start(false, "id", "r")
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .SignedIn, mut cmds)
-    assert s.account == .In && s.lists.loading
-    assert s.outbox == [.Restore { client_id: "id", refresh: "r" }, .Open { visit: 1, source: .Playlists, offset: 0 }, .Player { turn: 0 }, .Devices
-        .Open { visit: AHEAD_ALBUMS, source: .Albums, offset: 0 }, .Open { visit: AHEAD_LIKED, source: .Liked, offset: 0 }]
+    assert s.account == .In && s.source is .Home && s.lists.loading
+    assert s.outbox == [.Restore { client_id: "id", refresh: "r" }, .Recent, .Top, .Player { turn: 0 }, .Devices
+        .Open { visit: AHEAD_LISTS, source: .Playlists, offset: 0 }, .Open { visit: AHEAD_ALBUMS, source: .Albums, offset: 0 }, .Open { visit: AHEAD_LIKED, source: .Liked, offset: 0 }]
 }
 
 test "a list seen before, or loaded ahead, shows at once, and its first page is checked behind it" {
     let s = State.start(false, "id", "r")
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .SignedIn, mut cmds)
+    update(mut s, .Go { source: .Playlists }, mut cmds)
     s.covers = []
     receive(mut s, .Covers { visit: AHEAD_ALBUMS, offset: 0, page: hung(["x"], .None) }, mut cmds)
     receive(mut s, .Tracks { visit: AHEAD_LIKED, offset: 0, page: systol.api.TrackPage { tracks: [tune("a"), tune("b")], next: .Some(2) } }, mut cmds)
@@ -200,7 +201,7 @@ test "a wall that did not load can be asked for again, and so can its next page"
     let s = State.start(false, "id", "r")
     let cmds = ui.Cmds.new<Msg>()
     receive(mut s, .SignedIn, mut cmds)
-    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .Some(1), unliked: .None, poll: false }, mut cmds)
+    receive(mut s, .Failed { fault: .Offline { why: "" }, visit: .Some(AHEAD_LISTS), unliked: .None, poll: false }, mut cmds)
     assert s.lists.broken && !s.lists.loading
     s.outbox = []
     update(mut s, .Go { source: .Playlists }, mut cmds)
@@ -2064,11 +2065,11 @@ test "the walls of the last run hang at once, make way for what Spotify sends, a
     assert s.take_walls().is_none()
     receive(mut s, .SignedIn, mut cmds)
     assert s.wall().items == old.lists.items && s.wall().loading && s.albums.items == old.albums.items
-    assert s.outbox.contains(.Open { visit: s.visit, source: .Playlists, offset: 0 })
+    assert s.outbox.contains(.Open { visit: AHEAD_LISTS, source: .Playlists, offset: 0 })
     let covers = s.take_covers()
     assert covers.contains(old.lists.items[0].art) && s.walls.shows(old.lists.items[0].art) && !s.walls.shows("https://i.test/song")
     // The same page is no news. Another one takes its place, and the pages behind it are not kept.
-    receive(mut s, .Covers { visit: s.visit, offset: 0, page: old.lists.clone() }, mut cmds)
+    receive(mut s, .Covers { visit: AHEAD_LISTS, offset: 0, page: old.lists.clone() }, mut cmds)
     assert s.take_walls().is_none() && !s.wall().loading
     receive(mut s, .Covers { visit: AHEAD_ALBUMS, offset: 0, page: hung(["y"], .Some(1)) }, mut cmds)
     receive(mut s, .Covers { visit: AHEAD_ALBUMS, offset: 1, page: hung(["z"], .None) }, mut cmds)
@@ -2077,11 +2078,11 @@ test "the walls of the last run hang at once, make way for what Spotify sends, a
     // The same cover on another server is no news either, and another cover is.
     let moved = old.lists.clone()
     moved.items[0].art = "https://j/p"
-    receive(mut s, .Covers { visit: s.visit, offset: 0, page: moved.clone() }, mut cmds)
+    receive(mut s, .Covers { visit: AHEAD_LISTS, offset: 0, page: moved.clone() }, mut cmds)
     assert s.take_walls().is_none() && s.wall().items == old.lists.items
     for art in ["https://i/one/default", "https://i/two/default"] {
         moved.items[0].art = art.clone()
-        receive(mut s, .Covers { visit: s.visit, offset: 0, page: moved.clone() }, mut cmds)
+        receive(mut s, .Covers { visit: AHEAD_LISTS, offset: 0, page: moved.clone() }, mut cmds)
         assert s.wall().items == moved.items && s.take_walls().is_some()
     }
     receive(mut s, .SignedOut { client_id: "" }, mut cmds)
